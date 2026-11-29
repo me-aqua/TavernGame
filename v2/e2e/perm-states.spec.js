@@ -7,8 +7,8 @@
  * 这一份只钉**看得见的那一半**：
  *   · 每颗读 / 写按钮都带 `data-perm-state="N|C|E"`（`data-on` / `data-tri` / `data-covered-by` /
  *     `data-derived-write` 保留给旧判据）；
- *   · `N` 浅底（`--panel-2`）· `C` 浅底 + **inset 3px、颜色与 E 的填充相同的内边框**（`--active-bg`）·
- *     `E` 整块深底（`--active-bg`）+ 浅字；
+ *   · `N` 浅底（`--panel-2`）+ 深字（`--ink`）· `C` **中档填充**（比 N 深、比 E 浅）+ 浅字 ·
+ *     `E` 整块深底（`--active-bg`）+ 浅字；三档都**没有 inset 内边框**（fill-only）；
  *   · **没有角标 / 链图标**（`::after` 的计算内容为空）；
  *   · 三态下文字仍是「读」「写」，宽度 / 高度逐字不变（同一列 N / C / E 相等）。
  *
@@ -23,12 +23,22 @@ const CARD_ID = 'c-ref'
 const row = (code) => `[data-state-item="${code}"]`
 const eye = (field, code) => `${row(code)} [data-eyes="${field}"]`
 
-/** WCAG 相对亮度（只看前三个通道）—— 与 `active-styles.spec.js` 同一把尺 */
-function luminance(rgb) {
-  const [r, g, b] = rgb
+/**
+ * 一个计算颜色的三个 0–255 通道。浏览器可能给 `rgb(...)`，也可能给 `color(srgb 0.1 0.2 0.3)`
+ * （`color-mix()` 的计算值就是后者）—— 两种都要认，不然亮度会把 0–1 的数当 0–255 算。
+ */
+function channelsOf(color) {
+  const srgb = color.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/)
+  if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255]
+  return color
     .match(/\d+(?:\.\d+)?/g)
     .slice(0, 3)
     .map(Number)
+}
+
+/** WCAG 相对亮度（只看前三个通道）—— 与 `active-styles.spec.js` 同一把尺，另认 color(srgb …) */
+function luminance(color) {
+  const [r, g, b] = channelsOf(color)
   const channel = (value) => {
     const c = value / 255
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
@@ -62,6 +72,7 @@ async function readStyle(page, selector) {
       panel2: resolve('--panel-2'),
       activeBg: resolve('--active-bg'),
       activeInk: resolve('--active-ink'),
+      ink: resolve('--ink'),
     }
   })()`)
 }
@@ -111,7 +122,7 @@ test('data-perm-state：读 / 写各自独立，N / C / E 都标对（refSource 
   expect(missing, '读 / 写按钮漏了 data-perm-state').toEqual([])
 })
 
-test('三态视觉：N 浅底、C 浅底 + inset 3px 与 E 同色的内边框、E 深底填充；文字 / 宽高不变、没有链角标', async ({
+test('三态视觉：N 浅底深字 · C 中档填充浅字 · E 深底浅字；亮度 N > C > E、三档都没有 inset 阴影', async ({
   page,
 }) => {
   await openEditor(page)
@@ -123,23 +134,28 @@ test('三态视觉：N 浅底、C 浅底 + inset 3px 与 E 同色的内边框、
     expect(style.missing, '读按钮不存在').toBeUndefined()
   }
 
-  // 底色：N / C 同一浅底（--panel-2），E 是深底（--active-bg）；E 的字是浅字
+  // 三档底色：N = --panel-2 浅底，E = --active-bg 深底，C 是**介于两者之间的中档填充**
   expect(none.background, 'N 不是浅底').toBe(none.panel2)
-  expect(covered.background, 'C 不是浅底').toBe(covered.panel2)
-  expect(none.background, 'N 与 C 的底色应当相同').toBe(covered.background)
   expect(explicit.background, 'E 不是深底填充').toBe(explicit.activeBg)
-  expect(explicit.background).not.toBe(none.background)
-  expect(explicit.color, 'E 的字不是浅字').toBe(explicit.activeInk)
-  expect(luminance(explicit.color), 'E 不是深底浅字').toBeGreaterThan(luminance(explicit.background))
+  expect(covered.background, 'C 与 N 的底色一样（没有中档填充）').not.toBe(none.background)
+  expect(covered.background, 'C 与 E 的底色一样（没有中档填充）').not.toBe(explicit.background)
+  const light = luminance(none.background)
+  const mid = luminance(covered.background)
+  const deep = luminance(explicit.background)
+  expect(light, 'N 的底色不比 C 亮').toBeGreaterThan(mid)
+  expect(mid, 'C 的底色不比 E 亮（不是中档）').toBeGreaterThan(deep)
 
-  // C：浅底 + inset 3px 内边框，颜色**与 E 的填充同色**（--active-bg）；N 没有这条内边框
-  expect(none.shadow, 'N 不该有内边框').not.toMatch(/inset/)
-  expect(covered.shadow, 'C 缺 inset 内边框').toMatch(/inset/)
-  expect(covered.shadow, 'C 的内边框不是 3px').toMatch(/3px/)
-  const ring = covered.shadow.match(/rgba?\([^)]*\)/)
-  expect(ring, 'C 的内边框没有颜色').not.toBeNull()
-  expect(ring[0], 'C 的内边框不是 --active-bg').toBe(covered.activeBg)
-  expect(ring[0], 'C 的内边框与 E 的填充色不一致').toBe(explicit.background)
+  // 文字：N 深字（--ink），C / E 浅字
+  expect(none.color, 'N 的字不是 --ink').toBe(none.ink)
+  expect(luminance(none.color), 'N 不是浅底深字').toBeLessThan(light)
+  expect(luminance(covered.color), 'C 的字不是浅色').toBeGreaterThan(mid)
+  expect(explicit.color, 'E 的字不是浅字').toBe(explicit.activeInk)
+  expect(luminance(explicit.color), 'E 不是深底浅字').toBeGreaterThan(deep)
+
+  // fill-only：三档都不许再有 inset 内边框（旧口径是 inset ring）
+  for (const style of [none, covered, explicit]) {
+    expect(style.shadow, '三态里还有 inset 内边框').not.toMatch(/inset/)
+  }
 
   // 不再有角标 / 链图标（旧实现是 `::after` 的 ⛓）
   for (const style of [none, covered, explicit]) {
@@ -151,21 +167,26 @@ test('三态视觉：N 浅底、C 浅底 + inset 3px 与 E 同色的内边框、
   expect(new Set([none.width, covered.width, explicit.width]).size, '三态宽度变了').toBe(1)
   expect(new Set([none.height, covered.height, explicit.height]).size, '三态高度变了').toBe(1)
 
-  // 写列四档：N（1.1）/ 容器 C（2.4.1）/ refSource C（2.5）/ E（2.4）—— 同一套视觉
+  // 写列四档：N（1.1）/ 容器 C（2.4.1）/ refSource C（2.5）/ E（2.4）—— 同一套 fill-only 视觉
   const writeNone = await readStyle(page, eye('write', '1.1'))
   const writeCovered = await readStyle(page, eye('write', '2.4.1'))
   const writeDerived = await readStyle(page, eye('write', '2.5'))
   const writeExplicit = await readStyle(page, eye('write', '2.4'))
   expect(writeNone.background).toBe(writeNone.panel2)
-  expect(writeCovered.shadow).toMatch(/inset/)
-  expect(writeCovered.shadow, '写列的容器 C 也应是 3px').toMatch(/3px/)
-  expect(writeDerived.background, 'refSource 带出的 C 也要浅底').toBe(writeDerived.panel2)
-  expect(writeDerived.shadow, 'refSource 带出的 C 也要 inset 内边框').toMatch(/inset/)
-  expect(writeDerived.shadow, 'refSource 带出的 C 也应是 3px').toMatch(/3px/)
-  const derivedRing = writeDerived.shadow.match(/rgba?\([^)]*\)/)
-  expect(derivedRing, 'refSource C 的内边框没有颜色').not.toBeNull()
-  expect(derivedRing[0], 'refSource C 的内边框不是 --active-bg').toBe(writeDerived.activeBg)
   expect(writeExplicit.background).toBe(writeExplicit.activeBg)
+  expect(writeCovered.background, '容器 C 与 N 的底色一样').not.toBe(writeNone.background)
+  expect(writeDerived.background, 'refSource C 与 N 的底色一样').not.toBe(writeNone.background)
+  expect(writeCovered.background, '两种 C 来源应是同一档中档填充').toBe(writeDerived.background)
+  const writeLight = luminance(writeNone.background)
+  const writeMid = luminance(writeCovered.background)
+  const writeDeep = luminance(writeExplicit.background)
+  expect(writeLight, '写列 N 的底色不比 C 亮').toBeGreaterThan(writeMid)
+  expect(writeMid, '写列 C 的底色不比 E 亮').toBeGreaterThan(writeDeep)
+  expect(luminance(writeCovered.color), '写列 C 的字不是浅色').toBeGreaterThan(writeMid)
+  expect(luminance(writeDerived.color), 'refSource C 的字不是浅色').toBeGreaterThan(writeMid)
+  for (const style of [writeNone, writeCovered, writeDerived, writeExplicit]) {
+    expect(style.shadow, '写列还有 inset 内边框').not.toMatch(/inset/)
+  }
   expect([writeNone.text, writeCovered.text, writeDerived.text, writeExplicit.text]).toEqual([
     '写',
     '写',
