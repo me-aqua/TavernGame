@@ -7,8 +7,8 @@
  * 这一份只钉**看得见的那一半**：
  *   · 每颗读 / 写按钮都带 `data-perm-state="N|C|E"`（`data-on` / `data-tri` / `data-covered-by` /
  *     `data-derived-write` 保留给旧判据）；
- *   · `N` 浅底（`--panel-2`）+ 深字（`--ink`）· `C` **中档填充**（比 N 深、比 E 浅）+ 浅字 ·
- *     `E` 整块深底（`--active-bg`）+ 浅字；三档都**没有 inset 内边框**（fill-only）；
+ *   · `N` 浅底（`--panel-2`）+ 深字（`--ink`）· `C` **中档填充**（`--active-bg` 65% + `--panel-2` 35%，
+ *     比 N 深、比 E 浅）+ 浅字 · `E` 整块深底（`--active-bg`）+ 浅字；三档都**没有 inset 内边框**（fill-only）；
  *   · **没有角标 / 链图标**（`::after` 的计算内容为空）；
  *   · 三态下文字仍是「读」「写」，宽度 / 高度逐字不变（同一列 N / C / E 相等）。
  *
@@ -46,6 +46,12 @@ function luminance(color) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
+/** 两个计算颜色是不是同一个（通道按 0–255 四舍五入后逐通道差 ≤ 1：容得下序列化的小数） */
+function sameColor(a, b) {
+  const [x, y] = [channelsOf(a), channelsOf(b)]
+  return x.every((value, index) => Math.abs(Math.round(value) - Math.round(y[index])) <= 1)
+}
+
 /** 读一颗按钮的计算样式 + 根上几对 token 的解析值 + 尺寸 / 文字 / `::after` */
 async function readStyle(page, selector) {
   return page.evaluate(`(() => {
@@ -61,6 +67,12 @@ async function readStyle(page, selector) {
     }
     const style = getComputedStyle(element)
     const box = element.getBoundingClientRect()
+    // C 的填充口径（组长 2026-11-29）：--active-bg 65% + --panel-2 35% —— 用同一台浏览器算出来再比
+    const mix = document.createElement('span')
+    mix.style.backgroundColor = 'color-mix(in srgb, var(--active-bg) 65%, var(--panel-2))'
+    document.body.appendChild(mix)
+    const mix65 = getComputedStyle(mix).backgroundColor
+    mix.remove()
     return {
       background: style.backgroundColor,
       color: style.color,
@@ -73,6 +85,7 @@ async function readStyle(page, selector) {
       activeBg: resolve('--active-bg'),
       activeInk: resolve('--active-ink'),
       ink: resolve('--ink'),
+      mix65,
     }
   })()`)
 }
@@ -139,6 +152,10 @@ test('三态视觉：N 浅底深字 · C 中档填充浅字 · E 深底浅字；
   expect(explicit.background, 'E 不是深底填充').toBe(explicit.activeBg)
   expect(covered.background, 'C 与 N 的底色一样（没有中档填充）').not.toBe(none.background)
   expect(covered.background, 'C 与 E 的底色一样（没有中档填充）').not.toBe(explicit.background)
+  expect(
+    sameColor(covered.background, covered.mix65),
+    `C 的填充不是 --active-bg 65% + --panel-2 的混合：${covered.background} vs ${covered.mix65}`,
+  ).toBe(true)
   const light = luminance(none.background)
   const mid = luminance(covered.background)
   const deep = luminance(explicit.background)
@@ -177,6 +194,14 @@ test('三态视觉：N 浅底深字 · C 中档填充浅字 · E 深底浅字；
   expect(writeCovered.background, '容器 C 与 N 的底色一样').not.toBe(writeNone.background)
   expect(writeDerived.background, 'refSource C 与 N 的底色一样').not.toBe(writeNone.background)
   expect(writeCovered.background, '两种 C 来源应是同一档中档填充').toBe(writeDerived.background)
+  expect(
+    sameColor(writeCovered.background, writeCovered.mix65),
+    `写列容器 C 的填充不是 65% 混合：${writeCovered.background} vs ${writeCovered.mix65}`,
+  ).toBe(true)
+  expect(
+    sameColor(writeDerived.background, writeDerived.mix65),
+    `写列 refSource C 的填充不是 65% 混合：${writeDerived.background} vs ${writeDerived.mix65}`,
+  ).toBe(true)
   const writeLight = luminance(writeNone.background)
   const writeMid = luminance(writeCovered.background)
   const writeDeep = luminance(writeExplicit.background)
