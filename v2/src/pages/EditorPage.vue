@@ -19,6 +19,10 @@
  *     存档没有自己的映射时先按卡级那一片显示，玩家真改哪一格才把整片写进存档；
  *   · **自由度只有两个**（左宽、右宽），中栏恒为余量；细条宽度固定，不参与拖拽。
  *
+ * **拖拽换序**（阶段 4 补充契约）：左栏同一父的兄弟行、右栏整列提示词都能拖；置顶的 `0 时间` / `开场`
+ * 不是拖源、别的行也不能插到它们前面。落点按目标行中线判前 / 后；能不能换由 `core/reorder` 的纯函数判，
+ * 被拒就**零写入**（草稿、盘上都不动）。换序后同层重编号、被拖子树整段改名，选中的行跟着映射到新 code。
+ *
  * 两种模式保存时校验的东西不一样（CONTRACT §6.2）：
  *   · 卡模式：整卡（含初始值）必须合法，`cardIssues` 一条都不能有；
  *   · 存档模式：初始值不判（它只是新建存档的种子），改判**新快照容不容得下这一份存档的当前树** ——
@@ -40,6 +44,7 @@ import { asAppError, storage } from '../app-context'
 import { cloneCard, nextPromptId, nextStateCode } from '../cards'
 import { useEditorColumns } from '../composables/useEditorColumns'
 import { useEditorHistory } from '../composables/useEditorHistory'
+import { useEditorReorder } from '../composables/useEditorReorder'
 import { useFlashMessage } from '../composables/useFlashMessage'
 import type { AppError } from '../core/errors'
 import { validateCard, validateSave } from '../core/schema'
@@ -344,6 +349,14 @@ function toggleRef(field: 'reads' | 'writable' | 'readsUpstream', ref0: string, 
   patchNode(node.id, { [field]: next })
 }
 
+/** 拖拽换序（左栏同父兄弟 / 右栏提示词）：规则住 `core/reorder`，这里只接线与映射选中 */
+const { reorderStateRow, reorderPromptBlock } = useEditorReorder({
+  current: () => card.value,
+  update: (next) => updateCard(() => next),
+  selected: () => selectedCode.value,
+  select: (code) => (selectedCode.value = code),
+})
+
 function selectNode(nodeId: string): void {
   selectedNodeId.value = nodeId
   selectedCode.value = null
@@ -600,6 +613,7 @@ function goBack(): void {
           @add-child="addChildOf"
           @toggle-read="(code, tri) => toggleRef('reads', code, tri)"
           @toggle-write="(code, tri) => toggleRef('writable', code, tri)"
+          @reorder="reorderStateRow"
         />
       </section>
 
@@ -675,6 +689,7 @@ function goBack(): void {
           @select="selectPrompt"
           @remove="requestRemovePrompt"
           @toggle-read="(id) => toggleRef('reads', id)"
+          @reorder="reorderPromptBlock"
         />
       </section>
     </div>

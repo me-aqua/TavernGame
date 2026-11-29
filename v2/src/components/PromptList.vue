@@ -6,19 +6,64 @@
  * 选中了工作流节点时，每块旁边多一只「读」眼睛（决定选中节点读不读这一块）；
  * 没选节点时眼睛不出现（没有「谁读」可言）。
  * `+` 永远是裸的一个加号；`×` 对「开场」那块不出现（每张卡都有它，删不掉）。
+ *
+ * **拖拽换序**（阶段 4 补充契约）：整列可拖，块带 `[data-prompt-drag="<id>"]`；
+ * 「开场」固定第一位、不是拖源（也不带钩子），别的块也不能插到它前面（core 里判）。
+ * 落点按目标块中线判前 / 后，交给对话页调 `reorderPrompt`；被拒就零写入。
  */
+import { ref } from 'vue'
 import { OPENING_PROMPT_ID } from '../core/schema'
 import type { ChainNode, PromptBlock } from '../core/types'
 import { t } from '../i18n'
 
 defineProps<{ prompts: PromptBlock[]; selectedId: string | null; node: ChainNode | null }>()
 
-defineEmits<{
+const emit = defineEmits<{
   add: []
   select: [id: string]
   remove: [id: string]
   'toggle-read': [id: string]
+  reorder: [source: string, target: string, placement: 'before' | 'after']
 }>()
+
+/** 「开场」固定第一：它不能被拖，别的块也不能插到它前面 */
+function draggableOf(id: string): boolean {
+  return id !== OPENING_PROMPT_ID
+}
+
+/** 正在拖的块 id（`dragstart` 记下，`drop` / `dragend` 清掉） */
+const dragging = ref('')
+
+function onDragStart(id: string, event: DragEvent): void {
+  if (!draggableOf(id)) {
+    event.preventDefault()
+    return
+  }
+  dragging.value = id
+  event.dataTransfer?.setData('text/plain', id)
+  if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move'
+}
+
+function onDragOver(id: string, event: DragEvent): void {
+  if (dragging.value === '' || dragging.value === id) return
+  event.preventDefault()
+  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+}
+
+/** 落下：按目标块中线判前 / 后，交给对话页（`reorderPrompt` 拒掉开场相关的那几条） */
+function onDrop(id: string, event: DragEvent): void {
+  const source = dragging.value
+  dragging.value = ''
+  if (source === '' || source === id) return
+  event.preventDefault()
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const placement = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+  emit('reorder', source, id, placement)
+}
+
+function onDragEnd(): void {
+  dragging.value = ''
+}
 </script>
 
 <template>
@@ -46,7 +91,13 @@ defineEmits<{
         :class="{ selected: prompt.id === selectedId }"
         :data-prompt-block="prompt.id"
         :data-selected="prompt.id === selectedId ? 'true' : 'false'"
+        :data-prompt-drag="draggableOf(prompt.id) ? prompt.id : undefined"
+        :draggable="draggableOf(prompt.id)"
         @click="$emit('select', prompt.id)"
+        @dragstart="onDragStart(prompt.id, $event)"
+        @dragover="onDragOver(prompt.id, $event)"
+        @drop="onDrop(prompt.id, $event)"
+        @dragend="onDragEnd"
       >
         <span class="name ellipsis" data-prompt-name>{{ prompt.title }}</span>
         <button
@@ -108,6 +159,11 @@ defineEmits<{
 
 .block:hover {
   border-color: var(--line-strong);
+}
+
+/* 可拖的块给一个抓取手势（「开场」不带 draggable，也就没有这个手势） */
+.block[draggable='true'] {
+  cursor: grab;
 }
 
 /* 选中 = 深强调底 + 浅字（与首页卡行 / 存档行 / 状态行同一套三态）；字重 600，与未选中块区分 */

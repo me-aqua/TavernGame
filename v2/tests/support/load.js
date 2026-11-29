@@ -18,6 +18,7 @@ const WHERE = {
   'core/mock.ts': 'CONTRACT §7',
   'core/snapshots.ts': '阶段4补充契约 §7（回退 / 编辑中间行动）',
   'core/statetree.ts': '阶段 2.1 契约 v5 §1–§6（CONTRACT §2.1 尚未补）',
+  'core/reorder.ts': '拖拽排序契约（2026-11-29）· 判据层',
 }
 
 /**

@@ -44,7 +44,7 @@
  * 派生的那一档（**不论**有没有容器覆盖、自己是不是显式）按钮显示 all，但**点击是 no-op**：
  * 派生权限不能从这颗按钮上摘掉，也不往数组里补一个冗余的显式 code；纯容器覆盖（C）没有这个问题，仍按矩阵 C→E。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   MAX_DEPTH,
   childrenOf,
@@ -73,7 +73,52 @@ const emit = defineEmits<{
   'add-child': [code: string]
   'toggle-read': [code: string, tri: 'all' | 'none']
   'toggle-write': [code: string, tri: 'all' | 'none']
+  reorder: [source: string, target: string, placement: 'before' | 'after']
 }>()
+
+/** 置顶的根：时间 `0` 不参与拖拽，别的行也不能插到它前面（core 里判） */
+const PINNED_CODE = '0'
+
+/** 这一行能不能当拖源：置顶的时间行、以及结构锁死（存档编辑器）都不行 */
+function draggableOf(code: string): boolean {
+  return props.structureLocked !== true && code !== PINNED_CODE
+}
+
+/** 正在拖的行 code（`dragstart` 记下，`drop` / `dragend` 清掉） */
+const dragging = ref('')
+
+/** 拖起一行：置顶行立刻取消；其余记下 code 并允许 move */
+function onDragStart(code: string, event: DragEvent): void {
+  if (!draggableOf(code)) {
+    event.preventDefault()
+    return
+  }
+  dragging.value = code
+  event.dataTransfer?.setData('text/plain', code)
+  if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move'
+}
+
+/** 悬停：只对「有拖源、且不是自己」的行允许落（同父 / 置顶由 drop 交给 core 判） */
+function onDragOver(code: string, event: DragEvent): void {
+  if (dragging.value === '' || dragging.value === code) return
+  event.preventDefault()
+  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+}
+
+/** 落下：按目标行中线判前 / 后，交给 core 判能不能换（被拒就什么都不写） */
+function onDrop(code: string, event: DragEvent): void {
+  const source = dragging.value
+  dragging.value = ''
+  if (source === '' || source === code) return
+  event.preventDefault()
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const placement = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+  emit('reorder', source, code, placement)
+}
+
+function onDragEnd(): void {
+  dragging.value = ''
+}
 
 /** 输出节点不写状态：它没有写按钮（`writable` 必须是空的） */
 function showsWrite(): boolean {
@@ -240,8 +285,14 @@ function toggleWrite(code: string): void {
         :class="{ selected: element.code === selectedCode }"
         :data-state-item="element.code"
         :data-depth="codeDepth(element.code)"
+        :data-state-drag="draggableOf(element.code) ? element.code : undefined"
+        :draggable="draggableOf(element.code)"
         :style="{ marginLeft: `${(codeDepth(element.code) - 1) * 12}px` }"
         @click="$emit('select', element.code)"
+        @dragstart="onDragStart(element.code, $event)"
+        @dragover="onDragOver(element.code, $event)"
+        @drop="onDrop(element.code, $event)"
+        @dragend="onDragEnd"
       >
         <span class="state-code" data-state-code>{{ element.code }}</span>
         <span class="state-name ellipsis" data-state-name>{{ element.name }}</span>
@@ -335,6 +386,11 @@ function toggleWrite(code: string): void {
 /* 悬停只把边框变深、不铺底色；这一条要在 .selected 之前，选中行的 accent 边框才不被盖掉 */
 .state-row:hover {
   border-color: var(--line-strong);
+}
+
+/* 可拖的行给一个抓取手势（置顶的 0 与存档编辑器里的行不带这个属性） */
+.state-row[draggable='true'] {
+  cursor: grab;
 }
 
 /* 选中 = 深强调底 + 浅字（与首页卡行 / 提示词块同一套三态）；字重 600，与未选中行区分 */
