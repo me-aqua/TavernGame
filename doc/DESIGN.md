@@ -1178,7 +1178,7 @@ code 是**身份**：引用（`2.6.1`）、旧存档 `tree` 的键、节点提�
 | 状态 | 存储 | 显示（视觉见决定 #66） |
 | --- | --- | --- |
 | `N` 无权限 | 自己不在数组，祖先也不在 | 关 / `var(--panel-2)` 底 + `var(--ink)` 字 |
-| `C` 被容器带出 | 自己不在，但 **object / array 祖先**在（ref 也可由 `refSource` 带出） | 开 / 中棕填充 `color-mix(in srgb, var(--active-bg) 78%, var(--panel-2))` + `var(--active-ink)` 字（容器带出挂 `data-covered-by`，`refSource` 带出沿用 `data-derived-write`） |
+| `C` 被容器带出 | 自己不在，但 **object / array 祖先**在（ref 也可由 `refSource` 带出） | 开 / 中棕填充 `color-mix(in srgb, var(--active-bg) 65%, var(--panel-2))` + `var(--active-ink)` 字（容器带出挂 `data-covered-by`，`refSource` 带出沿用 `data-derived-write`） |
 | `E` 显式 | 自己的 code 在数组里 | 开 / `var(--active-bg)` 底 + `var(--active-ink)` 字 |
 
 优先级 `E > C > N`；**数组只存 `E`，`C` 现算、不落盘**。点击矩阵（读 / 写各自独立）：
@@ -1279,14 +1279,14 @@ code 是**身份**：引用（`2.6.1`）、旧存档 `tree` 的键、节点提�
 
 - **不再使用任何角标 / 链图标**；三种都是**纯填充**，没有内边框 / `box-shadow`。
 - 读、写按钮统一三种视觉：`N` = `var(--panel-2)` 底 + `var(--ink)` 字；`C` =
-  `color-mix(in srgb, var(--active-bg) 78%, var(--panel-2))` 底 + `var(--active-ink)` 字
-  （`E` 的 78% 混进浅底，「权限开着但不是我显式开的」）；`E` = `var(--active-bg)` 底 + `var(--active-ink)` 字
+  `color-mix(in srgb, var(--active-bg) 65%, var(--panel-2))` 底 + `var(--active-ink)` 字
+  （65% `--active-bg` + 35% `--panel-2`，「权限开着但不是我显式开的」）；`E` = `var(--active-bg)` 底 + `var(--active-ink)` 字
   （沿用原来的深底样式）。
 - 文字仍是「读」「写」；按钮宽高、读写列对齐不变。
 - `data-perm-state="N|C|E"` 给判据；`data-on` / `data-tri` / `data-covered-by` / `data-derived-write` 保留；
   `title` 继续说明来源；`C` 的点击矩阵不变（`C→E`、`E→C/N`、无 `C→N`）。
 
-**代价（已知并接受）**：`C` 是 `E` 的 78% 混浅底 —— 它必须既与 `N` 的浅底分得开、又能让 `--active-ink` 的字读得清
+**代价（已知并接受）**：`C` 是 `E` 的 65% 混浅底 —— 它必须既与 `N` 的浅底分得开、又能让 `--active-ink` 的字读得清
 （比例是视觉调过的常数，深浅两套主题都靠视觉巡检兜底）；`C` 与 `E` 只差一层底色的浓淡，没有边框辅助
 ⇒ 深色主题下要确认这两档还分得清。
 
