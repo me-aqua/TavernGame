@@ -28,6 +28,7 @@ import {
   advanceTime,
   arrayRootOf,
   arrayValueFits,
+  canonicalRefValue,
   childrenOf,
   cloneValue,
   elementAt,
@@ -306,6 +307,8 @@ export function applyWrite({
       })
     }
     if (!valueFits(card.state, element, value)) throw reject()
+    // 多引用的顺序不参与语义：落盘前归一成 id 的数字自然序（单引用原样；不改调用方的数组）
+    value = canonicalRefValue(element, value)
   }
   const nextTree = { ...tree, [path]: value as Tree[string] }
   const [refIssue] = refTreeIssues(card, nextTree)
@@ -611,6 +614,8 @@ export async function runTurn({
   let tree: Tree = save.tree
   /** 本回合已执行节点的输出，按节点 id 索引（提示词的上游段从这里取） */
   const outputs: Record<string, string> = {}
+  /** 本回合已执行节点**最终成功**的调用，按节点 id 索引（提示词的 `<上游工具调用·…>` 段从这里取） */
+  const upstreamToolCalls: Record<string, TraceToolCall[]> = {}
   /** 这张卡的时间模式：真 provider 的工具表按它收窄 `advance_time.unit` 的枚举（卡已校验过） */
   const timeMode = timeElementOf(card).timeMode as TimeMode
 
@@ -736,7 +741,14 @@ export async function runTurn({
     // 提示词里的状态值读的是**本回合此刻**的 tree：前面的节点写进去的东西，后面节点看得见
     // （写入同时累积进本回合的 tree，回合收尾与叙事一起提交进新 save）。
     // 重试时这一段是 base prompt，错误块由 `runNode` 追加在它末尾。
-    const basePrompt = buildPrompt({ card, save: { ...save, tree }, node, action, outputs })
+    const basePrompt = buildPrompt({
+      card,
+      save: { ...save, tree },
+      node,
+      action,
+      outputs,
+      toolCalls: upstreamToolCalls,
+    })
     const done = await runNode({ node, preset, tree, basePrompt })
     tree = done.tree
     for (const event of done.events) push(event)
@@ -760,6 +772,7 @@ export async function runTurn({
 
     if (node.type === 'output') push({ type: 'narration', text: done.reply.text, at: now() })
     outputs[node.id] = done.reply.text
+    upstreamToolCalls[node.id] = done.toolCalls
   }
 
   const totalMs = Date.now() - turnStartedAt

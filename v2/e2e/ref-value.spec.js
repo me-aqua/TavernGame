@@ -3,7 +3,8 @@
  *
  * 这一份量的是玩家在界面上点得到的那几件事：
  *   · 单引用：空 = null（没有「空手 / 未持有」这类名字）、行里显示投影字段不是裸 id、× 清空；
- *   · 单引用选择器：只列满足筛选的 item（银币不出现）、可按投影字段搜索、选中即写 id；
+ *   · 单引用选择器：只列满足筛选的 item（银币不出现）、选中即写 id
+ *     （阶段 4 补充契约 §1 起**没有搜索**，判据在 `ref-no-search.spec.js`）；
  *   · 多引用：`+ 添加引用` 追加一行、不产生空行、已选中的不可再选、行 × 删除、N / max 计数、
  *     到 max 添加禁用、删到最后一条 → null、低于 min 行内红字 + 保存被拦；
  *   · 源数组为空 / 筛选后无候选：min=0 存 null，min>0 保存被拦；
@@ -115,9 +116,7 @@ test.describe('单引用（max = 1，§6.2）', () => {
     expect(await initialOf(page, '2.5'), '删掉最后一条 = null').toBe(null)
   })
 
-  test('空状态点选择引用：只列筛选后的 item（银币不在）、可搜索、选中写 id；没有「空手」', async ({
-    page,
-  }) => {
+  test('空状态点选择引用：只列筛选后的 item（银币不在）、选中写 id；没有「空手」', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const scope = initialRow('2.8')
@@ -128,12 +127,6 @@ test.describe('单引用（max = 1，§6.2）', () => {
     const pickerText = await page.locator('[data-ref-picker]').innerText()
     expect(pickerText, '银币（可手持 = 否）不出现').not.toContain('银币')
     expect(pickerText, '候选要显示投影字段').toContain('短剑')
-
-    // 按投影字段搜索
-    await page.locator('[data-ref-picker-search]').fill('剑')
-    expect(await candidateIds(page)).toEqual([ID.sword])
-    await page.locator('[data-ref-picker-search]').fill('')
-    expect(await candidateIds(page)).toEqual([ID.sword, ID.cloak])
 
     await page.locator(`[data-ref-candidate="${ID.cloak}"]`).click()
     await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
@@ -189,10 +182,11 @@ test.describe('多引用（max > 1，§6.3）', () => {
       texts.every((text) => text !== ''),
       '不许出现空行',
     ).toBe(true)
-    expect(texts[1]).toContain('短剑')
+    expect(texts[0]).toContain('短剑')
+    expect(texts[1]).toContain('斗篷')
 
     expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.6'), '顺序保留').toEqual([ID.cloak, ID.sword])
+    expect(await initialOf(page, '2.6'), '按 id_N 自然序归一（不保留勾选顺序）').toEqual([ID.sword, ID.cloak])
   })
 
   test('到达 max 时添加禁用；行 × 删到最后一条 → null', async ({ page }) => {
@@ -205,13 +199,13 @@ test.describe('多引用（max > 1，§6.3）', () => {
     await expect(page.locator(`${scope} [data-ref-count]`)).toHaveText(/^\s*3\s*\/\s*3\s*$/)
     await expect(page.locator(`${scope} [data-ref-add]`), '到 max 就停').toBeDisabled()
 
-    // 删中间那条：剩下的顺序是 斗篷 / 银币
+    // 删中间那条：剩下的顺序是 短剑 / 银币（自然序）
     await page.locator(`${scope} [data-ref-row="2"] [data-ref-row-remove]`).click()
     await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(2)
     const texts = await page
       .locator(`${scope} [data-ref-row]`)
       .evaluateAll((rows) => rows.map((item) => item.innerText))
-    expect(texts[0]).toContain('斗篷')
+    expect(texts[0]).toContain('短剑')
     expect(texts[1]).toContain('银币')
 
     // 删空

@@ -5,6 +5,7 @@
  *   · 单引用（`max = 1`）：有值 ⇒ 一行；零条 ⇒ 「选择引用」按钮；
  *   · 多引用（`max > 1`）：行构建器 —— 每行一条、`+ 添加引用` 追加、`N / max` 计数、
  *     到达 `max` 时添加按钮禁用、删到最后一条回到 `null`；
+ *     值的顺序不参与语义：写回草稿前按 `id_N` 的数字自然序归一（`id_2 < id_10`），不保留勾选顺序；
  *   · 零条就是 `null`（不发明「空手 / 未持有」这类业务名字），没有预览面板；
  *   · 行里显示投影字段，永远不显示裸 id；候选来自源数组，已选中的不再出现在选择器里；
  *   · 少于 `min` 时行内红字（`[data-ref-error]`）；保存拦不拦由数据层的值校验判。
@@ -12,7 +13,7 @@
 import { computed, ref } from 'vue'
 import RefPicker from './RefPicker.vue'
 import { candidatesOf, itemOf, rowTextOf } from './ref-support'
-import { isMultiRef, refBoundsOf, refIdsOf } from '../core/statetree'
+import { canonicalRefValue, isMultiRef, refBoundsOf, refIdsOf } from '../core/statetree'
 import type { StateElement, TreeValue } from '../core/types'
 import { t } from '../i18n'
 
@@ -52,11 +53,14 @@ const rows = computed(() =>
 const picking = ref(false)
 
 /**
- * 多引用的值是 id 数组（有序、不重复）；`core` 的 `TreeValue` 只写了「item 对象数组」那一档，
- * 所以写回时按值树的一档交出去 —— 值路径那一格的形状由数据层的 `refShapeFits` 判。
+ * 多引用的值是 id 数组；`core` 的 `TreeValue` 只写了「item 对象数组」那一档，所以写回时按值树的一档
+ * 交出去 —— 值路径那一格的形状由数据层的 `refShapeFits` 判。
+ *
+ * 只给多引用用（单引用走 id 字符串，不经过这里）：落草稿前按核心的规范序归一，
+ * 于是卡编辑器保存下来的初始值 / 存档当前值都是 `id_N` 自然序，与引擎写入、读取投影同一个口径。
  */
 function valueTreeOf(ids0: string[]): TreeValue {
-  return ids0 as unknown as TreeValue
+  return canonicalRefValue(props.element, ids0) as unknown as TreeValue
 }
 
 /** 还可以再选几条（低于 `min` 时就是行内红字要说的数） */
@@ -69,7 +73,7 @@ const errorText = computed(() =>
     : t('editor.refBelowMin', { min: bounds.value.min }),
 )
 
-/** 选一条：单引用写 id，多引用追加到尾部（顺序就是值的顺序） */
+/** 选一条：单引用写 id；多引用追加后按自然序归一（顺序不参与语义，存的是规范序） */
 function pick(id: string): void {
   picking.value = false
   emit('change', multi.value ? valueTreeOf([...ids.value, id]) : id)

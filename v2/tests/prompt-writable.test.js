@@ -273,7 +273,7 @@ describe('可写状态块：非 output 节点都有，位置在状态树之后',
 })
 
 describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），未列出的只读', () => {
-  it('示例卡 check：11 条值路径（1.1 与 1.1.1 各自显式开着；含 1.4 / 2.5 / 2.6），且不含时间 0', async () => {
+  it('示例卡 check：10 条值路径（1.1 与 1.1.1 各自显式开着；含 1.4 / 2.4 / 2.6），且不含时间 0', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
     const prompt = await promptOf({ card, save, node: nodeOf(card, 'check') })
@@ -290,7 +290,7 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
       { path: '1.3', name: '氛围', type: 'text' },
       {
         path: '1.4',
-        name: '增益定义',
+        name: '状态',
         type: 'array',
         fields: [
           { name: '名称', type: 'text' },
@@ -307,13 +307,11 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
         fields: [
           { name: '物品', type: 'text' },
           { name: '数量', type: 'integer', min: 0, max: 999 },
-          { name: '可手持', type: 'enum' },
         ],
       },
-      { path: '2.5', name: '主手', type: 'ref', source: '2.4', min: 0, max: 1 },
       {
         path: '2.6',
-        name: '当前增益',
+        name: '当前状态',
         type: 'array',
         fields: [
           { name: '来源', type: 'ref' },
@@ -344,7 +342,7 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
     )
   })
 
-  it('示例卡 check：11 条路径每一行都写明值形态；2.2「体力」行明确是 JSON 整数', async () => {
+  it('示例卡 check：10 条路径每一行都写明值形态；2.2「体力」行明确是 JSON 整数', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
     const prompt = await promptOf({ card, save, node: nodeOf(card, 'check') })
@@ -353,11 +351,9 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
     expect(
       lines.map((line) => line.path),
       '示例卡 check 的可写路径清单',
-    ).toHaveLength(11)
+    ).toHaveLength(10)
     for (const line of lines) {
-      // 引用行写的是 item id / null（不是 JSON 标量）；其余行必须点名 JSON 值形态
-      const wants = line.path === '2.5' ? /item id/ : /JSON 字符串|JSON 整数|JSON 数组/
-      expect(line.constraint, `${line.path} 这一行没写合法值形态`).toMatch(wants)
+      expect(line.constraint, `${line.path} 这一行没写合法值形态`).toMatch(/JSON 字符串|JSON 整数|JSON 数组/)
     }
 
     const stamina = lines.find((line) => line.path === '2.2')

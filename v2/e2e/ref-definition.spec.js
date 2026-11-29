@@ -3,7 +3,8 @@
  *
  * 这一份量的是作者在界面上点得到的定义动作：
  *   · 非时间元素的类型下拉里有「引用」；时间行仍是三档模式选择器；`object` 不是可选目标；
- *   · 引用自：只列数组（非数组一律不可选）、显示层级路径、可搜索；切源清空字段与筛选；
+ *   · 引用自：只列数组（非数组一律不可选）、显示层级路径；切源清空字段与筛选；
+ *     ⚠️ 阶段 4 补充契约 §1 起**没有搜索**（判据在 `ref-no-search.spec.js`）；
  *   · 引用字段：只列直接标量字段（text / integer / enum），至少一个，勾选顺序 = 保存顺序；
  *   · 筛选（可选）：单字段等值，值控件跟字段类型走，清空 = 不筛选，不做 AND / OR；
  *   · min / max：整数、默认 0 / 1、`0<=min<=max`、`1<=max<=999`，非法组合保存被拦并点名；
@@ -20,7 +21,6 @@ import { defCard, refCard } from './support/ref-fixtures.js'
 const row = (code) => `[data-state-item="${code}"]`
 const typeSelect = '[data-state-type]'
 const source = '[data-ref-source]'
-const sourceSearch = '[data-ref-source-search]'
 const filterField = '[data-ref-filter-field]'
 const filterValue = '[data-ref-filter-value]'
 const minInput = '[data-ref-min]'
@@ -142,7 +142,7 @@ test.describe('类型下拉：引用是可选类型（§5 / §9.2）', () => {
   })
 })
 
-test.describe('引用自：只列数组 + 层级路径 + 搜索（§5.1）', () => {
+test.describe('引用自：只列数组 + 层级路径（§5.1；§1 起没有搜索）', () => {
   test('只有数组节点可选；文字 / 数字 / 下拉 / 对象 / 时间全部不可选', async ({ page }) => {
     await openEditor(page, defCard())
     await switchToRef(page, '2.5')
@@ -164,22 +164,6 @@ test.describe('引用自：只列数组 + 层级路径 + 搜索（§5.1）', () 
     const text = await page.locator(`${source} option[value="2.4"]`).textContent()
     expect(text).toContain('2.4')
     expect(text).toContain('背包')
-  })
-
-  test('引用自可搜索（按编号 / 名字），清空恢复全部数组', async ({ page }) => {
-    await openEditor(page, defCard())
-    await switchToRef(page, '2.5')
-
-    const search = page.locator(sourceSearch)
-    await expect(search, '引用自要能搜').toBeVisible()
-    await search.fill('背包')
-    expect(await sourceCodes(page)).toEqual(['2.4'])
-    await search.fill('2.6')
-    expect(await sourceCodes(page)).toEqual(['2.6'])
-    await search.fill('zzz')
-    expect(await sourceCodes(page), '搜不到就一个都不给').toEqual([])
-    await search.fill('')
-    expect(await sourceCodes(page)).toEqual(['2.4', '2.6', '2.7', '2.8'])
   })
 })
 

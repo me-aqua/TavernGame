@@ -26,10 +26,10 @@ import {
 import { integerRangeOf, valueFits } from './state-values'
 import { elementOfPath, pathsOf } from './state-data'
 import { isFieldRef } from './state-refs'
-import { isItemId, refDefinitionIssues, refValueIssues } from './state-ref-type'
+import { isItemId, refBoundsOf, refDefinitionIssues, refIdsOf, refValueIssues } from './state-ref-type'
 import { HOLIDAY_GROUPS } from './holidays'
 import { TIME_MODES, isTimeValue } from './timevalue'
-import type { Card, Holidays, StateElement, Tree } from './types'
+import type { Card, Holidays, Save, StateElement, Tree } from './types'
 import type { ErrorCode } from './errors'
 
 /**
@@ -147,11 +147,13 @@ function stateIssues(card: Card, checkInitial: boolean): CardIssue[] {
 
   for (const element of state) {
     const children = childrenOf(state, element.code)
-    // 同级孩子从 1 起连续编号（编号铁律）
+    // 兄弟从 1 起、严格升序、不重复；**允许断号**（删掉中间一格后，后面的 code 不重排的卡照样合法 ——
+    // 样例卡的 2.4 / 2.6 就是这样）。根层仍是 1..n（见上一条）。
     const segments = children.map((child) => Number(child.code.split('.').at(-1)))
-    if (segments.some((segment, index) => segment !== index + 1)) {
-      add(element.code, '', t('issue.childNumbering', { code: element.code }))
-    }
+    const numbered =
+      segments.length === 0 ||
+      (segments[0] === 1 && segments.every((segment, index) => index === 0 || segment > segments[index - 1]))
+    if (!numbered) add(element.code, '', t('issue.childNumbering', { code: element.code }))
     const field = isInsideArray(state, element.code)
     // 数组子树里只有时间不能当字段；标量字段可以和普通节点一样**有自身值 + 子字段**
     if (field && element.type === 'time') add(element.code, '', t('issue.timeField', { code: element.code }))
@@ -462,6 +464,167 @@ export function saveTreeIssues(card: Card, tree: Tree): CardIssue[] {
   }
   issues.push(...refTreeIssues(card, tree))
   return issues
+}
+
+/**
+ * 存档模式（从某一份存档进它的卡编辑页）的 **ref 定义自由度**（阶段 4 补充契约 §4）。
+ *
+ * `prevCard` 是这一局现在的快照（`save.cardSnapshot`），`nextCard` 是草稿，`save.tree` 是这一局的当前值。
+ * 绑定存档之后 ref 定义只许**放宽** —— 会把这一局已有的值弄坏或换意思的改动一律拒绝：
+ *   · 冻结：`refSource` / `refFields` / 类型 / 子元素 schema / 单引用 ↔ 多引用；
+ *   · 筛选：移除永远允许；新增或改字段 / 值 ⇒ 当前每一条引用都得满足新筛选；
+ *   · `min` 调小 / `max` 调大永远允许；反向收紧 ⇒ 当前数量仍要落在新范围里。
+ * 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**（§4 末条）。
+ *
+ * 卡模式（活卡编辑）不该调用它：改活卡只影响新存档，旧存档看自己的 `cardSnapshot`。
+ */
+export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): CardIssue[] {
+  const issues: CardIssue[] = []
+  const separator = t('prompt.enumSeparator')
+  for (const before of prevCard.state) {
+    if (before.type !== 'ref') continue
+    const after = nextCard.state.find((element) => element.code === before.code)
+    if (after === undefined) continue
+    // 当前值住在**上一份快照**那张定义的路径下（草稿换了定义，值不会跟着搬）
+    const path = pathsOf(prevCard.state, before.code)[0] ?? pathsOf(nextCard.state, before.code)[0] ?? ''
+    const pointer = path === '' ? null : (save.tree[path] ?? null)
+    const current = currentRefTextOf(pointer)
+    const add = (message: string): void => {
+      issues.push({ code: before.code, path, message, errorCode: 'E_VALIDATION' })
+    }
+    if (after.type !== 'ref') {
+      add(t('issue.refBoundType', { save: save.id, code: before.code, current, type: after.type }))
+      continue
+    }
+    // 定义本身被换过（源 / 投影 / 子元素 schema / 单多形状）⇒ 冻结；这时再拿「当前值满足不满足」去判
+    // 已经没意义（值是按旧定义存的），所以只报冻结那几条
+    let frozen = false
+    if (before.refSource !== after.refSource) {
+      frozen = true
+      add(
+        t('issue.refBoundSource', {
+          save: save.id,
+          code: before.code,
+          current,
+          source: String(after.refSource),
+        }),
+      )
+    }
+    const beforeFields = before.refFields ?? []
+    const afterFields = after.refFields ?? []
+    if (!sameList(beforeFields, afterFields)) {
+      frozen = true
+      add(
+        t('issue.refBoundFields', {
+          save: save.id,
+          code: before.code,
+          current,
+          fields: afterFields.join(separator),
+        }),
+      )
+    }
+    if (childSchemaText(prevCard.state, before.code) !== childSchemaText(nextCard.state, after.code)) {
+      frozen = true
+      add(
+        t('issue.refBoundChildren', {
+          save: save.id,
+          code: before.code,
+          current,
+          fields: childrenOf(nextCard.state, after.code)
+            .map((child) => child.code)
+            .join(separator),
+        }),
+      )
+    }
+    const boundsBefore = refBoundsOf(before)
+    const boundsAfter = refBoundsOf(after)
+    if ((boundsBefore.max === 1) !== (boundsAfter.max === 1)) {
+      frozen = true
+      add(t('issue.refBoundMulti', { save: save.id, code: before.code, current, max: boundsAfter.max }))
+    }
+    if (frozen) continue
+    const count = refCountOf(pointer)
+    if (boundsAfter.min > boundsBefore.min && count < boundsAfter.min) {
+      add(t('issue.refBoundMin', { save: save.id, code: before.code, current, min: boundsAfter.min }))
+    }
+    if (boundsAfter.max < boundsBefore.max && count > boundsAfter.max) {
+      add(t('issue.refBoundMax', { save: save.id, code: before.code, current, max: boundsAfter.max }))
+    }
+    const filter = after.refFilter
+    if (filter !== undefined && !sameFilter(before.refFilter, filter)) {
+      const sourceItems = save.tree[after.refSource ?? '']
+      const items = Array.isArray(sourceItems) ? sourceItems : []
+      const failing = refIdsOf(after, pointer).filter((id) => {
+        const item = items.find((entry) => isRecord(entry) && entry.id === id)
+        return item === undefined || item[filter.field] !== filter.value
+      })
+      if (failing.length > 0) {
+        add(
+          t('issue.refBoundFilter', {
+            save: save.id,
+            code: before.code,
+            current,
+            ids: failing.join(separator),
+            field: filter.field,
+            value: JSON.stringify(filter.value),
+          }),
+        )
+      }
+    }
+  }
+  return issues
+}
+
+/** 这一局当前的引用值长什么样（写进拒绝消息：单引用给 id、多引用给条数 + id） */
+function currentRefTextOf(pointer: unknown): string {
+  if (pointer === null || pointer === undefined) return t('issue.refBoundEmpty')
+  if (Array.isArray(pointer)) {
+    return t('issue.refBoundCount', { count: pointer.length, ids: pointer.join(t('prompt.enumSeparator')) })
+  }
+  return String(pointer)
+}
+
+/** 当前引用条数（零条 = `null`；单引用非空 = 1） */
+function refCountOf(pointer: unknown): number {
+  if (pointer === null || pointer === undefined) return 0
+  return Array.isArray(pointer) ? pointer.length : 1
+}
+
+/** 两个字符串数组逐位相等（投影顺序也算定义的一部分） */
+function sameList(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index])
+}
+
+/** 筛选条件相等（字段与值都相同才算没改；移除 = 放宽，不在这里判） */
+function sameFilter(left: StateElement['refFilter'], right: StateElement['refFilter']): boolean {
+  if (left === undefined || right === undefined) return left === right
+  return left.field === right.field && left.value === right.value
+}
+
+/**
+ * 引用子元素的 schema 指纹：code / 类型 / 类型专属格子 / 孩子递归。
+ * **名字与备注不算**：它们是显示标签，不是「这一局的值怎么解释」的一部分。
+ */
+function childSchemaText(state: StateElement[], code: string): string {
+  return JSON.stringify(childrenOf(state, code).map((child) => childSchemaOf(state, child)))
+}
+
+function childSchemaOf(state: StateElement[], element: StateElement): Record<string, unknown> {
+  return {
+    code: element.code,
+    type: element.type,
+    values: element.values ?? null,
+    min: element.min ?? null,
+    max: element.max ?? null,
+    stepMin: element.stepMin ?? null,
+    stepMax: element.stepMax ?? null,
+    timeMode: element.timeMode ?? null,
+    holidays: element.holidays ?? null,
+    refSource: element.refSource ?? null,
+    refFields: element.refFields ?? null,
+    refFilter: element.refFilter ?? null,
+    children: childrenOf(state, element.code).map((child) => childSchemaOf(state, child)),
+  }
 }
 
 /**

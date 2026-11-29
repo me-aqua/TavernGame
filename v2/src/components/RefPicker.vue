@@ -2,10 +2,10 @@
 /**
  * 源 item 选择器（引用契约 §6.2 / §6.3）：只列满足筛选条件、还没被选中的 item。
  *
- * 每行显示**投影字段**（不是裸 id）；可以按投影字段搜索；`[data-ref-picker-close]` 不开火地关掉。
+ * 每行显示**投影字段**（不是裸 id）；`[data-ref-picker-close]` 不开火地关掉。
  * 候选为空时一个 `[data-ref-candidate]` 都不渲染 —— 源数组为空、或筛选后没有 item，就是空列表。
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { candidatesOf, rowTextOf } from './ref-support'
 import type { StateElement } from '../core/types'
 import { t } from '../i18n'
@@ -21,32 +21,18 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pick: [id: string]; close: [] }>()
 
-/** 搜索框的草稿：只过滤候选行，不写卡 */
-const query = ref('')
-
-/** 候选行：id + 投影文字（搜索按投影文字匹配） */
+/** 候选行：id + 投影文字（顺序 = 源数组顺序） */
 const rows = computed(() =>
-  candidatesOf(props.element, props.items, props.taken)
-    .map((item) => ({ id: String(item.id), text: rowTextOf(props.state, props.element, item) }))
-    .filter((row) => query.value === '' || row.text.includes(query.value)),
+  candidatesOf(props.element, props.items, props.taken).map((item) => ({
+    id: String(item.id),
+    text: rowTextOf(props.state, props.element, item),
+  })),
 )
-
-/** 搜索框输入：清空即恢复全部候选 */
-function setQuery(event: Event): void {
-  query.value = (event.target as HTMLInputElement).value
-}
 </script>
 
 <template>
   <div class="picker-backdrop">
     <div class="picker" data-ref-picker role="dialog" aria-modal="true">
-      <input
-        class="picker-search"
-        data-ref-picker-search
-        :value="query"
-        :placeholder="t('editor.refSearch')"
-        @input="setQuery"
-      />
       <div class="picker-rows scroll">
         <button
           v-for="row in rows"
@@ -91,10 +77,6 @@ function setQuery(event: Event): void {
   border: 1px solid var(--line-strong);
   background: var(--panel);
   box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
-}
-
-.picker-search {
-  width: 100%;
 }
 
 .picker-rows {

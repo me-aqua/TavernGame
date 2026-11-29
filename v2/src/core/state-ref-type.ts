@@ -47,6 +47,26 @@ export function isItemId(value: unknown): value is string {
   return typeof value === 'string' && /^id_\d+$/.test(value)
 }
 
+/** id 的数字编号（`id_10` ⇒ 10）：排多引用顺序用它，不用字典序（字典序里 `id_10` 排在 `id_2` 前面） */
+export function idNumber(id: string): number {
+  return Number(id.slice(3))
+}
+
+/** 一串 id 的**自然序副本**（按编号从小到大；不改入参） */
+function sortedIds(ids: string[]): string[] {
+  return [...ids].sort((left, right) => idNumber(left) - idNumber(right))
+}
+
+/**
+ * 引用值的规范顺序：多引用按 `id_N` 的**数字自然序**（`id_2 < id_10`），**单引用原样返回**
+ * （`max = 1` 只有一个 id，没有顺序可言）。返回新数组，不改入参。
+ * 顺序不参与语义 —— 写入时归一到这里，读取 / 提示词也按这个顺序投影。
+ */
+export function canonicalRefValue(element: StateElement, value: unknown): unknown {
+  if (!isMultiRef(element) || !Array.isArray(value)) return value
+  return sortedIds(value as string[])
+}
+
 /** 一个数组值里现有的 id 列表（只收合法 id） */
 export function itemIdsOf(items: unknown): string[] {
   if (!Array.isArray(items)) return []
@@ -103,11 +123,14 @@ export function refPointerOf(state: StateElement[], element: StateElement, value
   return isRecord(value) ? value[`${element.code}.0`] : value
 }
 
-/** 引用值里要解析的 id（单引用一个 / 多引用一串；null / 坏形状 ⇒ 空） */
+/**
+ * 引用值里要解析的 id（单引用一个 / 多引用一串；null / 坏形状 ⇒ 空）。
+ * **多引用按 `id_N` 的自然序**（存储里的写法不算数：旧存档 / 手改的树读出来也是自然序）。
+ */
 export function refIdsOf(element: StateElement, value: unknown): string[] {
   if (value === null || value === undefined) return []
   if (typeof value === 'string') return isMultiRef(element) ? [] : [value]
-  if (Array.isArray(value)) return isMultiRef(element) ? value.filter(isItemId) : []
+  if (Array.isArray(value)) return isMultiRef(element) ? sortedIds(value.filter(isItemId)) : []
   return []
 }
 
@@ -121,7 +144,7 @@ export function refProjectionOf(
 }
 
 /**
- * 一个引用值的投影：`null` ⇒ `null`；单引用 ⇒ 对象；多引用 ⇒ 对象数组。
+ * 一个引用值的投影：`null` ⇒ `null`；单引用 ⇒ 对象；多引用 ⇒ 对象数组（按 id 自然序）。
  * 源 item 找不到 / id 不合法时返回 `null`（校验那一条会先拦住；这里只做投影）。
  */
 export function refValueOf(
@@ -136,7 +159,7 @@ export function refValueOf(
     source.find((item) => isRecord(item) && item.id === id) as Record<string, unknown> | undefined
   if (isMultiRef(element)) {
     if (!Array.isArray(value)) return null
-    return value.flatMap((id) => {
+    return refIdsOf(element, value).flatMap((id) => {
       const item = itemOf(id)
       return item === undefined ? [] : [refProjectionOf(state, element, item)]
     })

@@ -6,7 +6,7 @@
  *   · 数组 item 字段：标量字段的孩子 off，object / array 字段的孩子 on；
  *   · 读 / 写 **同一套**容器口径（写侧也要对称，不只读侧）；
  *   · 点父标量 ⇒ 不吞掉单独开着的孩子 ref；点父容器 ⇒ 去掉冗余的后代 ref；
- *   · 点被容器派生亮的子行 ⇒ 拆开容器，真的关掉这一列。
+ *   · 点被容器派生亮的子行 ⇒ 钉成显式（权限仍开、角标消失、父容器不动）。
  *
  * 判据只用既有 `data-*` 钩子：`[data-state-item] [data-eyes="read"|"write"]` 的 `data-on`。
  */
@@ -197,30 +197,34 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
     expect(sorted((await storedRefs(page)).reads)).toEqual(['2.2.3', '2.2.3.1'])
   })
 
-  test('[E14] 只开着 object 3 时点孩子 3.1 ⇒ 拆开 3，3.1 灭、3.2 / 3.3 亮', async ({ page }) => {
+  test('[E14] 只开着 object 3 时点孩子 3.1 ⇒ 钉成显式（3 仍 all、3.2 / 3.3 仍覆盖）', async ({ page }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['3'] })
     await openEditor(page, card)
 
     await expectEye(page, '3.1', 'read', true)
     await page.locator(readEye('3.1')).click()
-    await expectEye(page, '3', 'read', false)
-    await expectEye(page, '3.1', 'read', false)
+    await expectEye(page, '3', 'read', true)
+    await expectEye(page, '3.1', 'read', true)
+    await expect(page.locator(readEye('3.1')), '显式之后角标消失').not.toHaveAttribute('data-covered-by')
     await expectEye(page, '3.2', 'read', true)
     await expectEye(page, '3.3', 'read', true)
+    await expect(page.locator(readEye('3.2')), '兄弟仍被容器覆盖').toHaveAttribute('data-covered-by', '3')
     await save(page)
-    expect(sorted((await storedRefs(page)).reads)).toEqual(['3.2', '3.3', '3.4'])
+    expect(sorted((await storedRefs(page)).reads)).toEqual(['3', '3.1'])
   })
 
-  test('[E15] 只开着 array 2.2 时点字段 2.2.1 ⇒ 拆开容器，其余字段仍亮（回归）', async ({ page }) => {
+  test('[E15] 只开着 array 2.2 时点字段 2.2.1 ⇒ 钉成显式（2.2 仍 all、其余字段仍覆盖）', async ({ page }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['2.2'] })
     await openEditor(page, card)
 
     await page.locator(readEye('2.2.1')).click()
-    await expectEye(page, '2.2', 'read', false)
-    await expectEye(page, '2.2.1', 'read', false)
+    await expectEye(page, '2.2', 'read', true)
+    await expectEye(page, '2.2.1', 'read', true)
+    await expect(page.locator(readEye('2.2.1'))).not.toHaveAttribute('data-covered-by')
     await expectEye(page, '2.2.2', 'read', true)
+    await expect(page.locator(readEye('2.2.2'))).toHaveAttribute('data-covered-by', '2.2')
     await save(page)
-    expect(sorted((await storedRefs(page)).reads)).toEqual(['2.2.2', '2.2.3', '2.2.4', '2.2.5'])
+    expect(sorted((await storedRefs(page)).reads)).toEqual(['2.2', '2.2.1'])
   })
 
   test('[E16] 只开着孩子 3.1 时点 object 3 ⇒ 只留父 3（容器开 = 全选，去冗余）', async ({ page }) => {

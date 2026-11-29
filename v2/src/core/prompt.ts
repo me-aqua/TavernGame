@@ -11,14 +11,25 @@
  *      `output` 节点整段不出现（它什么也不写）。
  *   4. `<游戏历史记录>` + 历史条目（开场白打头，其后是最近 `historyTurns` 条叙事 + 行动，按事件先后排；
  *      本回合行动在最后）
- *   5. `<上游输出·{nodeName}>` + 正文（`node.readsUpstream` 点名的那些节点，按**链顺序**取输出，逐字）
+ *   5. `<上游输出·{nodeName}>` + 正文（`node.readsUpstream` 点名的那些节点，按**链顺序**取输出，逐字）；
+ *      紧跟一段 `<上游工具调用·{nodeName}>`（同一上游本回合**最终成功**的调用，一行一条，没有就不出段）
  *   6. `<节点提示词>` + 正文（逐字）
  *
  * 空段连标记一起省略：那一段没有正文，就不留一行光秃秃的标题（`<可写状态>` 例外：非 `output` 节点
  * 没有写权限也要说清楚）。
  * 眼睛语义一句话：`reads` 里有它就读，没有就一个字符都不出现；`writable` 只进 `<可写状态>`。
  */
-import type { Card, ChainNode, ItemObject, Save, SaveEvent, TimeMode, TimeValue, Tree } from './types'
+import type {
+  Card,
+  ChainNode,
+  ItemObject,
+  Save,
+  SaveEvent,
+  TimeMode,
+  TimeValue,
+  TraceToolCall,
+  Tree,
+} from './types'
 import { OPENING_PROMPT_ID } from './schema'
 import {
   childrenOf,
@@ -47,6 +58,8 @@ interface BuildPromptArgs {
   action: string
   /** 本回合已执行节点的输出，按节点 id 索引；只有排在当前节点前面的那些有值 */
   outputs: Record<string, string>
+  /** 本回合已执行节点的**最终成功**调用，按节点 id 索引（与 `outputs` 同构；失败尝试不在里面） */
+  toolCalls?: Record<string, TraceToolCall[]>
 }
 
 /** 一份「引用已经解析成投影」的树副本：状态段按它投影（源 item 改了，引用自然看到新值） */
@@ -576,7 +589,7 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
 }
 
 // 拼一个节点的提示词：六段按契约顺序接起来，眼睛没打开的段一个字都不放
-export function buildPrompt({ card, save, node, action, outputs }: BuildPromptArgs): string {
+export function buildPrompt({ card, save, node, action, outputs, toolCalls = {} }: BuildPromptArgs): string {
   const blocks: string[] = []
 
   // 公共提示词：一块一个标记；正文为空的那一块没有东西可读，标记也不留
@@ -603,11 +616,21 @@ export function buildPrompt({ card, save, node, action, outputs }: BuildPromptAr
     `<${t('prompt.historyBlock')}>\n${historyLines(opening, save.events, node.historyTurns, action).join('\n')}`,
   )
 
-  // 上游按**链顺序**拼（不是按点击/存储顺序）：谁先跑完，谁的话在前；一段一个标记
+  // 上游按**链顺序**拼（不是按点击/存储顺序）：谁先跑完，谁的话在前；一段一个标记。
+  // 每个上游的输出段后面紧跟它自己的工具调用段（同一份名单决定谁能出现 —— 只有 readsUpstream）
   for (const other of card.chain) {
-    const text = node.readsUpstream.includes(other.id) ? outputs[other.id] : undefined
+    if (!node.readsUpstream.includes(other.id)) continue
+    const text = outputs[other.id]
     if (text !== undefined && text !== '') {
       blocks.push(`<${t('prompt.upstreamBlock', { name: other.name })}>\n${text}`)
+    }
+    const calls = toolCalls[other.id] ?? []
+    if (calls.length > 0) {
+      const lines = calls.map(
+        (call) =>
+          `- ${call.name}(${JSON.stringify(call.args)})${call.result === undefined ? '' : ` → ${call.result}`}`,
+      )
+      blocks.push(`<${t('prompt.upstreamToolsBlock', { name: other.name })}>\n${lines.join('\n')}`)
     }
   }
 

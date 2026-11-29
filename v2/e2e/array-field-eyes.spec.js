@@ -6,7 +6,7 @@
  *   · 点字段眼睛 ⇒ `reads` / `writable` 里真的出现字段 code；保存成功（不再报悬空引用）；
  *   · 父行只有两态：满 / 未（**子引用不点亮父行**；object / array 祖先的 ref 覆盖到它时它是满）；
  *     点父行 = 全选 / 全反选（标量父只切自己，容器父收掉后代冗余）；
- *   · 父引用已开时点字段 ⇒ 拆开父引用，真的关掉那一列（不是点不动的假眼睛）；
+ *   · 父引用已开时点字段 ⇒ 这一格**钉成显式**（权限仍开、角标消失、父容器不动）；再点一次才落回被覆盖；
  *   · 模型拿字段写权限时，`write_state({path:'2.4.1', value:[...]})` 真的整列落盘。
  *
  * 判据只用既有 `data-*` 钩子；界面文案不在这里钉。
@@ -90,7 +90,9 @@ test.describe('数组字段 · 编辑器眼睛', () => {
     expect((await storedRefs(page)).writable).toEqual([])
   })
 
-  test('容器写开 ⇒ 所有字段写眼睛亮、容器 all；拆开后父 none、另一列仍亮', async ({ page }) => {
+  test('容器写开 ⇒ 所有字段写眼睛亮、容器 all；点被覆盖的字段 ⇒ 钉成显式（父仍 all、兄弟仍覆盖）', async ({
+    page,
+  }) => {
     const card = cardWithRefs(holdCard({ id: 'c-container-write-eyes' }), { writable: ['2.4'] })
     await openEditor(page, card)
 
@@ -101,14 +103,16 @@ test.describe('数组字段 · 编辑器眼睛', () => {
     expect((await storedRefs(page)).writable).toEqual(['2.4'])
 
     await page.locator(writeEye('2.4.1')).click()
-    await expect(page.locator(writeEye('2.4.1')), '拆开容器后这一列真的关掉').toHaveAttribute(
+    await expect(page.locator(writeEye('2.4.1')), 'C→E：权限仍开，只是变显式').toHaveAttribute(
       'data-on',
-      'false',
+      'true',
     )
-    await expect(page.locator(writeEye('2.4.2')), '另一列仍是字段引用').toHaveAttribute('data-on', 'true')
-    await expect(page.locator(writeEye('2.4')), '父眼只认自己的 code').toHaveAttribute('data-tri', 'none')
+    await expect(page.locator(writeEye('2.4.1')), '显式之后角标消失').not.toHaveAttribute('data-covered-by')
+    await expect(page.locator(writeEye('2.4.2')), '兄弟仍被容器覆盖').toHaveAttribute('data-on', 'true')
+    await expect(page.locator(writeEye('2.4.2'))).toHaveAttribute('data-covered-by', '2.4')
+    await expect(page.locator(writeEye('2.4')), '父容器没有被拆掉').toHaveAttribute('data-tri', 'all')
     expect(await save(page)).toBe(0)
-    expect((await storedRefs(page)).writable).toEqual(['2.4.2'])
+    expect([...(await storedRefs(page)).writable].sort()).toEqual(['2.4', '2.4.1'])
   })
 
   test('父 on ⇒ 字段全亮；父 off ⇒ 字段全灭；父 off 后点字段 ⇒ 只存子引用、父 none', async ({ page }) => {
@@ -215,7 +219,7 @@ test.describe('数组字段 · 编辑器眼睛', () => {
     expect((await storedRefs(page)).reads).toEqual([])
   })
 
-  test('父引用已开时点字段 ⇒ 拆开父引用，真的关掉这一列', async ({ page }) => {
+  test('父引用已开时点字段 ⇒ C→E 钉成显式（父仍 all、角标消失）', async ({ page }) => {
     const card = cardWithRefs(holdCard({ id: 'c-split-parent' }), {
       reads: ['2.4'],
       writable: ['2.4'],
@@ -224,32 +228,30 @@ test.describe('数组字段 · 编辑器眼睛', () => {
 
     await expect(page.locator(readEye('2.4.1'))).toHaveAttribute('data-on', 'true')
     await page.locator(readEye('2.4.1')).click()
-    await expect(page.locator(readEye('2.4.1')), '这一列必须真的关掉').toHaveAttribute('data-on', 'false')
-    await expect(page.locator(readEye('2.4')), '拆开后父眼 none').toHaveAttribute('data-tri', 'none')
+    await expect(page.locator(readEye('2.4.1')), 'C→E：权限仍开').toHaveAttribute('data-on', 'true')
+    await expect(page.locator(readEye('2.4.1')), '显式后角标消失').not.toHaveAttribute('data-covered-by')
+    await expect(page.locator(readEye('2.4')), '父容器没有被拆掉').toHaveAttribute('data-tri', 'all')
 
     await page.locator(writeEye('2.4.2')).click()
-    await expect(page.locator(writeEye('2.4.2'))).toHaveAttribute('data-on', 'false')
-    await expect(page.locator(writeEye('2.4')), '拆开后父眼 none').toHaveAttribute('data-tri', 'none')
+    await expect(page.locator(writeEye('2.4.2')), 'C→E：权限仍开').toHaveAttribute('data-on', 'true')
+    await expect(page.locator(writeEye('2.4.2'))).not.toHaveAttribute('data-covered-by')
+    await expect(page.locator(writeEye('2.4')), '父容器没有被拆掉').toHaveAttribute('data-tri', 'all')
 
     expect(await save(page)).toBe(0)
-    expect((await storedRefs(page)).reads).toEqual(['2.4.2'])
-    expect((await storedRefs(page)).writable).toEqual(['2.4.1'])
+    expect([...(await storedRefs(page)).reads].sort()).toEqual(['2.4', '2.4.1'])
+    expect([...(await storedRefs(page)).writable].sort()).toEqual(['2.4', '2.4.2'])
   })
 
-  test('更上层引用（2）也照同一条拆：只关这一列，2.4 里其余字段与 2 的兄弟都保住', async ({ page }) => {
+  test('更上层引用（2）也照同一条：点被覆盖的字段 ⇒ 钉成显式（2 仍 all）', async ({ page }) => {
     const card = cardWithRefs(holdCard({ id: 'c-split-ancestor' }), { reads: ['2'], writable: [] })
     await openEditor(page, card)
 
     await expect(page.locator(readEye('2.4.1'))).toHaveAttribute('data-on', 'true')
     await page.locator(readEye('2.4.1')).click()
-    await expect(page.locator(readEye('2.4.1'))).toHaveAttribute('data-on', 'false')
+    await expect(page.locator(readEye('2.4.1')), 'C→E：权限仍开').toHaveAttribute('data-on', 'true')
+    await expect(page.locator(readEye('2.4.1'))).not.toHaveAttribute('data-covered-by')
     expect(await save(page)).toBe(0)
-    expect((await storedRefs(page)).reads, '祖先 2 换成「除 2.4.1 外的每一层兄弟」').toEqual([
-      '2.1',
-      '2.2',
-      '2.3',
-      '2.4.2',
-    ])
+    expect([...(await storedRefs(page)).reads].sort(), '祖先 2 留着，只补显式 2.4.1').toEqual(['2', '2.4.1'])
   })
 
   test('对象祖先 2 的写授权整棵子树：2.4.1 写眼睛 on（读 / 写同一套容器口径）', async ({ page }) => {

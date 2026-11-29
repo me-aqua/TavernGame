@@ -1,0 +1,167 @@
+/**
+ * 阶段 4 补充 · **权限三态（N / C / E）的写按钮矩阵**（`.team/leader/2026-11-29/阶段4补充-契约.md` §5）。
+ *
+ * 三态：N 自己与容器祖先都不在；C 自己不在但容器祖先在（ref 也可由 `refSource` 带出）；
+ * E 自己的 code 显式在数组里。数组只存 E，C 现算、不落盘。
+ *
+ * 点击矩阵（owner 决定）：N→E；C→E（钉成显式，权限仍开、角标消失、祖先不动）；
+ * E→C（祖先还在）或 N；ref 的 C 若只由 `refSource` 带出 ⇒ no-op + title 说明来源。
+ *
+ * 判据只用既有 `data-*` 钩子 + `title` + CSS `::after` 的链条角标。
+ */
+import { expect, test } from '@playwright/test'
+import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { refCard } from './support/ref-fixtures.js'
+
+const row = (code) => `[data-state-item="${code}"]`
+const writeEye = (code) => `${row(code)} [data-eyes="write"]`
+
+/** 只改 `check` 节点的 `writable`（其它节点与读侧保持 fixture 原样） */
+function cardWithWritable(writable) {
+  const card = refCard()
+  return {
+    ...card,
+    chain: card.chain.map((node) => (node.id === 'check' ? { ...node, writable } : node)),
+  }
+}
+
+/** 开卡编辑器并选中判定节点（只有选中工作流节点才露出读 / 写按钮） */
+async function openEditor(page, writable) {
+  const card = cardWithWritable(writable)
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.edit(card.id),
+  })
+  await expect(page.locator('[data-page="editor"]')).toBeVisible()
+  await expect(page.locator('[data-state-tree]')).toBeVisible()
+  await page.locator('[data-node-id="check"]').click()
+}
+
+/** 点保存并等结果出现；返回错误清单条数（0 = 成功） */
+async function save(page) {
+  await page.locator('[data-save-card]').click()
+  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
+  return page.locator('[data-save-error]').count()
+}
+
+/** 盘上这张卡 `check` 节点的 `writable` */
+async function storedWritable(page) {
+  const card = (await readStorage(page, KEYS.cards))[0]
+  return card.chain.find((node) => node.id === 'check').writable
+}
+
+/** 按钮右上角的链条角标（CSS `::after` 的 content） */
+async function glyphOf(locator) {
+  return locator.evaluate((el) => el.ownerDocument.defaultView.getComputedStyle(el, '::after').content)
+}
+
+test('C：被容器带出的子行带 data-covered-by + title，与 ref 派生用同一枚 ⛓', async ({ page }) => {
+  await openEditor(page, ['2.4'])
+
+  const covered = page.locator(writeEye('2.4.1'))
+  await expect(covered, 'C：权限仍是开的').toHaveAttribute('data-on', 'true')
+  await expect(covered, '覆盖来源挂在写按钮上').toHaveAttribute('data-covered-by', '2.4')
+  await expect(covered, 'title 点名覆盖它的容器').toHaveAttribute('title', /被 2\.4 覆盖/)
+  await expect(covered, 'title 说清写容器时自动获得这一格').toHaveAttribute(
+    'title',
+    /写 2\.4 时自动获得这一格的权限/,
+  )
+  const coveredGlyph = await glyphOf(covered)
+  expect(coveredGlyph, '容器覆盖用链条角标').toContain('⛓')
+
+  // 同一页上 ref 的派生写（2.5 的源是 2.4）也是 C：两种来源共用同一枚角标
+  const derived = page.locator(writeEye('2.5'))
+  await expect(derived, 'ref 派生写仍挂自己的钩子').toHaveAttribute('data-derived-write', '2.4')
+  await expect(derived, '派生写不重复挂容器覆盖').not.toHaveAttribute('data-covered-by')
+  await expect(derived, 'ref 的 C 由源数组带出').toHaveAttribute('title', /随 2\.4 级联/)
+  expect(await glyphOf(derived), '容器覆盖与 ref 派生用同一枚 ⛓').toBe(coveredGlyph)
+})
+
+test('C→E：点被覆盖的子行 ⇒ 钉成显式（权限仍开、角标消失、祖先不动）', async ({ page }) => {
+  await openEditor(page, ['2.4'])
+
+  const covered = page.locator(writeEye('2.4.1'))
+  await covered.click()
+  await expect(covered, '权限仍然开着').toHaveAttribute('data-on', 'true')
+  await expect(covered, '显式之后角标消失').not.toHaveAttribute('data-covered-by')
+  await expect(covered, '显式之后 title 回到「写这个元素」').toHaveAttribute('title', '写这个元素')
+  await expect(page.locator(writeEye('2.4')), '祖先容器没有被拆掉').toHaveAttribute('data-tri', 'all')
+  await expect(page.locator(writeEye('2.4.2')), '兄弟仍被容器覆盖').toHaveAttribute('data-covered-by', '2.4')
+
+  expect(await save(page)).toBe(0)
+  expect([...(await storedWritable(page))].sort()).toEqual(['2.4', '2.4.1'])
+})
+
+test('E→C：点显式子行 ⇒ 摘掉自己（仍有覆盖 ⇒ C，角标回来）', async ({ page }) => {
+  await openEditor(page, ['2.4', '2.4.1'])
+
+  const explicit = page.locator(writeEye('2.4.1'))
+  await expect(explicit, '前置：显式 E 没有角标').not.toHaveAttribute('data-covered-by')
+  await explicit.click()
+  await expect(explicit, '权限仍开（祖先还在）').toHaveAttribute('data-on', 'true')
+  await expect(explicit, '角标回来').toHaveAttribute('data-covered-by', '2.4')
+  await expect(explicit, 'title 回到覆盖说明').toHaveAttribute('title', /被 2\.4 覆盖/)
+  await expect(page.locator(writeEye('2.4')), '祖先容器不动').toHaveAttribute('data-tri', 'all')
+
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page)).toEqual(['2.4'])
+})
+
+test('E→N：点唯一显式子行 ⇒ 摘掉自己且没有覆盖', async ({ page }) => {
+  await openEditor(page, ['2.4.1'])
+
+  const explicit = page.locator(writeEye('2.4.1'))
+  await expect(explicit).toHaveAttribute('data-on', 'true')
+  await explicit.click()
+  await expect(explicit, '没有覆盖 ⇒ 落回 N').toHaveAttribute('data-on', 'false')
+  await expect(explicit).not.toHaveAttribute('data-covered-by')
+  await expect(explicit).toHaveAttribute('title', '写这个元素')
+
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page)).toEqual([])
+})
+
+test('N→E：点没有权限的子行 ⇒ 把它的 code 加进 writable', async ({ page }) => {
+  await openEditor(page, [])
+
+  const eye = page.locator(writeEye('2.4.1'))
+  await expect(eye).toHaveAttribute('data-on', 'false')
+  await eye.click()
+  await expect(eye, 'N→E').toHaveAttribute('data-on', 'true')
+  await expect(eye).not.toHaveAttribute('data-covered-by')
+
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page)).toEqual(['2.4.1'])
+})
+
+test('关父容器 ⇒ 子行全部落回 N（不再被覆盖）', async ({ page }) => {
+  await openEditor(page, ['2.4'])
+
+  await expect(page.locator(writeEye('2.4.1'))).toHaveAttribute('data-on', 'true')
+  await page.locator(writeEye('2.4')).click()
+  await expect(page.locator(writeEye('2.4')), '父容器关闭').toHaveAttribute('data-tri', 'none')
+  for (const code of ['2.4.1', '2.4.2', '2.4.3']) {
+    const eye = page.locator(writeEye(code))
+    await expect(eye, `${code} 不再被覆盖`).toHaveAttribute('data-on', 'false')
+    await expect(eye).not.toHaveAttribute('data-covered-by')
+  }
+
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page)).toEqual([])
+})
+
+test('ref C（只由 refSource 带出）：点击是 no-op，title 说明派生来源', async ({ page }) => {
+  await openEditor(page, ['2.4'])
+
+  const refEye = page.locator(writeEye('2.5'))
+  await expect(refEye, 'ref 的 C 由源数组派生').toHaveAttribute('data-derived-write', '2.4')
+  await expect(refEye, '不挂容器覆盖钩子').not.toHaveAttribute('data-covered-by')
+  await expect(refEye, 'title 说明随源数组级联').toHaveAttribute('title', /随 2\.4 级联/)
+
+  await refEye.click()
+  await expect(refEye, 'no-op：角标不动').toHaveAttribute('data-derived-write', '2.4')
+  await expect(refEye, 'no-op：title 不动').toHaveAttribute('title', /随 2\.4 级联/)
+
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page), '只靠 refSource 派生 ⇒ 不补冗余 code').toEqual(['2.4'])
+})

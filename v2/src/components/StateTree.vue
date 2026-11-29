@@ -6,7 +6,7 @@
  * 行里只有 **编号 / 名字 / 读 / 写 / 加子元素 / 删除**：初始值与当前值不在这里显示
  * （初始值在中栏下半部分改，当前值在存档编辑器里看）。
  *
- * 眼睛按 S1 / S2 露出来：
+ * 读 / 写按钮按 S1 / S2 露出来：
  *   · **S1**（选中工作流节点）：每行两只**文字按钮**【读】【写】；`data-on` / `data-tri` **只有 all / none**
  *     （老板口径：没有半态）—— 父行只看**自己的 ref 在不在**；**子行**（读 / 写同一套）看自己的 ref 或
  *     **object / array 祖先**的 ref（标量祖先不覆盖子行）。`reads` / `writable` 数组是唯一真源：
@@ -17,14 +17,29 @@
  *     item 级引用有孩子时自身值就住 `<code>.0`）与 `[data-delete-state]`（删这一棵，时间没有）。
  *
  * `structureLocked`（存档编辑器）把 `+` / 加子元素 / 删除**整块拿掉**（不渲染、不是禁用）：
- * 那一侧的卡结构是冻结的，只许改名字 / 备注 / 提示词与眼睛。
+ * 那一侧的卡结构是冻结的，只许改名字 / 备注 / 提示词与读 / 写按钮。
  *
- * 引用（`ref`）那一行在写眼睛旁边还挂一枚 `[data-derived-write="<源数组 code>"]` 小标签
- * （「随 2.4 级联」，引用契约 §8.4）：写源数组容器 ⇒ 引擎自动给**直接引用者自身值**的写权限。
- * 画的条件跟引擎一致：**顶层 ref**（有孩子也一样 —— 自身值是它的值路径 `<code>.0`）与**没有孩子的 item 级 ref**
- * （自身值就是那一列 `2.6.1`）。**item 级 ref 一旦有孩子就不画** —— 它的自身值是每个 item 里的 `<code>.0` 那一格，
- * 不是一整列，引擎不派生这条写。标签只管自身值，**不管关系子元素**，也**不改眼睛的 all / none**
- * （`data-on` / `data-tri` 只反映 `writable` 那一格）。
+ * 引用（`ref`）那一行的**写按钮自己**带 `[data-derived-write="<源数组 code>"]`（引用契约 §8.4）：
+ * 写源数组容器 ⇒ 引擎自动给**直接引用者自身值**的写权限。按钮右上角还有一枚小链条角标
+ * （CSS `::after`，绝对定位 ⇒ 不占按钮宽度、不动对齐），按钮 `title` 说明「随 X 级联：…（不含关系子元素）」。
+ * 挂的条件跟引擎一致：**顶层 ref**（有孩子也一样 —— 自身值是它的值路径 `<code>.0`）与**没有孩子的 item 级 ref**
+ * （自身值就是那一列 `2.6.1`）。**item 级 ref 一旦有孩子就不挂** —— 它的自身值是每个 item 里的 `<code>.0` 那一格，
+ * 不是一整列，引擎不派生这条写。角标只管自身值，**不管关系子元素**，也**不改读 / 写按钮的 all / none**
+ * （`data-on` / `data-tri` 只反映 `writable` 那一格；按钮文字恒为【读】/【写】）。
+ *
+ * **容器覆盖**（读 / 写同一套矩阵，同一枚角标）：每个读 / 写按钮算一个 E / C / N 状态 ——
+ *   · **E**：自己的 code 就在 `reads` / `writable` 里 ⇒ 不挂标记（显式授权）；
+ *   · **C**：自己的 code 不在，但**最近的 object / array 祖先**在 ⇒ 按钮带 `[data-covered-by="<祖先>"]`，
+ *     `title` 说「被 X 覆盖：读 / 写 X 时自动获得这一格的权限」；
+ *   · **N**：两者都没有 ⇒ 不挂标记。
+ * 存储不变：数组里仍然只写显式 code（标记只说明「这一格此刻为什么亮」）。点按钮按老板 2026-11-29 的矩阵：
+ *   · **N**（自己不在、也没有容器祖先）⇒ 加自己（N→E）；
+ *   · **C**（只被容器祖先覆盖）⇒ **也加自己**（C→E，权限不变、覆盖标记消失）；**不拆容器**；
+ *   · **E**（自己的 code 在清单里）⇒ 摘自己（还覆盖就落回 C，否则 N）。
+ * 没有 C→N 这条路：要彻底关掉这一列，去关那个容器。
+ * 写按钮两种来源都可能：refSource 派生的写（`data-derived-write`，自己的 title）优先；没有派生时才算容器覆盖。
+ * **只靠 refSource 派生**的那一档（没有显式 code、也没有容器覆盖）不算 N / C / E 里任何可切换的状态：
+ * 写按钮保持 off（`data-on` 仍是 false）、点击是 no-op（不往数组里补一个冗余的显式 code），信息只在 title 里。
  */
 import { computed } from 'vue'
 import {
@@ -32,6 +47,7 @@ import {
   childrenOf,
   codeDepth,
   isInsideArray,
+  parentOfCode,
   refBoundsOf,
   refCoveredBy,
   refPathsOf,
@@ -47,7 +63,7 @@ const props = defineProps<{
   structureLocked?: boolean
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   add: []
   select: [code: string]
   remove: [code: string]
@@ -56,13 +72,13 @@ defineEmits<{
   'toggle-write': [code: string, tri: 'all' | 'none']
 }>()
 
-/** 输出节点不写状态：它一只写眼睛都没有（`writable` 必须是空的） */
+/** 输出节点不写状态：它没有写按钮（`writable` 必须是空的） */
 function showsWrite(): boolean {
   return props.node !== null && props.node.type !== 'output'
 }
 
 /**
- * 这一行的眼睛只有 **all / none** 两态（老板口径：不许半态）：
+ * 这一行的读 / 写按钮只有 **all / none** 两态（老板口径：不许半态）：
  *   · **父行**只看**它自己的 ref 在不在**清单里（`2.4` 在 ⇒ 满；子字段开着也不算）；
  *   · **子行**（读 / 写同一套）：自己的 ref 在，或 **object / array 祖先**的 ref 在时为满
  *     （标量祖先不覆盖子行）。
@@ -108,9 +124,71 @@ const derivedWrites = computed(() => {
   return map
 })
 
-/** 这一行的派生写来源；没有派生权限 ⇒ `''`（模板据此决定画不画那枚标签） */
+/** 这一行的派生写来源；没有派生权限 ⇒ `''`（模板据此决定挂不挂 `data-derived-write` 与角标） */
 function derivedOf(code: string): string {
   return derivedWrites.value.get(code) ?? ''
+}
+
+/** 写按钮的 `title`：refSource 派生优先，其次是容器覆盖，最后是「写这个元素」 */
+function writeTitle(code: string): string {
+  const derived = derivedOf(code)
+  if (derived !== '') return t('editor.derivedWriteTitle', { source: derived })
+  const source = coveredByOf('write', code)
+  return source === ''
+    ? t('editor.writeEye')
+    : t('editor.coveredByTitle', { source, action: t('editor.eyeWrite') })
+}
+
+/**
+ * 清单里**覆盖这一格的最近容器祖先**（object / array；标量祖先不覆盖子行，与 `refCoveredBy` 同一把尺）。
+ * 没有 ⇒ `undefined`。
+ */
+function coveringAncestorOf(list: string[], code: string): string | undefined {
+  for (let at = parentOfCode(code); at !== undefined; at = parentOfCode(at)) {
+    const element = props.elements.find((item) => item.code === at)
+    if (element === undefined) continue
+    if ((element.type === 'object' || element.type === 'array') && list.includes(at)) return at
+  }
+  return undefined
+}
+
+/**
+ * 这一格的**容器覆盖来源**（E / C / N 里的 C）：自己的 code 在清单里 ⇒ E（`''`，不挂标记）；
+ * 否则最近的容器祖先在 ⇒ 返回它（C）；都没有 ⇒ `''`（N）。存储不变，只决定挂不挂标记。
+ */
+function coveredByOf(field: 'read' | 'write', code: string): string {
+  const list = field === 'read' ? (props.node?.reads ?? []) : (props.node?.writable ?? [])
+  if (list.includes(code)) return ''
+  return coveringAncestorOf(list, code) ?? ''
+}
+
+/** 读按钮的 `title`：被容器覆盖就说清来源，否则还是「读这个元素」 */
+function readTitle(code: string): string {
+  const source = coveredByOf('read', code)
+  return source === ''
+    ? t('editor.readEye')
+    : t('editor.coveredByTitle', { source, action: t('editor.eyeRead') })
+}
+
+/** 写按钮的容器覆盖标记：有 refSource 派生时那一枚优先（只挂 `data-derived-write`），否则挂 `data-covered-by` */
+function writeCoveredOf(code: string): string {
+  return derivedOf(code) === '' ? coveredByOf('write', code) : ''
+}
+
+/**
+ * 写按钮现在是不是**只靠 refSource 派生**的那一档：没有显式 code（不是 E）、也没有容器覆盖（不是 C）。
+ * 这种状态没有可摘的存储项 ⇒ 点击是 no-op（信息只在派生写的 title 里），不往数组里补冗余 code。
+ */
+function writeDerivedOnly(code: string): boolean {
+  if (derivedOf(code) === '') return false
+  if ((props.node?.writable ?? []).includes(code)) return false
+  return coveredByOf('write', code) === ''
+}
+
+/** 点写按钮：按覆盖矩阵切换（N→E、C→拆祖先、E→摘自己）；只靠 refSource 派生的那一档是 no-op */
+function toggleWrite(code: string): void {
+  if (writeDerivedOnly(code)) return
+  emit('toggle-write', code, triOf('write', code))
 }
 </script>
 
@@ -152,11 +230,13 @@ function derivedOf(code: string): string {
             data-eyes="read"
             :data-on="triOf('read', element.code) === 'all' ? 'true' : 'false'"
             :data-tri="triOf('read', element.code)"
-            :title="t('editor.readEye')"
+            :data-covered-by="coveredByOf('read', element.code) || undefined"
+            :title="readTitle(element.code)"
             @click.stop="$emit('toggle-read', element.code, triOf('read', element.code))"
           >
             {{ t('editor.eyeRead') }}
           </button>
+          <!-- 派生写权限（源数组容器在这一列写权限里 ⇒ 引用自身值可写）与容器覆盖：钩子挂在写按钮上，不改它的两态 -->
           <button
             v-if="showsWrite()"
             type="button"
@@ -164,20 +244,13 @@ function derivedOf(code: string): string {
             data-eyes="write"
             :data-on="triOf('write', element.code) === 'all' ? 'true' : 'false'"
             :data-tri="triOf('write', element.code)"
-            :title="t('editor.writeEye')"
-            @click.stop="$emit('toggle-write', element.code, triOf('write', element.code))"
+            :data-derived-write="derivedOf(element.code) || undefined"
+            :data-covered-by="writeCoveredOf(element.code) || undefined"
+            :title="writeTitle(element.code)"
+            @click.stop="toggleWrite(element.code)"
           >
             {{ t('editor.eyeWrite') }}
           </button>
-          <!-- 派生写权限（源数组容器在这一列写权限里 ⇒ 引用自身值可写）：只说明来源，不改眼睛的两态 -->
-          <span
-            v-if="showsWrite() && derivedOf(element.code) !== ''"
-            class="derived"
-            :data-derived-write="derivedOf(element.code)"
-            :title="t('editor.derivedWriteTitle', { source: derivedOf(element.code) })"
-          >
-            {{ t('editor.derivedWrite', { source: derivedOf(element.code) }) }}
-          </span>
         </template>
         <button
           v-if="!structureLocked && selectedCode !== null && showsAddChild(element)"
@@ -266,25 +339,22 @@ function derivedOf(code: string): string {
 }
 
 /*
- * 派生写权限的小标签：「随 2.4 级联」。虚线边框 + 次要字色 —— 它是一条说明，不是可点的 chip
- * （点它不切换任何东西；切换仍只在旁边那颗写眼睛上）。
+ * 派生写 / 容器覆盖的角标：读 / 写按钮右上角一枚小链条。绝对定位在按钮内部 ⇒ **不占宽、不动对齐**
+ * （按钮文字与尺寸一个字不变，`data-on` / `data-tri` 也不动）；点它仍然是点那颗按钮。
  */
-.derived {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  height: var(--control-h);
-  padding: 0 6px;
-  font-size: var(--fs3);
-  line-height: 1;
-  color: var(--ink-soft);
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius);
+.chip[data-derived-write],
+.chip[data-covered-by] {
+  position: relative;
 }
 
-/* 选中行是深底浅字：标签跟着换浅色，别在 accent 底上留一行看不清的灰 */
-.state-row.selected .derived {
-  color: var(--active-ink);
-  border-color: var(--active-ink);
+.chip[data-derived-write]::after,
+.chip[data-covered-by]::after {
+  content: '\26D3\FE0E';
+  position: absolute;
+  top: 0;
+  right: 1px;
+  font-size: 8px;
+  line-height: 1;
+  pointer-events: none;
 }
 </style>

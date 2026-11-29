@@ -8,7 +8,7 @@
  *   ② **引用自仍只列顶层数组**：深层 ref（`2.4.5.1`）的候选里没有嵌套数组（`2.4.5`），
  *      也没法选「包含自己的数组」（`2.4` / `2.4.5` 置灰）；
  *   ③ **item 级引用也能加子元素**：`2.6.1`（数组 item 里的 ref）现在有 `[data-add-child]`；
- *      同一 item 的普通字段 `2.6.2` 与顶层 ref `2.5` 照旧有。
+ *      同一 item 的普通字段 `2.6.2` 照旧有。
  *
  * 判据只用 `data-*` 钩子；文案不在这里钉。
  */
@@ -89,7 +89,7 @@ test('深层 ref（2.4.5.1）的引用自仍只列顶层数组：嵌套数组不
   }
 })
 
-test('item 级引用也能加子元素；同 item 的普通字段与顶层 ref 照旧有', async ({ page }) => {
+test('item 级引用也能加子元素；同 item 的普通字段照旧有', async ({ page }) => {
   await boot(page, { sample: true })
   const cards = await readStorage(page, KEYS.cards)
   await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
@@ -105,5 +105,4 @@ test('item 级引用也能加子元素；同 item 的普通字段与顶层 ref �
   await expect(page.locator(`${row('2.6.2')} [data-add-child]`), '同一 item 的普通字段照旧有 +').toHaveCount(
     1,
   )
-  await expect(page.locator(`${row('2.5')} [data-add-child]`), '顶层 ref 的关系子元素照旧能加').toHaveCount(1)
 })

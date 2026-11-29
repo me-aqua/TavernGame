@@ -7,8 +7,8 @@
  *
  *   · 单引用（`max = 1`）：`id | null`；`min = 0` 时 `null` 合法，`min = 1` 时 `null` 非法；
  *     不许 `[]` / `{}` / `""` / 数字；
- *   · 多引用（`max > 1`）：零条统一 `null`（不是 `[]`）；非空是**有序、不重复**的 `id[]`，
- *     长度 `min..max`；
+ *   · 多引用（`max > 1`）：零条统一 `null`（不是 `[]`）；非空是**不重复**的 `id[]`，
+ *     长度 `min..max`；**顺序不参与语义** —— 写入落盘成 `id_N` 的自然序（2026-11-29 补充契约 §2）；
  *   · 有 `refFilter` 时每个非空 id 还必须满足 `item[field] === value`（改筛选字段让引用失效 ⇒ 保存被拦）；
  *   · 非法 ⇒ `E_VALIDATION`，报文点名元素 code / 源 code / 非法 id 或数量；失败的写一个字都不改 tree。
  */
@@ -122,7 +122,7 @@ describe('引用值 · 单引用（max = 1，§4.1）', () => {
 })
 
 describe('引用值 · 多引用（max > 1，§4.2）', () => {
-  it('正控：两条 id（含逆序）都合法；顺序就是写进来的顺序', async () => {
+  it('正控：任意顺序都合法；落盘成 id 自然序（顺序不再保留，2026-11-29 补充契约 §2）', async () => {
     const { applyWrite } = await loadEngine()
     const card = refCard()
     const tree = treeOf(card)
@@ -141,7 +141,7 @@ describe('引用值 · 多引用（max > 1，§4.2）', () => {
       path: '3.2',
       value: ['id_2', 'id_1'],
     })
-    expect(reversed['3.2'], '顺序保留：不排序、不去重').toEqual(['id_2', 'id_1'])
+    expect(reversed['3.2'], '逆序进、自然序落盘：顺序不参与语义').toEqual(['id_1', 'id_2'])
     expect(
       applyWrite({ card, node: nodeOf(card, 'check'), tree, path: '3.2', value: ['id_1', 'id_2', 'id_3'] })[
         '3.2'
@@ -180,7 +180,7 @@ describe('引用值 · 多引用（max > 1，§4.2）', () => {
     expect(textOf(tightError), '超 max 的报文要点名数量或元素').toMatch(/3|2\.5|3\.2/)
   })
 
-  it('重复 id / 单值 / 非数组 ⇒ 都被拒（有序、不重复）', async () => {
+  it('重复 id / 单值 / 非数组 ⇒ 都被拒（不重复；顺序已不参与语义）', async () => {
     const card = refCard()
     await expectBothReject(card, '3.2', ['id_1', 'id_1'], '重复 id')
     await expectBothReject(card, '3.2', 'id_1', '多引用收到单个 id')

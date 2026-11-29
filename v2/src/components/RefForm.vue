@@ -4,7 +4,7 @@
  *
  *   · 引用自：只列状态树里的**顶层数组**节点，显示层级路径「编号 名字」；
  *     数组子树里的数组字段（`2.4.5` 这种）**不列**（本版不支持嵌套数组做源），
- *     包含自己的数组（引用它会递归）仍列出来但 `disabled`；搜索框按编号 / 名字过滤；
+ *     包含自己的数组（引用它会递归）仍列出来但 `disabled`；列表就是全部候选，没有搜索框；
  *   · 引用字段：源数组的**直接**标量字段（文字 / 数字 / 下拉），勾选顺序 = 投影顺序；
  *   · 筛选（可选）：单字段等值，值控件跟字段类型走（下拉 / 文本 / 数字），清空字段 = 不筛选；
  *   · 最少 / 最多：两个整数输入，默认 0 / 1。
@@ -12,7 +12,7 @@
  * 换源会清掉已勾字段与筛选（旧源的字段 code 对新源没有意义），`min` / `max` 不动。
  * 这里**不夹取、不猜测**非法组合：`0 <= min <= max`、`1 <= max <= 999` 由数据层在保存时拦住并点名元素。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { scalarFieldsOf, sourceOptionsOf } from './ref-support'
 import type { StateElement } from '../core/types'
 import { t } from '../i18n'
@@ -26,16 +26,6 @@ const emit = defineEmits<{ edit: [element: StateElement] }>()
 
 /** 引用源候选：只有顶层数组会被选出来（不可选的只剩「包含自己的数组」） */
 const options = computed(() => sourceOptionsOf(props.state, props.element))
-
-/** 引用自的搜索草稿：按编号 / 名字过滤候选，清空恢复全部 */
-const search = ref('')
-
-/** 搜索之后仍然列出来的源（不可选的那些也在，只是 `disabled`） */
-const visible = computed(() => {
-  const query = search.value.trim()
-  if (query === '') return options.value
-  return options.value.filter(({ element }) => element.code.includes(query) || element.name.includes(query))
-})
 
 /** 选中源的直接标量字段：投影与筛选都只用这几档 */
 const fields = computed(() => scalarFieldsOf(props.state, props.element.refSource))
@@ -65,11 +55,6 @@ watch(
   () => props.element.code,
   () => ensureBounds(),
 )
-
-/** 搜索框输入 */
-function setSearch(event: Event): void {
-  search.value = (event.target as HTMLInputElement).value
-}
 
 /** 换源：清掉已勾字段与筛选（`min` / `max` 保持），再让作者重新勾 */
 function chooseSource(event: Event): void {
@@ -141,7 +126,7 @@ function setBound(key: 'min' | 'max', event: Event): void {
       <select data-ref-source :value="element.refSource ?? ''" @change="chooseSource">
         <option value="">{{ t('editor.refSourceEmpty') }}</option>
         <option
-          v-for="{ element: source, selectable } in visible"
+          v-for="{ element: source, selectable } in options"
           :key="source.code"
           :value="source.code"
           :disabled="!selectable"
@@ -149,13 +134,6 @@ function setBound(key: 'min' | 'max', event: Event): void {
           {{ source.code }} {{ source.name }}
         </option>
       </select>
-      <input
-        class="ref-search"
-        data-ref-source-search
-        :value="search"
-        :placeholder="t('editor.refSourceSearch')"
-        @input="setSearch"
-      />
     </div>
 
     <div v-if="fields.length > 0" class="ref-fields stack">
@@ -221,8 +199,7 @@ function setBound(key: 'min' | 'max', event: Event): void {
   min-width: 0;
 }
 
-.field-row > select,
-.ref-search {
+.field-row > select {
   flex: 1 1 auto;
   min-width: 0;
 }

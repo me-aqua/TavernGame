@@ -22,7 +22,9 @@
  * 两种模式保存时校验的东西不一样（CONTRACT §6.2）：
  *   · 卡模式：整卡（含初始值）必须合法，`cardIssues` 一条都不能有；
  *   · 存档模式：初始值不判（它只是新建存档的种子），改判**新快照容不容得下这一份存档的当前树** ——
- *     `saveTreeIssues` 给出路径级的清单，不兼容 ⇒ 不写盘、草稿保留、错误点回那一格。
+ *     `saveTreeIssues` 给出路径级的清单；ref 定义另由 `refChangeIssues` 按「绑定存档只许放宽」判
+ *     （冻结换源 / 换投影 / 换类型 / 换子元素，收紧筛选与上下限要看这一局的当前值）。
+ *     不兼容 ⇒ 不写盘、草稿保留、错误点回那一格。
  */
 import { computed, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -45,8 +47,7 @@ import {
   addChild,
   arrayDiscardedCount,
   cardIssues,
-  childrenOf,
-  parentOfCode,
+  refChangeIssues,
   removeNode,
   saveTreeIssues,
   setElementType,
@@ -243,6 +244,7 @@ function writeSave(next: Card): void {
  *
  * 卡模式：`cardIssues`（状态树 + 链的规矩，含初始值）一条都不能有；
  * 存档模式：不判初始值 —— 改判**新快照容不容得下这一份存档的当前树**（`saveTreeIssues`），
+ * 再判 ref 定义改动没把这一局的引用弄坏（`refChangeIssues`：绑定存档只许放宽）；
  * 不兼容就是路径级的一条错误，点回那一格。
  *
  * 两种模式都只替换「这一个对象」那一行、宽松写回整表：盘上别的卡 / 存档（包括不合法的那些）
@@ -254,7 +256,11 @@ function saveCard(): void {
   const current = save.value
   const issues =
     editingSave && current
-      ? [...cardIssues(draft, { initial: false }), ...saveTreeIssues(draft, current.tree)]
+      ? [
+          ...cardIssues(draft, { initial: false }),
+          ...saveTreeIssues(draft, current.tree),
+          ...refChangeIssues(current.cardSnapshot, draft, current),
+        ]
       : cardIssues(draft)
   if (issues.length > 0) {
     saveIssues.value = issues
@@ -309,64 +315,40 @@ function patchElement(code: string, element: StateElement): void {
 }
 
 /**
- * 眼睛：把某个引用塞进/拿出当前节点的 `reads` / `writable` / `readsUpstream`。
+ * 读 / 写按钮：把某个 code 塞进 / 拿出当前节点的 `reads` / `writable` / `readsUpstream`。
  *
  * 状态元素的【读】/【写】只有 **all / none**（老板口径：没有半态；`reads` / `writable` 数组是唯一真源）：
- *   · `all` 且自己的 code 在清单里 ⇒ **只摘掉自己**（关掉容器不补隐藏 ref：子字段显式开着的仍留着）；
- *   · `all` 但只是**被 object / array 容器引用覆盖**（子行）⇒ **拆开那个容器**：把容器换成「目标以外的每一层
- *     兄弟」，让这一列真的关掉（例：`['2.4']` 点 `2.4.1` ⇒ `['2.4.2']`）；
- *   · `none` ⇒ **标量行只加自己**（孩子 ref 独立保留）；**object / array 行**加自己并去掉后代冗余
- *     （开容器 = 清单里只有容器 code，不逐个孩子）。
- * 叶子只有 all / none 两态，所以它的按钮永远只切自己。
+ *   · **E**（自己的 code 在清单里）⇒ 点它**只摘掉自己**；摘完还被祖先容器覆盖就落回 C，否则 N；
+ *   · **N**（自己不在、也没有容器祖先）⇒ 点它**只加自己**；
+ *   · **C**（只是被 object / array 容器覆盖）⇒ 点它**也只加自己**（变成显式 E，权限不变、覆盖标记消失）；
+ *     **不拆容器** —— 要彻底关掉这一列，去关那个容器。
+ * 没有 C→N 这条路径。
+ *   · 打开 **object / array 行**时加自己并去掉后代冗余（开容器 = 清单里只有容器 code，不逐个孩子）；
+ *     标量行只加自己（孩子 ref 独立保留）。
+ * 提示词块 / 上游节点那两种不是覆盖矩阵里的：它们只翻自己这一条。
  */
 function toggleRef(field: 'reads' | 'writable' | 'readsUpstream', ref0: string, tri?: 'all' | 'none'): void {
   const node = selectedNode.value
   const draft = card.value
   if (!node || !draft) return
   const list = node[field]
-  // 提示词块 / 上游节点那两种眼睛不是三态的：它们只翻自己这一条
+  // 提示词块 / 上游节点那两种眼睛不是覆盖矩阵里的：它们只翻自己这一条
   if (tri === undefined) {
     patchNode(node.id, {
       [field]: list.includes(ref0) ? list.filter((item) => item !== ref0) : [...list, ref0],
     })
     return
   }
-  let next: string[]
-  if (tri === 'all') {
-    next = list.includes(ref0)
-      ? list.filter((item) => item !== ref0)
-      : splitCoveringRef(draft.state, list, ref0)
-  } else {
-    // 打开一格：容器（object / array）连带孩子一起去掉冗余；标量只加自己（孩子 ref 独立保留）
-    const element = draft.state.find((item) => item.code === ref0)
-    const container = element?.type === 'object' || element?.type === 'array'
-    next = container ? [...list.filter((item) => !item.startsWith(`${ref0}.`)), ref0] : [...list, ref0]
-  }
+  // E ⇒ 摘自己（还覆盖就是 C）；N / C ⇒ 加自己（N→E、C→E，容器留着不动）
+  const own = list.includes(ref0)
+  const element = draft.state.find((item) => item.code === ref0)
+  const container = element?.type === 'object' || element?.type === 'array'
+  const next = own
+    ? list.filter((item) => item !== ref0)
+    : container
+      ? [...list.filter((item) => !item.startsWith(`${ref0}.`)), ref0]
+      : [...list, ref0]
   patchNode(node.id, { [field]: next })
-}
-
-/**
- * 一个字段行被祖先引用覆盖时点它：撤掉那个祖先（连同它下面别的引用），
- * 逐层补上「目标以外的兄弟」，剩下的覆盖范围 = 祖先减去这一列。
- */
-function splitCoveringRef(state: StateElement[], list: string[], ref: string): string[] {
-  const covering = list
-    .filter((item) => ref.startsWith(`${item}.`))
-    .sort((left, right) => left.length - right.length)[0]
-  if (covering === undefined) return list
-  const rest = list.filter((item) => item !== covering && !item.startsWith(`${covering}.`))
-  const siblings: string[] = []
-  let parent = covering
-  for (;;) {
-    const segment = ref.slice(parent.length + 1).split('.')[0]
-    const onPath = `${parent}.${segment}`
-    for (const child of childrenOf(state, parent)) {
-      if (child.code !== onPath) siblings.push(child.code)
-    }
-    if (parent === parentOfCode(ref)) break
-    parent = onPath
-  }
-  return [...rest, ...siblings]
 }
 
 function selectNode(nodeId: string): void {

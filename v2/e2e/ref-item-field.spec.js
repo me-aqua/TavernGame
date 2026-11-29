@@ -6,10 +6,10 @@
  *
  *   · item 里的 ref 值渲染成**投影字段**（`1.4` 的「微醺」），不是裸 id；
  *   · `×` 清空 ⇒ 零条 = `null`（`min = 1` 的行内红字同时出现）；
- *   · 「选择引用」的选择器只列**本引用源**（`1.4`）的 item（微醺 / 潮湿），不是 `2.4` 背包；
+ *   · 「选择引用」的选择器只列**本引用源**（`1.4`）的 item（微醺 / 潮湿 / 受伤），不是 `2.4` 背包；
  *   · 选一条 ⇒ 写回这一格（`2.6.1`），item 的隐藏 `id` 一个字不动，保存 0 错。
  *
- * 用内置示例卡（`2.6 当前增益` 的第 1 条，`2.6.1 来源` 引用 `1.4`，`1..1`）——
+ * 用内置示例卡（`2.6 当前状态` 的第 1 条，`2.6.1 来源` 引用 `1.4`，`1..1`）——
  * 它正是验收 #20 / #21 说的那个形状，不另造一份夹具。
  *
  * 判据只用 `data-*` 钩子；界面文案不在这里钉（字段中文名来自卡数据）。
@@ -63,16 +63,17 @@ test('item 里的 ref（2.6.1 来源）：投影成一页、× 回 null、选择
   await expect(page.locator(`${scope} [data-ref-choose]`), '空状态是「选择引用」').toBeVisible()
   await expect(page.locator(`${scope} [data-ref-error]`), 'min=1 的零条要行内报错').toBeVisible()
 
-  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿），不是 2.4 背包
+  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿 / 受伤），不是 2.4 背包
   await page.locator(`${scope} [data-ref-choose]`).click()
   await expect(page.locator('[data-ref-picker]')).toBeVisible()
   const ids = await page
     .locator('[data-ref-candidate]:not([disabled])')
     .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-ref-candidate')))
-  expect(ids, '候选来自 1.4（两条，按源数组顺序）').toEqual(['id_1', 'id_2'])
+  expect(ids, '候选来自 1.4（三条，按源数组顺序：微醺 / 潮湿 / 受伤）').toEqual(['id_1', 'id_2', 'id_3'])
   const pickerText = await page.locator('[data-ref-picker]').innerText()
   expect(pickerText, '候选显示 1.4 的投影字段').toContain('微醺')
   expect(pickerText, '另一条也在').toContain('潮湿')
+  expect(pickerText, '第三条也在').toContain('受伤')
   expect(pickerText, '不许把 2.4 背包的物品列进来').not.toContain('短剑')
 
   // ④ 选一条 ⇒ 写回这一格
@@ -106,20 +107,20 @@ test('跨根：删 1.4 里被 2.6.1 引用的 item ⇒ 删除那一刻就拒绝�
   await page.locator('[data-state-item="1"]').click()
   const gains = '[data-array="1.4"]'
   const items = `${gains} [data-array-item]`
-  await expect(page.locator(items), '示例卡 1.4 有两项').toHaveCount(2)
+  await expect(page.locator(items), '示例卡 1.4 有三项（微醺 / 潮湿 / 受伤）').toHaveCount(3)
 
   // 第 1 项（微醺）被另一个根里的 2.6.1 指着；1..1 清不掉 ⇒ 删除当场拒绝
   await page.locator(`${items}[data-array-index="1"] [data-array-remove]`).click()
   const blocked = page.locator('[data-delete-error]')
   await expect(blocked, '删被引用的源 item 要在删除那一刻拒绝').toBeVisible()
   await expect(blocked, '拒绝原因要点名引用元素（2.6.1 / 2.6）').toContainText(/2\.6/)
-  await expect(page.locator(items), '拒绝后 item 一个都不许少').toHaveCount(2)
+  await expect(page.locator(items), '拒绝后 item 一个都不许少').toHaveCount(3)
   await expect(page.locator('[data-confirm]'), '1..1 清不掉，不许给「确认级联」那条路').toHaveCount(0)
 
   // 卡片因此没变：保存 0 错，源数组一项不少
   expect(await save(page)).toBe(0)
   const later = (await readStorage(page, KEYS.cards))[0]
-  expect(later.state.find((element) => element.code === '1').initial['1.4']).toHaveLength(2)
+  expect(later.state.find((element) => element.code === '1').initial['1.4']).toHaveLength(3)
 })
 
 /**

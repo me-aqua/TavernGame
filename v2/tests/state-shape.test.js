@@ -168,12 +168,69 @@ describe('状态树 v5 · 编号铁律', () => {
     await expectIssue(card, ['3.1', '3'], '父不存在')
   })
 
-  it('同级孩子从 1 起连续编号（只有 1.2 / 1.1+1.3 都被拦）', async () => {
-    const base = v5Card().state
-    const onlySecond = bareCard(base.filter((item) => !['1.1', '1.1.1'].includes(item.code)))
-    await expectIssue(onlySecond, ['1.2', '1'], '孩子不从 1 起')
-    const gap = bareCard(patch(base, '1.2', { code: '1.3' }))
-    await expectIssue(gap, ['1.3', '1'], '孩子有断号')
+  it('同级孩子从 1 起、严格升序、不重复，但**允许断号**（删掉中间一格后的正常形态）', async () => {
+    const { validateCard } = await loadSchema()
+    const { cardIssues } = await loadState()
+    // 正控：断号 + 自洽的初始值 ⇒ 一条问题都没有（这正是样例卡 2.4 / 2.6 的形状：
+    // 删掉 2.5 之后，后面的 code 不重排）
+    const gap = bareCard(
+      v5Card().state.map((item) => {
+        if (item.code === '1')
+          return { ...item, initial: { '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.3: 'MOOD_Y' } }
+        if (item.code === '1.2') return { ...item, code: '1.3' }
+        return item
+      }),
+    )
+    expect(cardIssues(gap), `断号不该报问题（实际：${JSON.stringify(cardIssues(gap))}）`).toEqual([])
+    expect(() => validateCard(gap), '断号的卡过得了校验').not.toThrow()
+
+    // 断号到两位数也一样：2 的孩子是 2.1 / 2.2 / 2.3 / 2.6（中间缺 2.4、2.5）
+    const wideGap = bareCard(
+      v5Card().state.map((item) => {
+        if (item.code === '2')
+          return { ...item, initial: { 2.1: 'HERO', 2.2: 80, 2.3: 'OK', '2.6.1': 'SWORD' } }
+        if (item.code === '2.4') return { ...item, code: '2.6' }
+        if (item.code === '2.4.1') return { ...item, code: '2.6.1' }
+        return item
+      }),
+    )
+    expect(cardIssues(wideGap), '2.1/2.2/2.3/2.6 的断号合法').toEqual([])
+    expect(() => validateCard(wideGap)).not.toThrow()
+  })
+
+  it('第一个孩子必须从 .1 起：只有 1.2 的孩子 ⇒ 拒绝并点名父元素', async () => {
+    const card = bareCard(
+      v5Card()
+        .state.filter((item) => !['1.1', '1.1.1'].includes(item.code))
+        .map((item) => (item.code === '1' ? { ...item, initial: { 1.2: 'MOOD_Y' } } : item)),
+    )
+    await expectIssue(card, '1', '孩子不从 1 起')
+    await expectReject(card, '孩子不从 1 起')
+  })
+
+  it('同一编号不许重复：孩子 1.2 出现两次、根 2 出现两次都被拦', async () => {
+    const dupChild = bareCard([...v5Card().state, { code: '1.2', name: 'dup', note: '', type: 'text' }])
+    await expectIssue(dupChild, '1.2', '孩子编号重复')
+    await expectReject(dupChild, '孩子编号重复')
+
+    const dupRoot = bareCard([
+      ...v5Card().state,
+      { code: '2', name: 'dup', note: '', type: 'object', initial: {} },
+    ])
+    await expectIssue(dupRoot, '2', '根编号重复')
+    await expectReject(dupRoot, '根编号重复')
+  })
+
+  it('state[] 的书写顺序不参与编号判定：兄弟在表里写反了也不算错', async () => {
+    const { cardIssues } = await loadState()
+    const state = v5Card().state
+    const swapped = [...state]
+    const atSite = swapped.findIndex((item) => item.code === '1.1.1')
+    const atNext = swapped.findIndex((item) => item.code === '1.2')
+    ;[swapped[atSite], swapped[atNext]] = [swapped[atNext], swapped[atSite]]
+    // `childrenOf` 按 code 升序枚举孩子 ⇒ 「降序的兄弟表」在卡里根本不存在；
+    // 这个顺序换位只是把 state[] 的行位置写反，编号判定读的是 code，不是行号
+    expect(cardIssues(bareCard(swapped)), '换行位置不是编号错误').toEqual([])
   })
 
   it('顶层根号也必须从 1 起连续：0/1/3 被拦，0/1/2 合法', async () => {

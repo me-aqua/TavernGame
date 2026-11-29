@@ -1,7 +1,6 @@
 /**
- * 阶段 4 · 晨风镇样例（迁移到引用契约 §11：数组 item 带隐藏 id、2.5 引用、1.4 / 2.6 增益）。
- * 阶段 2.1 定的形状仍在；引用自己的判据在 
-ef-sample-card.test.js。
+ * 阶段 4 · 晨风镇样例（阶段 2.1 定的形状仍在；引用与本次简化的判据在
+ * `ref-sample-card.test.js`）。
  *
  * 样例是**产品资产**（`v2/src/data/sample-card.json`），玩家第一次打开看到的就是它。
  * 这一份钉的是 v5 §7.1 那棵树与 §7.2 那份初始值：
@@ -13,14 +12,16 @@ ef-sample-card.test.js。
  *     1.1.1 地点（text）
  *   1.2 天气（enum）
  *   1.3 氛围（text）
+ *   1.4 状态（array）1.4.1 名称 / 1.4.2 描述
  * 2 玩家（object）
- *   2.1 名字 / 2.2 体力（integer 0..100，步长 1..10）/ 2.3 状态（enum）/ 2.4 背包（array）
- *     2.4.1 物品（text）/ 2.4.2 数量（integer 0..999）
+ *   2.1 名字 / 2.2 体力（integer 0..100，步长 1..10）/ 2.3 状态（enum）
+ *   2.4 背包（array）2.4.1 物品（text）/ 2.4.2 数量（integer 0..999）
+ *   2.6 当前状态（array）2.6.1 来源（ref → 1.4）/ 2.6.2 严重程度（enum）
  * ```
  *
  * `1.1` 是**同时有自身值和子节点**的那个形状（自身值在数据里是 `1.1.0`，不单独出行）；
- * `2.4` 是数组（阶段 3）：值是 item 结构体列表，键是字段 code（`2.4.1` / `2.4.2`），
- * 没有 `2.4.0`。人物（字典）与线索不在 2.1 里。
+ * `2.4` 是纯数组（阶段 3 + 2026-11-29 简化）：值是 item 结构体列表，键是字段 code
+ * （`2.4.1` / `2.4.2`），没有 `2.4.0`，也没有 `2.4.3`。人物（字典）与线索不在 2.1 里。
  *
  * 资产是产品的一部分：这里的树与初始值必须和它逐字对得上。
  */
@@ -59,8 +60,6 @@ const CODES = [
   '2.4',
   '2.4.1',
   '2.4.2',
-  '2.4.3',
-  '2.5',
   '2.6',
   '2.6.1',
   '2.6.2',
@@ -104,10 +103,11 @@ describe('晨风镇 v5 · 资产形状', () => {
     expect(elementOf(card, '2').initial['2.2']).toBe(80)
     expect(elementOf(card, '2.3')).toMatchObject({
       type: 'enum',
+      name: '状态',
       values: ['正常', '受伤', '疲惫', '中毒'],
     })
     expect(elementOf(card, '2').initial['2.3']).toBe('正常')
-    // 阶段 3：2.4 是背包数组，值是 item 结构体列表（键是字段 code，没有 2.4.0）
+    // 阶段 3 + 2026-11-29 简化：2.4 是纯数组背包，item 只有 id + 物品 + 数量
     expect(elementOf(card, '2.4')).toMatchObject({ type: 'array', name: '背包' })
     expect(elementOf(card, '2.4')).not.toHaveProperty('initial')
     expect(elementOf(card, '2.4.1')).toMatchObject({ type: 'text', name: '物品' })
@@ -118,9 +118,9 @@ describe('晨风镇 v5 · 资产形状', () => {
       max: 999,
     })
     expect(elementOf(card, '2').initial['2.4']).toEqual([
-      { id: 'id_1', '2.4.1': '短剑', '2.4.2': 1, '2.4.3': '是' },
-      { id: 'id_2', '2.4.1': '斗篷', '2.4.2': 1, '2.4.3': '是' },
-      { id: 'id_3', '2.4.1': '银币', '2.4.2': 3, '2.4.3': '否' },
+      { id: 'id_1', '2.4.1': '短剑', '2.4.2': 1 },
+      { id: 'id_2', '2.4.1': '斗篷', '2.4.2': 1 },
+      { id: 'id_3', '2.4.1': '银币', '2.4.2': 3 },
     ])
   })
 
@@ -140,7 +140,7 @@ describe('晨风镇 v5 · 资产形状', () => {
     const card = sampleCard()
     const names = card.state.map((item) => item.name)
     expect(names).not.toEqual(expect.arrayContaining(['人物', '线索']))
-    // 也不许换个 code 偷偷留着：元素个数与 v5 §7.1 一致
+    // 也不许换个 code 偷偷留着：元素个数与简化后那棵树一致
     expect(card.state).toHaveLength(CODES.length)
   })
 
@@ -152,9 +152,10 @@ describe('晨风镇 v5 · 资产形状', () => {
 })
 
 describe('晨风镇 v5 · 初始值展开（§7.2）', () => {
-  it('initialTreeOf 逐字等于 §7.2 那张扁平表', async () => {
+  it('initialTreeOf 逐字等于 §7.2 那张扁平表（1.4 单独判：新增那项的描述文案不钉）', async () => {
     const { initialTreeOf } = await loadState()
-    expect(initialTreeOf(sampleCard())).toEqual({
+    const { 1.4: statuses, ...rest } = initialTreeOf(sampleCard())
+    expect(rest).toEqual({
       0: { year: 1024, month: 9, day: 17, hour: 18, minute: 30 },
       '1.0': '',
       '1.1.0': '晨风镇',
@@ -165,21 +166,24 @@ describe('晨风镇 v5 · 初始值展开（§7.2）', () => {
       2.1: '旅人',
       2.2: 80,
       2.3: '正常',
-      1.4: [
-        { id: 'id_1', '1.4.1': '微醺', '1.4.2': '脚步有点飘' },
-        { id: 'id_2', '1.4.1': '潮湿', '1.4.2': '衣服贴在身上' },
-      ],
       2.4: [
-        { id: 'id_1', '2.4.1': '短剑', '2.4.2': 1, '2.4.3': '是' },
-        { id: 'id_2', '2.4.1': '斗篷', '2.4.2': 1, '2.4.3': '是' },
-        { id: 'id_3', '2.4.1': '银币', '2.4.2': 3, '2.4.3': '否' },
+        { id: 'id_1', '2.4.1': '短剑', '2.4.2': 1 },
+        { id: 'id_2', '2.4.1': '斗篷', '2.4.2': 1 },
+        { id: 'id_3', '2.4.1': '银币', '2.4.2': 3 },
       ],
-      2.5: 'id_1',
       2.6: [
         { id: 'id_1', '2.6.1': 'id_1', '2.6.2': '轻' },
         { id: 'id_2', '2.6.1': 'id_2', '2.6.2': '中' },
       ],
     })
+    expect(statuses.map((item) => item.id)).toEqual(['id_1', 'id_2', 'id_3'])
+    expect(statuses.map((item) => item['1.4.1'])).toEqual(['微醺', '潮湿', '受伤'])
+    expect(statuses.slice(0, 2), '老板写过的两条描述照搬').toEqual([
+      { id: 'id_1', '1.4.1': '微醺', '1.4.2': '脚步有点飘' },
+      { id: 'id_2', '1.4.1': '潮湿', '1.4.2': '衣服贴在身上' },
+    ])
+    expect(typeof statuses[2]['1.4.2'], '受伤也要有描述').toBe('string')
+    expect(statuses[2]['1.4.2'].length).toBeGreaterThan(0)
   })
 
   it('世界 / 玩家在初始值里是 1.0 / 2.0 空串，没有 1 / 2 键', async () => {

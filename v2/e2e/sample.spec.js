@@ -20,11 +20,19 @@ import { URL } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { APP_PATH, boot, KEYS, readStorage, route } from './support/app.js'
 
-/** 内置样例的事实（来自 `v2/src/data/sample-card.json`；文案与结构都在这儿对一遍） */
+/**
+ * 内置样例的事实（来自 `v2/src/data/sample-card.json`；文案与结构都在这儿对一遍）。
+ *
+ * 阶段 4 补充契约 §3（`.team/leader/2026-11-29/阶段4补充-契约.md`）：
+ * ```text
+ * 1 世界          1.4 状态（数组：1.4.1 名称 / 1.4.2 描述；items 微醺 / 潮湿 / 受伤）
+ * 2 玩家          2.3 状态（下拉，名字与 1.4 相同、代码不同）/ 2.4 背包（1 物品 / 2 数量）/
+ *                 2.6 当前状态（2.6.1 来源 → 1.4，投影名称 + 描述，1..1；2.6.2 严重程度 轻/中/重）
+ * ```
+ * 删掉 `2.4.3 可手持`、删掉 `2.5 主手`（ref 只留 `2.6.1`）。
+ */
 const SAMPLE = {
   name: '晨风镇',
-  // v5 §7.1 + 阶段 3 / 4：时间 / 世界（1.1 区域 + 1.1.1 地点 / 1.2 天气 / 1.3 氛围 / 1.4 增益定义）/
-  // 玩家（2.1–2.3 + 2.4 背包数组 + 2.5 主手引用 + 2.6 当前增益）
   stateCodes: [
     '0',
     '1',
@@ -42,8 +50,6 @@ const SAMPLE = {
     '2.4',
     '2.4.1',
     '2.4.2',
-    '2.4.3',
-    '2.5',
     '2.6',
     '2.6.1',
     '2.6.2',
@@ -110,17 +116,59 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
   expect(stateOf('1').initial['1.1.1']).toBe('醉猫旅店 · 一楼')
   expect(stateOf('2.3')).toMatchObject({ type: 'enum', values: ['正常', '受伤', '疲惫', '中毒'] })
   expect(stateOf('2').initial['2.3']).toBe('正常')
-  // 阶段 3：2.4 是背包数组（不是文本）；item 字段是 2.4.1 物品 / 2.4.2 数量
+  // §3：1.4 原「增益定义」改名「状态」；2.3 与 1.4 **同名不同码**
+  expect(stateOf('1.4'), '1.4 改名「状态」').toMatchObject({ type: 'array', name: '状态' })
+  expect(stateOf('2.3').name, '2.3 与 1.4 同名「状态」').toBe(stateOf('1.4').name)
+  expect(stateOf('1.4.1')).toMatchObject({ type: 'text', name: '名称' })
+  expect(stateOf('1.4.2')).toMatchObject({ type: 'text', name: '描述' })
+  // §3：1.4 的 items 是 微醺 / 潮湿 / 受伤（多了「受伤」；item 带隐藏 id，描述不在这里钉）
+  const statuses = stateOf('1').initial['1.4']
+  expect(
+    statuses.map((item) => item['1.4.1']),
+    '1.4 状态三条',
+  ).toEqual(['微醺', '潮湿', '受伤'])
+  for (const item of statuses) {
+    expect(item.id, '每条都带隐藏 id').toMatch(/^id_\d+$/)
+    expect(typeof item['1.4.2'], '每条都有描述').toBe('string')
+  }
+  // 阶段 3：2.4 是背包数组（不是文本）；§3 起只剩「物品 / 数量」两个字段
   expect(stateOf('2.4')).toMatchObject({ type: 'array', name: '背包' })
   expect(stateOf('2.4')).not.toHaveProperty('initial')
   expect(stateOf('2.4.1')).toMatchObject({ type: 'text', name: '物品' })
   expect(stateOf('2.4.2')).toMatchObject({ type: 'integer', name: '数量', min: 0, max: 999 })
-  expect(stateOf('2.4.3')).toMatchObject({ type: 'enum', name: '可手持', values: ['是', '否'] })
-  expect(stateOf('2').initial['2.4']).toEqual([
-    { id: 'id_1', '2.4.1': '短剑', '2.4.2': 1, '2.4.3': '是' },
-    { id: 'id_2', '2.4.1': '斗篷', '2.4.2': 1, '2.4.3': '是' },
-    { id: 'id_3', '2.4.1': '银币', '2.4.2': 3, '2.4.3': '否' },
-  ])
+  expect(stateOf('2.4.3'), '§3：删掉 2.4.3 可手持').toBeUndefined()
+  expect(stateOf('2.5'), '§3：删掉 2.5 主手').toBeUndefined()
+  const bag = stateOf('2').initial['2.4']
+  expect(bag.map((item) => item['2.4.1'])).toEqual(['短剑', '斗篷', '银币'])
+  for (const item of bag) {
+    expect(Object.keys(item).sort(), '2.4 的 item 只有 物品 / 数量（+ 隐藏 id）').toEqual([
+      '2.4.1',
+      '2.4.2',
+      'id',
+    ])
+  }
+  // §3：2.6 改名「当前状态」；ref 只留 2.6.1（→ 1.4，投影名称 + 描述，1..1）
+  expect(stateOf('2.6')).toMatchObject({ type: 'array', name: '当前状态' })
+  expect(stateOf('2.6.1')).toMatchObject({
+    type: 'ref',
+    name: '来源',
+    refSource: '1.4',
+    refFields: ['1.4.1', '1.4.2'],
+    min: 1,
+    max: 1,
+  })
+  expect(stateOf('2.6.2')).toMatchObject({ type: 'enum', values: ['轻', '中', '重'] })
+  // §3：chain 的 reads / writable / 文案同步 —— 去掉 2.5，文案改「当前状态」
+  for (const node of cards[0].chain) {
+    expect(node.reads, `节点 ${node.id} 的 reads 不许再点名已删掉的 2.5`).not.toContain('2.5')
+    expect(node.writable, `节点 ${node.id} 的 writable 不许再点名已删掉的 2.5`).not.toContain('2.5')
+    expect(node.prompt, `节点 ${node.id} 的文案不许再说「主手」`).not.toContain('主手')
+    expect(node.prompt, `节点 ${node.id} 的文案不许再说「当前增益」`).not.toContain('当前增益')
+  }
+  expect(
+    cards[0].chain.find((node) => node.id === 'check').prompt,
+    '判定节点的文案要说「当前状态」',
+  ).toContain('当前状态')
   // 人物（字典）与线索不在 2.1 里：不许换个 code 偷偷留着
   expect(cards[0].state.map((element) => element.name)).not.toEqual(expect.arrayContaining(['人物', '线索']))
   for (const node of cards[0].chain) expect(Object.keys(node)).not.toContain('presetId')

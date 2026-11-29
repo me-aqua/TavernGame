@@ -74,12 +74,18 @@ describe('provider 超时（60 秒，假时钟）', () => {
       )
 
       // ④ 用**真实**的一小段时间让请求真的发出去（node:timers 不受假时钟管），
-      //    然后推 60 秒假时钟 —— 不许真等 60 秒
-      for (let tick = 0; tick < 40 && fetchSpy.mock.calls.length === 0; tick += 1) {
-        await sleep(5)
+      //    然后推 60 秒假时钟 —— 不许真等 60 秒。
+      //    预算按「最慢的一次冷启动」给（全量跑时 54 个文件抢核，动态 import 真 I/O 可能几百毫秒）：
+      //    循环在 fetch 真被调用那一刻就退出，所以给大预算不拖慢常速；红了要说明的是「根本没发出去」。
+      const REAL_WAIT_BUDGET_MS = 5_000
+      for (let waited = 0; waited < REAL_WAIT_BUDGET_MS && fetchSpy.mock.calls.length === 0; waited += 10) {
+        await sleep(10)
         await vi.advanceTimersByTimeAsync(1)
       }
-      expect(fetchSpy, '请求要先发出去，否则这条测的不是超时').toHaveBeenCalled()
+      expect(
+        fetchSpy,
+        `${REAL_WAIT_BUDGET_MS}ms 真实预算内请求没发出去，否则这条测的不是超时`,
+      ).toHaveBeenCalled()
 
       await vi.advanceTimersByTimeAsync(60_000)
 
