@@ -350,7 +350,7 @@ function toggleRef(field: 'reads' | 'writable' | 'readsUpstream', ref0: string, 
 }
 
 /** 拖拽换序（左栏同父兄弟 / 右栏提示词）：规则住 `core/reorder`，这里只接线与映射选中 */
-const { reorderStateRow, reorderPromptBlock } = useEditorReorder({
+const { reorderStateRow, reorderPromptBlock, canReorderStateRow, canReorderPromptBlock } = useEditorReorder({
   current: () => card.value,
   update: (next) => updateCard(() => next),
   selected: () => selectedCode.value,
@@ -614,6 +614,7 @@ function goBack(): void {
           @toggle-read="(code, tri) => toggleRef('reads', code, tri)"
           @toggle-write="(code, tri) => toggleRef('writable', code, tri)"
           @reorder="reorderStateRow"
+          :can-reorder="canReorderStateRow"
         />
       </section>
 
@@ -690,6 +691,7 @@ function goBack(): void {
           @remove="requestRemovePrompt"
           @toggle-read="(id) => toggleRef('reads', id)"
           @reorder="reorderPromptBlock"
+          :can-reorder="canReorderPromptBlock"
         />
       </section>
     </div>

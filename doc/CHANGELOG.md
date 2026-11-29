@@ -1215,6 +1215,7 @@
   （`readsUpstream` 是节点 id，不参与）；`save.tree` 不动。**被拒（不同父 / 跨根的子行 / 自己拖自己 /
   目标在自己子树里或不存在 / 拖置顶项或插到它前面）⇒ 中文 `E_VALIDATION`、零写入**（草稿不动、不弹错、
   不改选中）；选中项跟着新 code 走。存档模式结构锁死 ⇒ 左栏不能拖，右栏提示词顺序仍可拖。
+  另提供 `canReorderState` / `canReorderPrompt` 合法性预判（与换序同一份规则）。
   口径：`v2/CONTRACT.md` §8.2 + `doc/DESIGN.md` 决定 #68。
 - **编辑中间行动 / 回退重发 + `Save.snapshots`**（契约 §7）—— `Save.snapshots?: { turn, tree, eventCount }[]`
   存**行动开始前**的状态（`turn` = 即将执行的轮次，1 基；`tree` 深拷贝；`eventCount` = 行动前 `events.length`），

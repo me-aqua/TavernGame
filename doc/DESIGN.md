@@ -1346,10 +1346,11 @@ code 是**身份**：引用（`2.6.1`）、旧存档 `tree` 的键、节点提�
   可拖的提示词块 `[data-prompt-drag="<id>"]`（`opening` 没有）。
 
 **代价（已知并接受）**：code 是身份 ⇒ 换序会改 code（引用与初始值已整批重映射，旧存档按自己的 code 不受影响）；
-被拒是**静默**的（不弹错）—— 只能靠拖拽本身的手势 / 落点反馈看出来，判据要按「盘上没变」验。
+被拒是**静默**的（不弹错、不改选中）；合法性预判由 `canReorderState` / `canReorderPrompt` 提供（与换序同一份规则），
+判据按「盘上没变」验。
 
-**落点**：`v2/src/core/reorder.ts`（`reorderState` / `reorderPrompt` 纯函数）+
-`v2/src/composables/useEditorReorder.ts`（选中跟随、被拒零写入）+ `StateTree.vue` / `PromptList.vue`；
+**落点**：`v2/src/core/reorder.ts`（`reorderState` / `reorderPrompt` 纯函数 + `canReorderState` / `canReorderPrompt`
+合法性预判）+ `v2/src/composables/useEditorReorder.ts`（选中跟随、被拒零写入）+ `StateTree.vue` / `PromptList.vue`；
 契约文字在 `v2/CONTRACT.md` §8.2。
 
 **来源**：老板 2026-11-29 口述（`.team/leader/2026-11-29/拖拽排序-契约.md`）。

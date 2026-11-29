@@ -189,3 +189,34 @@ export function reorderPrompt(card: Card, sourceId: string, targetId: string, pl
   const prompts = [...rest.slice(0, insertAt), source, ...rest.slice(insertAt)]
   return { ...card, prompts }
 }
+
+/** 试跑一次换序：核心拒绝（`E_VALIDATION`）⇒ false；别的错误照原样冒出去（不吞） */
+function canReorder(run: () => void): boolean {
+  try {
+    run()
+    return true
+  } catch (cause) {
+    if (cause instanceof AppError && cause.code === 'E_VALIDATION') return false
+    throw cause
+  }
+}
+
+/** 这次状态拖拽合法吗（UI 的 dragover / dropEffect 用）：规则与 `reorderState` 同一份 */
+export function canReorderState(
+  card: Card,
+  sourceCode: string,
+  targetCode: string,
+  placement: Placement,
+): boolean {
+  return canReorder(() => reorderState(card, sourceCode, targetCode, placement))
+}
+
+/** 这次提示词拖拽合法吗（UI 的 dragover / dropEffect 用）：规则与 `reorderPrompt` 同一份 */
+export function canReorderPrompt(
+  card: Card,
+  sourceId: string,
+  targetId: string,
+  placement: Placement,
+): boolean {
+  return canReorder(() => reorderPrompt(card, sourceId, targetId, placement))
+}

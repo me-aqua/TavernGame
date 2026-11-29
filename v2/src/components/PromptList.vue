@@ -16,7 +16,13 @@ import { OPENING_PROMPT_ID } from '../core/schema'
 import type { ChainNode, PromptBlock } from '../core/types'
 import { t } from '../i18n'
 
-defineProps<{ prompts: PromptBlock[]; selectedId: string | null; node: ChainNode | null }>()
+const props = defineProps<{
+  prompts: PromptBlock[]
+  selectedId: string | null
+  node: ChainNode | null
+  /** `dragover` 的「这次能不能落」：与 drop 走同一份 core 规则；没有 ⇒ 一律 no-drop */
+  canReorder?: (source: string, target: string, placement: 'before' | 'after') => boolean
+}>()
 
 const emit = defineEmits<{
   add: []
@@ -44,21 +50,35 @@ function onDragStart(id: string, event: DragEvent): void {
   if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move'
 }
 
+/** 落点按目标块**中线**判前 / 后（`dragover` 与 `drop` 同一把尺） */
+function placementOf(event: DragEvent): 'before' | 'after' {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  return event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+}
+
+/**
+ * 悬停：只对「有拖源、不是自己、且 core 判这次换序合法」的块允许落。
+ * 非法落点**不 preventDefault**、`dropEffect = 'none'` ⇒ 浏览器给 no-drop 光标；正式判断仍在 drop。
+ */
 function onDragOver(id: string, event: DragEvent): void {
-  if (dragging.value === '' || dragging.value === id) return
+  const source = dragging.value
+  if (source === '' || source === id) return
+  const placement = placementOf(event)
+  if (props.canReorder?.(source, id, placement) !== true) {
+    if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none'
+    return
+  }
   event.preventDefault()
   if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
 }
 
-/** 落下：按目标块中线判前 / 后，交给对话页（`reorderPrompt` 拒掉开场相关的那几条） */
+/** 落下：能不能换由 core 判（被拒就什么都不写）；合法时按中线判前 / 后交给页面 */
 function onDrop(id: string, event: DragEvent): void {
   const source = dragging.value
   dragging.value = ''
   if (source === '' || source === id) return
   event.preventDefault()
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  const placement = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-  emit('reorder', source, id, placement)
+  emit('reorder', source, id, placementOf(event))
 }
 
 function onDragEnd(): void {
