@@ -24,8 +24,8 @@
  * （CSS `::after`，绝对定位 ⇒ 不占按钮宽度、不动对齐），按钮 `title` 说明「随 X 级联：…（不含关系子元素）」。
  * 挂的条件跟引擎一致：**顶层 ref**（有孩子也一样 —— 自身值是它的值路径 `<code>.0`）与**没有孩子的 item 级 ref**
  * （自身值就是那一列 `2.6.1`）。**item 级 ref 一旦有孩子就不挂** —— 它的自身值是每个 item 里的 `<code>.0` 那一格，
- * 不是一整列，引擎不派生这条写。角标只管自身值，**不管关系子元素**，也**不改读 / 写按钮的 all / none**
- * （`data-on` / `data-tri` 只反映 `writable` 那一格；按钮文字恒为【读】/【写】）。
+ * 不是一整列，引擎不派生这条写。角标只管自身值，**不管关系子元素**。
+ * 派生写**会**让写按钮显示 all（`data-on` / `data-tri` 跟引擎一致：权限确实开着），但点击是 no-op —— 见下。
  *
  * **容器覆盖**（读 / 写同一套矩阵，同一枚角标）：每个读 / 写按钮算一个 E / C / N 状态 ——
  *   · **E**：自己的 code 就在 `reads` / `writable` 里 ⇒ 不挂标记（显式授权）；
@@ -38,8 +38,8 @@
  *   · **E**（自己的 code 在清单里）⇒ 摘自己（还覆盖就落回 C，否则 N）。
  * 没有 C→N 这条路：要彻底关掉这一列，去关那个容器。
  * 写按钮两种来源都可能：refSource 派生的写（`data-derived-write`，自己的 title）优先；没有派生时才算容器覆盖。
- * **只靠 refSource 派生**的那一档（没有显式 code、也没有容器覆盖）不算 N / C / E 里任何可切换的状态：
- * 写按钮保持 off（`data-on` 仍是 false）、点击是 no-op（不往数组里补一个冗余的显式 code），信息只在 title 里。
+ * 派生的那一档（**不论**有没有容器覆盖、自己是不是显式）按钮显示 all，但**点击是 no-op**：
+ * 派生权限不能从这颗按钮上摘掉，也不往数组里补一个冗余的显式 code；纯容器覆盖（C）没有这个问题，仍按矩阵 C→E。
  */
 import { computed } from 'vue'
 import {
@@ -81,11 +81,15 @@ function showsWrite(): boolean {
  * 这一行的读 / 写按钮只有 **all / none** 两态（老板口径：不许半态）：
  *   · **父行**只看**它自己的 ref 在不在**清单里（`2.4` 在 ⇒ 满；子字段开着也不算）；
  *   · **子行**（读 / 写同一套）：自己的 ref 在，或 **object / array 祖先**的 ref 在时为满
- *     （标量祖先不覆盖子行）。
- * `writable` / `reads` 数组是**唯一真源**：不开容器就只留显式字段 ref，不补隐藏 ref。
+ *     （标量祖先不覆盖子行）；
+ *   · **写**还有第三种来源：**refSource 派生**（源数组可写 ⇒ 引擎自动给这个引用自身值的写权限）。
+ *     它不在 `writable` 数组里，但按钮必须显示 **all** —— 权限确实开着，`data-on` 要跟引擎一致。
+ * `writable` / `reads` 数组仍是**唯一真源**：不开容器就只留显式字段 ref，不补隐藏 ref。
  * 点标量行只动自己（开 / 关都不动后代 ref）；点 object / array 行开 = 去后代冗余、关 = 只摘自己。
  */
 function triOf(field: 'read' | 'write', code: string): 'all' | 'none' {
+  // 写：refSource 派生的那一档也算 all（不在数组里，但引擎给了权限）
+  if (field === 'write' && derivedOf(code) !== '') return 'all'
   const list = field === 'read' ? (props.node?.reads ?? []) : (props.node?.writable ?? [])
   // 读 / 写同一套覆盖口径：自己的 ref 或 object / array 祖先的 ref（标量祖先不覆盖子行）
   return refCoveredBy(props.elements, list, code) ? 'all' : 'none'
@@ -176,16 +180,15 @@ function writeCoveredOf(code: string): string {
 }
 
 /**
- * 写按钮现在是不是**只靠 refSource 派生**的那一档：没有显式 code（不是 E）、也没有容器覆盖（不是 C）。
- * 这种状态没有可摘的存储项 ⇒ 点击是 no-op（信息只在派生写的 title 里），不往数组里补冗余 code。
+ * 写按钮现在是不是**refSource 派生**那一档：只要派生存在（不管有没有容器覆盖、自己是不是显式），
+ * 点击就是 **no-op** —— 派生权限不能从这颗按钮上摘掉，也不往数组里补冗余的显式 code。
+ * 容器覆盖但**没有**派生（纯 C）仍按矩阵走 C→E。
  */
 function writeDerivedOnly(code: string): boolean {
-  if (derivedOf(code) === '') return false
-  if ((props.node?.writable ?? []).includes(code)) return false
-  return coveredByOf('write', code) === ''
+  return derivedOf(code) !== ''
 }
 
-/** 点写按钮：按覆盖矩阵切换（N→E、C→拆祖先、E→摘自己）；只靠 refSource 派生的那一档是 no-op */
+/** 点写按钮：派生的一档 no-op；其余按覆盖矩阵切换（N→E、C→E、E→摘自己） */
 function toggleWrite(code: string): void {
   if (writeDerivedOnly(code)) return
   emit('toggle-write', code, triOf('write', code))

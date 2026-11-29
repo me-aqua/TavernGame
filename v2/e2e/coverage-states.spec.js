@@ -150,18 +150,38 @@ test('关父容器 ⇒ 子行全部落回 N（不再被覆盖）', async ({ page
   expect(await storedWritable(page)).toEqual([])
 })
 
-test('ref C（只由 refSource 带出）：点击是 no-op，title 说明派生来源', async ({ page }) => {
+test('ref C（只由 refSource 带出）：权限开着、点击是 no-op，title 说明派生来源', async ({ page }) => {
   await openEditor(page, ['2.4'])
 
   const refEye = page.locator(writeEye('2.5'))
   await expect(refEye, 'ref 的 C 由源数组派生').toHaveAttribute('data-derived-write', '2.4')
+  await expect(refEye, 'C：权限是开的').toHaveAttribute('data-on', 'true')
   await expect(refEye, '不挂容器覆盖钩子').not.toHaveAttribute('data-covered-by')
   await expect(refEye, 'title 说明随源数组级联').toHaveAttribute('title', /随 2\.4 级联/)
 
   await refEye.click()
+  await expect(refEye, 'no-op：权限不动').toHaveAttribute('data-on', 'true')
   await expect(refEye, 'no-op：角标不动').toHaveAttribute('data-derived-write', '2.4')
   await expect(refEye, 'no-op：title 不动').toHaveAttribute('title', /随 2\.4 级联/)
 
   expect(await save(page)).toBe(0)
   expect(await storedWritable(page), '只靠 refSource 派生 ⇒ 不补冗余 code').toEqual(['2.4'])
+})
+
+test('ref C 同时被 refSource 与容器带出：点击仍是 no-op（writable 一个字节不动）', async ({ page }) => {
+  // 2 是 object 祖先（覆盖 2.5），2.4 是 2.5 的 refSource：两种 C 同时成立
+  await openEditor(page, ['2', '2.4'])
+
+  const refEye = page.locator(writeEye('2.5'))
+  await expect(refEye, '派生写仍挂自己的钩子').toHaveAttribute('data-derived-write', '2.4')
+  await expect(refEye, '两种来源同时成立 ⇒ 权限开着').toHaveAttribute('data-on', 'true')
+  await expect(refEye, '派生优先，不重复挂覆盖钩子').not.toHaveAttribute('data-covered-by')
+  await expect(refEye, 'title 说明派生来源').toHaveAttribute('title', /随 2\.4 级联/)
+
+  await refEye.click()
+  await expect(refEye, 'no-op：权限不动').toHaveAttribute('data-on', 'true')
+  await expect(refEye, 'no-op：角标不动').toHaveAttribute('data-derived-write', '2.4')
+
+  expect(await save(page)).toBe(0)
+  expect([...(await storedWritable(page))].sort(), '不往数组里补 2.5').toEqual(['2', '2.4'])
 })

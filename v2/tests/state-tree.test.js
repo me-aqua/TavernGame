@@ -161,6 +161,51 @@ function siblingsCard() {
   })
 }
 
+/** 断号表：object 1 下只有 1.1 / 1.3（缺 1.2）—— 删掉第一个孩子之后，剩下的要重排成 1 而不是 2 */
+function gappedSiblingsCard() {
+  return v5Card({
+    id: 'c-gapped-siblings',
+    state: [
+      timeElement(),
+      { code: '1', name: 'root', note: '', type: 'object', initial: { 1.1: 'A', 1.3: 'C' } },
+      { code: '1.1', name: 'a', note: '', type: 'text' },
+      { code: '1.3', name: 'c', note: '', type: 'text' },
+    ],
+    chain: [
+      {
+        id: 'time',
+        type: 'time',
+        name: 'time',
+        reads: [],
+        writable: ['0'],
+        readsUpstream: [],
+        historyTurns: 0,
+        prompt: '',
+      },
+      {
+        id: 'check',
+        type: 'normal',
+        name: 'check',
+        reads: ['1.1', '1.3'],
+        writable: ['1.1', '1.3'],
+        readsUpstream: [],
+        historyTurns: 0,
+        prompt: '',
+      },
+      {
+        id: 'output',
+        type: 'output',
+        name: 'output',
+        reads: [],
+        writable: [],
+        readsUpstream: ['check'],
+        historyTurns: 3,
+        prompt: '',
+      },
+    ],
+  })
+}
+
 describe('树值：扁平完整 code（§2.3 / §5）', () => {
   it('initialTreeOf：有孩子的节点用 .0、object 没有键、叶子用自身 code', async () => {
     const { initialTreeOf } = await loadState()
@@ -542,6 +587,33 @@ describe('增删孩子与删除节点（§2.3 · 2.2：值住在根 initial）',
     expect(valueAt(next, '1.3')).toBeUndefined()
     expect(next.chain[1].reads, 'reads 跟着映射').toEqual(['1.1', '1.2'])
     expect(next.chain[1].writable, 'writable 跟着映射').toEqual(['1.1', '1.2'])
+  })
+
+  it('删断号表里的第一个孩子：剩下的重排成 1（不是 2），列表仍从 .1 起', async () => {
+    const { removeNode, childrenOf, cardIssues } = await loadState()
+    const { validateCard } = await loadSchema()
+    const card = gappedSiblingsCard()
+    expect(
+      childrenOf(card.state, '1').map((item) => item.code),
+      '正控：1.1 / 1.3 是合法断号（2026-11-29 起允许）',
+    ).toEqual(['1.1', '1.3'])
+    expect(cardIssues(card), '断号卡本身是合法卡').toEqual([])
+
+    const next = removeNode(card, '1.1')
+    expect(
+      childrenOf(next.state, '1').map((item) => item.code),
+      '剩下的那个孩子要重排成 1，不是「原编号 - 1」的 2',
+    ).toEqual(['1.1'])
+    expect(
+      next.state.some((item) => item.code === '1.2'),
+      '不许落成 1.2（第一个孩子就不是 .1 了，卡会当场变非法）',
+    ).toBe(false)
+    expect(valueAt(next, '1.1'), '值跟着搬').toBe('C')
+    expect(valueAt(next, '1.3'), '旧位置不留值').toBeUndefined()
+    expect(next.chain[1].reads, 'reads 跟着映射').toEqual(['1.1'])
+    expect(next.chain[1].writable, 'writable 跟着映射').toEqual(['1.1'])
+    expect(cardIssues(next), '删完仍是合法卡').toEqual([])
+    expect(() => validateCard(next)).not.toThrow()
   })
 
   it('删 object 节点：整棵子树一起走；时间 0 删不得', async () => {

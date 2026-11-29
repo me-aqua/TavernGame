@@ -246,18 +246,23 @@ export function removeNode(card: Card, code: string): Card {
     parent === undefined
       ? card.state.filter((item) => parentOfCode(item.code) === undefined)
       : childrenOf(card.state, parent)
-  const at = siblings.findIndex((item) => item.code === code)
 
-  // 旧 code → 新 code：被删节点后面的兄弟各自前移一位（连同整棵子树）。
-  // 顶层（`parent === undefined`）没有前缀点，新 code 就是纯数字：`2` 前移成 `1`，不是 `.1`。
+  // 旧 code → 新 code：剩下的非时间兄弟**按顺序**重排成 1..n（连同整棵子树）。
+  // 不按「原编号 - 1」推：列表本来有洞（删掉中间一格是合法卡）时那样会留下洞，
+  // 删掉第一个孩子后第一个孩子就不是 1 了。顶层（`parent === undefined`）没有前缀点，
+  // 新 code 就是纯数字：`2` 重排成 `1`，不是 `.1`。
   const mapping = new Map<string, string>()
-  for (const later of siblings.slice(at + 1)) {
-    // 坏 code 不参与重排；时间 `0` 永远不改名（否则会拼出 `-1` 或撞掉 `0`）
-    if (!CODE.test(later.code) || later.type === 'time') continue
-    const segment = Number(later.code.split('.').at(-1))
-    const renamed = parent === undefined ? String(segment - 1) : `${parent}.${segment - 1}`
-    for (const oldCode of subtreeCodes(card.state, later.code)) {
-      const newCode = renamed + oldCode.slice(later.code.length)
+  // 按编号（最后一段）排序：`state[]` 的顺序是显示顺序，重排依据是 code 的大小。
+  // 坏 code 不参与重排；时间 `0` 永远不改名（否则会拼出 `-1` 或撞掉 `0`）。
+  const remaining = siblings
+    .filter((sibling) => !removed.has(sibling.code) && CODE.test(sibling.code) && sibling.type !== 'time')
+    .sort((left, right) => Number(left.code.split('.').at(-1)) - Number(right.code.split('.').at(-1)))
+  let ordinal = 0
+  for (const sibling of remaining) {
+    ordinal += 1
+    const renamed = parent === undefined ? String(ordinal) : `${parent}.${ordinal}`
+    for (const oldCode of subtreeCodes(card.state, sibling.code)) {
+      const newCode = renamed + oldCode.slice(sibling.code.length)
       mapping.set(oldCode, newCode)
       // 元素自己的值住在隐式 `.0`：它也是值路径，初始值表与链引用要一起搬
       mapping.set(`${oldCode}.0`, `${newCode}.0`)

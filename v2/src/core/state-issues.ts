@@ -26,7 +26,14 @@ import {
 import { integerRangeOf, valueFits } from './state-values'
 import { elementOfPath, pathsOf } from './state-data'
 import { isFieldRef } from './state-refs'
-import { isItemId, refBoundsOf, refDefinitionIssues, refIdsOf, refValueIssues } from './state-ref-type'
+import {
+  isItemId,
+  refBoundsOf,
+  refDefinitionIssues,
+  refIdsOf,
+  refPointerOf,
+  refValueIssues,
+} from './state-ref-type'
 import { HOLIDAY_GROUPS } from './holidays'
 import { TIME_MODES, isTimeValue } from './timevalue'
 import type { Card, Holidays, Save, StateElement, Tree } from './types'
@@ -467,6 +474,46 @@ export function saveTreeIssues(card: Card, tree: Tree): CardIssue[] {
 }
 
 /**
+ * 一个 ref 在这一局当前树里的全部指针：顶层就一条；数组 item 里每个实例各一条
+ * （嵌套数组 / 对象字段里的也一起走），每一处都经 `refPointerOf` 取它自己的那一格。
+ */
+function currentPointersOf(state: StateElement[], tree: Tree, element: StateElement): unknown[] {
+  if (!isInsideArray(state, element.code)) {
+    const [path] = pathsOf(state, element.code)
+    return path !== undefined && path in tree ? [refPointerOf(state, element, tree[path])] : []
+  }
+  // 数组里的字段：从最外层数组的当前值往下走，item 是值、字段 code 是键
+  let root: string | undefined
+  for (let at: string | undefined = element.code; at !== undefined; at = parentOfCode(at)) {
+    if (state.find((item) => item.code === at)?.type === 'array') root = at
+  }
+  if (root === undefined) return []
+  const out: unknown[] = []
+  /** 在一个 item / 嵌套容器里收这个 ref 字段的每一处指针 */
+  const walk = (container: string, value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) if (isRecord(item)) walk(container, item)
+      return
+    }
+    if (!isRecord(value)) return
+    for (const child of childrenOf(state, container)) {
+      if (!(child.code in value)) continue
+      const fieldValue = value[child.code]
+      if (child.code === element.code) {
+        out.push(refPointerOf(state, element, fieldValue))
+        continue
+      }
+      if (child.type === 'array') walk(child.code, fieldValue)
+      else if (isRecord(fieldValue) && childrenOf(state, child.code).length > 0) {
+        walk(child.code, fieldValue)
+      }
+    }
+  }
+  walk(root, tree[root])
+  return out
+}
+
+/**
  * 存档模式（从某一份存档进它的卡编辑页）的 **ref 定义自由度**（阶段 4 补充契约 §4）。
  *
  * `prevCard` 是这一局现在的快照（`save.cardSnapshot`），`nextCard` 是草稿，`save.tree` 是这一局的当前值。
@@ -485,10 +532,12 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
     if (before.type !== 'ref') continue
     const after = nextCard.state.find((element) => element.code === before.code)
     if (after === undefined) continue
-    // 当前值住在**上一份快照**那张定义的路径下（草稿换了定义，值不会跟着搬）
-    const path = pathsOf(prevCard.state, before.code)[0] ?? pathsOf(nextCard.state, before.code)[0] ?? ''
-    const pointer = path === '' ? null : (save.tree[path] ?? null)
-    const current = currentRefTextOf(pointer)
+    // 当前值住在**上一份快照**那张定义的路径下（草稿换了定义，值不会跟着搬）；
+    // 数组 item 里的 ref 没有自己的值路径，这时路径用元素 code
+    const pointers = currentPointersOf(prevCard.state, save.tree, before)
+    const path = pathsOf(prevCard.state, before.code)[0] ?? before.code
+    const current = currentRefTextOf(pointers)
+    const counts = pointers.map((pointer) => refCountOf(pointer))
     const add = (message: string): void => {
       issues.push({ code: before.code, path, message, errorCode: 'E_VALIDATION' })
     }
@@ -543,21 +592,30 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
       add(t('issue.refBoundMulti', { save: save.id, code: before.code, current, max: boundsAfter.max }))
     }
     if (frozen) continue
-    const count = refCountOf(pointer)
-    if (boundsAfter.min > boundsBefore.min && count < boundsAfter.min) {
+    if (
+      boundsAfter.min > boundsBefore.min &&
+      counts.length > 0 &&
+      !counts.every((count) => count >= boundsAfter.min)
+    ) {
       add(t('issue.refBoundMin', { save: save.id, code: before.code, current, min: boundsAfter.min }))
     }
-    if (boundsAfter.max < boundsBefore.max && count > boundsAfter.max) {
+    if (
+      boundsAfter.max < boundsBefore.max &&
+      counts.length > 0 &&
+      !counts.every((count) => count <= boundsAfter.max)
+    ) {
       add(t('issue.refBoundMax', { save: save.id, code: before.code, current, max: boundsAfter.max }))
     }
     const filter = after.refFilter
     if (filter !== undefined && !sameFilter(before.refFilter, filter)) {
       const sourceItems = save.tree[after.refSource ?? '']
       const items = Array.isArray(sourceItems) ? sourceItems : []
-      const failing = refIdsOf(after, pointer).filter((id) => {
-        const item = items.find((entry) => isRecord(entry) && entry.id === id)
-        return item === undefined || item[filter.field] !== filter.value
-      })
+      const failing = pointers
+        .flatMap((pointer) => refIdsOf(after, pointer))
+        .filter((id) => {
+          const item = items.find((entry) => isRecord(entry) && entry.id === id)
+          return item === undefined || item[filter.field] !== filter.value
+        })
       if (failing.length > 0) {
         add(
           t('issue.refBoundFilter', {
@@ -575,13 +633,19 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
   return issues
 }
 
-/** 这一局当前的引用值长什么样（写进拒绝消息：单引用给 id、多引用给条数 + id） */
-function currentRefTextOf(pointer: unknown): string {
-  if (pointer === null || pointer === undefined) return t('issue.refBoundEmpty')
-  if (Array.isArray(pointer)) {
-    return t('issue.refBoundCount', { count: pointer.length, ids: pointer.join(t('prompt.enumSeparator')) })
-  }
-  return String(pointer)
+/** 这一局当前的引用值长什么样：每处按单引用 / 多引用写，多处之间用 `；` 连接 */
+function currentRefTextOf(pointers: unknown[]): string {
+  if (pointers.length === 0) return t('issue.refBoundEmpty')
+  const ids = t('prompt.enumSeparator')
+  return pointers
+    .map((pointer) => {
+      if (pointer === null || pointer === undefined) return t('issue.refBoundEmpty')
+      if (Array.isArray(pointer)) {
+        return t('issue.refBoundCount', { count: pointer.length, ids: pointer.join(ids) })
+      }
+      return String(pointer)
+    })
+    .join(t('prompt.fieldSeparator'))
 }
 
 /** 当前引用条数（零条 = `null`；单引用非空 = 1） */
