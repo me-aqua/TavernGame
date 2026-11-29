@@ -190,6 +190,16 @@ export interface FailedTurn {
   text: string
 }
 
+/**
+ * 一回合的「行动前」快照（阶段 4 补充契约 §7）：回退 / 编辑中间行动时把存档倒回那一刻。
+ * `turn` 是即将执行的轮次（1 基），`eventCount` 是行动开始时 `events.length`。
+ */
+export interface TurnSnapshot {
+  turn: number
+  tree: Tree
+  eventCount: number
+}
+
 export interface Save {
   schemaVersion: 1
   id: string
@@ -208,6 +218,8 @@ export interface Save {
   updatedAt: string
   /** 失败回合的调试槽；成功回合不写、重发前先摘掉，失败时替换这一格 */
   failedTurn?: FailedTurn
+  /** 最近 50 个成功回合的「行动前」快照；没有这一格 = 旧存档，不能回退到未记录的轮次 */
+  snapshots?: TurnSnapshot[]
 }
 
 export type Provider = 'openai-compatible' | 'mock'

@@ -22,6 +22,11 @@
  * （提示词组装 / 思考 / 工具调用 / 输出 / 用量与耗时），关着时只剩故事与每回合一行合计读数。
  * `?debug=1` 只是它的初始状态。
  *
+ * **就地编辑中间行动**（阶段 4 补充契约 §7）：每条落盘 action 带轮次（事件流里的次序）与
+ * 「这一轮有没有快照」。点编辑 ⇒ 那一行换成 textarea + 重发 / 取消（**底部输入框全程不参与**）；
+ * 重发先弹「此轮之后的所有游戏记录都会被清除」，确认后 `restoreTurn` 把存档倒回行动前（写盘），
+ * 再用新行动重跑那一轮。旧存档 / 快照被 50 条上限挤掉的轮次 ⇒ 编辑按钮禁用 + 中文 title。
+ *
  * 🔴 **读数来自存档**：每个节点的 trace 与每回合的 turnStats 都落在 `save.events` 里 ——
  * 所以打开一份旧存档再点开调试，也能看见当时每一步（不用重跑模型）。
  *
@@ -31,6 +36,7 @@
  * 那种失败之后故事与输入框必须还在。
  */
 import { computed, onMounted, ref } from 'vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
 import StoryView from '../components/StoryView.vue'
 import type { StoryItem } from '../components/types'
@@ -38,6 +44,7 @@ import { asAppError, storage } from '../app-context'
 import { AppError } from '../core/errors'
 import { runTurn } from '../core/engine'
 import { OPENING_PROMPT_ID, validateCard, validateSave } from '../core/schema'
+import { restoreTurn, snapshotForTurn } from '../core/snapshots'
 import type { Preset, Save, SaveEvent, TraceDetail, TurnStatsDetail } from '../core/types'
 import { t } from '../i18n'
 import { REPO_URL } from '../repo'
@@ -54,6 +61,13 @@ const loadFailed = ref(false)
 const running = ref(false)
 const streaming = ref('')
 const draft = ref('')
+/**
+ * 就地编辑中间行动：正在改的那一轮（`null` = 没有编辑态）与它的草稿文字。
+ * 文字由这一页持有 —— 警告弹层取消（`resendWarning = null`）之后编辑态原样还在。
+ */
+const editing = ref<{ turn: number; text: string } | null>(null)
+/** 重发前的清除警告（`[data-edit-warning]`）；取消只关它、不动编辑态、不写盘 */
+const resendWarning = ref<{ turn: number; text: string } | null>(null)
 /**
  * 这一回合**还没落盘**的行动：点发送就挂上故事流（乐观），回合成功 / 停止 / 出错时撤掉。
  * 成功时 `save.events` 里已经有一条同样的 `action`，留着它就是两个气泡。
@@ -82,15 +96,29 @@ function eventItem(event: SaveEvent): StoryItem | null {
 
 /**
  * 故事流时间轴：按 `save.events` 的顺序排，再拼上本轮还在路上的那几条。
- *   · action / narration：永远在；
+ *   · action / narration：永远在；落盘的 action 带上它的轮次（事件流里的次序）与「有没有快照」
+ *     （没有快照的轮次编辑禁用 —— 旧存档 / 被 50 条上限挤掉）；
  *   · trace：只在调试开着时放进来（历史回合的 trace 也在存档里，所以加载旧存档也看得见）；
  *   · turnStats：永远在（紧凑一行合计读数）。
  * 本回合的乐观行动插在**已落盘事件之后、实时 trace 之前** —— 行动是这一回合的开头。
  */
 const items = computed<StoryItem[]>(() => {
+  const current = save.value
   const timeline: StoryItem[] = []
+  /** 落盘行动的第几轮 = 它在事件流里的次序（每回合恰好一条 action） */
+  let turn = 0
   /** 把一条事件收进时间轴（不认识的类型不占位） */
   const push = (event: SaveEvent) => {
+    if (event.type === 'action') {
+      turn += 1
+      timeline.push({
+        type: 'action',
+        text: event.text,
+        turn,
+        editDisabled: current === null || snapshotForTurn(current, turn) === undefined,
+      })
+      return
+    }
     const item = eventItem(event)
     if (item !== null) timeline.push(item)
   }
@@ -149,10 +177,75 @@ function persistSave(next: Save): void {
   storage().saveSavesLoose(entries.map((entry) => entry.raw))
 }
 
+/** 点发送：清空底部输入框，跑这一回合 */
 async function send(): Promise<void> {
   const current = save.value
   const action = draft.value
   if (!current || running.value || action === '') return
+  // 输入框立刻清空（与乐观气泡同一时刻）；停止 / 出错时再放回去（见 runAction）
+  draft.value = ''
+  await runAction(current, action, true)
+}
+
+/** 开编辑态：只对落盘过、且有快照的那一轮开（StoryView 已挡一层，这里再挡一次） */
+function startEdit(turn: number, text: string): void {
+  const current = save.value
+  if (current === null || running.value || snapshotForTurn(current, turn) === undefined) return
+  editing.value = { turn, text }
+}
+
+/** 编辑框输入：只改这一页手里的草稿 */
+function updateEditText(text: string): void {
+  if (editing.value !== null) editing.value = { ...editing.value, text }
+}
+
+/** 取消编辑：清掉编辑态 —— 不弹警告、不写盘 */
+function cancelEdit(): void {
+  editing.value = null
+}
+
+/** 点重发：先弹清除警告（此时还没截断、盘上一个字节没动） */
+function requestResend(): void {
+  if (editing.value === null || running.value) return
+  resendWarning.value = { ...editing.value }
+}
+
+/** 警告上取消：只关警告，编辑态（含刚改的字）保留、盘上不动 */
+function cancelResend(): void {
+  resendWarning.value = null
+}
+
+/**
+ * 警告上确认：按快照把存档倒回那一轮**行动前**（`restoreTurn`：树 / 事件 / 回合 / 失败槽 / 快照），
+ * 先写盘（警告说的「之后的记录都会被清除」在这时就发生），再用新行动重跑那一轮。
+ * 重跑走与发送同一条 `runAction`，但**永不碰底部输入框**。
+ */
+async function confirmResend(): Promise<void> {
+  const target = resendWarning.value
+  const current = save.value
+  resendWarning.value = null
+  if (target === null || current === null || running.value) return
+  let restored: Save
+  try {
+    restored = restoreTurn(current, target.turn)
+    persistSave(restored)
+  } catch (cause) {
+    error.value = asAppError(cause)
+    return
+  }
+  save.value = restored
+  editing.value = null
+  await runAction(restored, target.text, false)
+}
+
+/**
+ * 跑一回合（发送 / 重发共用）：先验、先写盘，成功之后才认账。
+ *
+ * `restoreDraft` = 中止 / 失败时把那句行动放回**底部输入框**（只有「发送」要这个行为；
+ * 重发的编辑文字归 `editing`，底部输入框全程不参与）。
+ */
+async function runAction(current: Save, action: string, restoreDraft: boolean): Promise<void> {
+  if (running.value) return
   // 重发前先摘掉上一次的失败槽：成功回合一格都不带，失败回合替换这一格
   const base: Save = { ...current }
   delete base.failedTurn
@@ -161,8 +254,6 @@ async function send(): Promise<void> {
   error.value = null
   liveEvents.value = []
   pendingAction.value = action
-  // 输入框立刻清空（与乐观气泡同一时刻）；停止 / 出错时再放回去（catch 里）
-  draft.value = ''
   controller = new AbortController()
   try {
     const result = await runTurn({
@@ -211,8 +302,8 @@ async function send(): Promise<void> {
       }
       save.value = failed
     }
-    // 停止 / 出错：把刚发出去的那句放回输入框（玩家没改过才放）
-    if (draft.value === '') draft.value = action
+    // 停止 / 出错：把刚发出去的那句放回输入框（发送那条路才有；重发不碰底部输入框）
+    if (restoreDraft && draft.value === '') draft.value = action
   } finally {
     running.value = false
     streaming.value = ''
@@ -261,7 +352,17 @@ function goBack(): void {
 
     <div v-if="!loadFailed" class="page-body">
       <div class="play-main">
-        <StoryView :items="items" :streaming="streaming" :generating="running && streaming === ''" />
+        <StoryView
+          :items="items"
+          :streaming="streaming"
+          :generating="running && streaming === ''"
+          :editing-turn="editing?.turn ?? null"
+          :editing-text="editing?.text ?? ''"
+          @edit="startEdit"
+          @edit-text="updateEditText"
+          @cancel-edit="cancelEdit"
+          @resend="requestResend"
+        />
 
         <!-- 失败回合的调试卡：只在调试开着时出现（玩家看不到）；逐节点读数复用故事流的卡片 -->
         <section v-if="debugEnabled && save?.failedTurn" class="failed-turn" data-failed-turn>
@@ -304,6 +405,16 @@ function goBack(): void {
         </div>
       </div>
     </div>
+
+    <!-- 重发中间行动的清除警告：取消只关它（编辑态保留），确认才截断历史 + 重跑 -->
+    <ConfirmDialog
+      v-if="resendWarning"
+      data-edit-warning
+      :message="t('play.editWarning')"
+      :confirm-label="t('common.confirm')"
+      @confirm="confirmResend"
+      @cancel="cancelResend"
+    />
   </div>
 </template>
 

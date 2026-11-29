@@ -21,19 +21,21 @@
  * 那一侧的卡结构是冻结的，只许改名字 / 备注 / 提示词与读 / 写按钮。
  *
  * 引用（`ref`）那一行的**写按钮自己**带 `[data-derived-write="<源数组 code>"]`（引用契约 §8.4）：
- * 写源数组容器 ⇒ 引擎自动给**直接引用者自身值**的写权限。按钮右上角还有一枚小链条角标
- * （CSS `::after`，绝对定位 ⇒ 不占按钮宽度、不动对齐），按钮 `title` 说明「随 X 级联：…（不含关系子元素）」。
+ * 写源数组容器 ⇒ 引擎自动给**直接引用者自身值**的写权限。这个来源**不画角标**，只留
+ * `data-derived-write` 与 `title`（「随 X 级联：…（不含关系子元素）」）；权限视觉由下面的三态统一画。
  * 挂的条件跟引擎一致：**顶层 ref**（有孩子也一样 —— 自身值是它的值路径 `<code>.0`）与**没有孩子的 item 级 ref**
  * （自身值就是那一列 `2.6.1`）。**item 级 ref 一旦有孩子就不挂** —— 它的自身值是每个 item 里的 `<code>.0` 那一格，
- * 不是一整列，引擎不派生这条写。角标只管自身值，**不管关系子元素**。
+ * 不是一整列，引擎不派生这条写。派生只管自身值，**不管关系子元素**。
  * 派生写**会**让写按钮显示 all（`data-on` / `data-tri` 跟引擎一致：权限确实开着），但点击是 no-op —— 见下。
  *
- * **容器覆盖**（读 / 写同一套矩阵，同一枚角标）：每个读 / 写按钮算一个 E / C / N 状态 ——
- *   · **E**：自己的 code 就在 `reads` / `writable` 里 ⇒ 不挂标记（显式授权）；
- *   · **C**：自己的 code 不在，但**最近的 object / array 祖先**在 ⇒ 按钮带 `[data-covered-by="<祖先>"]`，
- *     `title` 说「被 X 覆盖：读 / 写 X 时自动获得这一格的权限」；
- *   · **N**：两者都没有 ⇒ 不挂标记。
- * 存储不变：数组里仍然只写显式 code（标记只说明「这一格此刻为什么亮」）。点按钮按老板 2026-11-29 的矩阵：
+ * **容器覆盖**（读 / 写同一套矩阵）：每个读 / 写按钮算一个 E / C / N 状态 ——
+ *   · **E**：自己的 code 就在 `reads` / `writable` 里（显式授权）；
+ *   · **C**：自己的 code 不在，但**最近的 object / array 祖先**在，或（**写**）refSource 派生给了权限；
+ *     按钮带 `[data-covered-by="<祖先>"]`（派生那条不重复挂），`title` 说「被 X 覆盖：读 / 写 X 时自动获得这一格的权限」；
+ *   · **N**：两者都没有。
+ * 三态**只影响视觉**：按钮带 `[data-perm-state="N|C|E"]` —— N 浅底、C 浅底 + 2px 深色内边框、E 整块深底浅字；
+ * 不再有角标 / 链图标。`data-on` / `data-tri` / `data-covered-by` / `data-derived-write` 与 `title` 照旧保留。
+ * 存储不变：数组里仍然只写显式 code。点按钮按老板 2026-11-29 的矩阵：
  *   · **N**（自己不在、也没有容器祖先）⇒ 加自己（N→E）；
  *   · **C**（只被容器祖先覆盖）⇒ **也加自己**（C→E，权限不变、覆盖标记消失）；**不拆容器**；
  *   · **E**（自己的 code 在清单里）⇒ 摘自己（还覆盖就落回 C，否则 N）。
@@ -168,6 +170,21 @@ function coveredByOf(field: 'read' | 'write', code: string): string {
   return coveringAncestorOf(list, code) ?? ''
 }
 
+/**
+ * 读 / 写按钮的**权限三态**（契约 §5 / §8，`data-perm-state`）：
+ *   · **E**：自己的 code 就在 `reads` / `writable` 里；
+ *   · **C**：自己不在，但最近的 object / array 祖先在，或（**写**）refSource 派生给了这个引用自身值的写权限；
+ *   · **N**：都没有。
+ * 存储只写 E；C 现算、不落盘。视觉在样式里分三档，`data-on` / `data-tri` 仍保持 all / none。
+ */
+function permStateOf(field: 'read' | 'write', code: string): 'N' | 'C' | 'E' {
+  const list = field === 'read' ? (props.node?.reads ?? []) : (props.node?.writable ?? [])
+  if (list.includes(code)) return 'E'
+  if (coveredByOf(field, code) !== '') return 'C'
+  if (field === 'write' && derivedOf(code) !== '') return 'C'
+  return 'N'
+}
+
 /** 读按钮的 `title`：被容器覆盖就说清来源，否则还是「读这个元素」 */
 function readTitle(code: string): string {
   const source = coveredByOf('read', code)
@@ -235,6 +252,7 @@ function toggleWrite(code: string): void {
             data-eyes="read"
             :data-on="triOf('read', element.code) === 'all' ? 'true' : 'false'"
             :data-tri="triOf('read', element.code)"
+            :data-perm-state="permStateOf('read', element.code)"
             :data-covered-by="coveredByOf('read', element.code) || undefined"
             :title="readTitle(element.code)"
             @click.stop="$emit('toggle-read', element.code, triOf('read', element.code))"
@@ -249,6 +267,7 @@ function toggleWrite(code: string): void {
             data-eyes="write"
             :data-on="triOf('write', element.code) === 'all' ? 'true' : 'false'"
             :data-tri="triOf('write', element.code)"
+            :data-perm-state="permStateOf('write', element.code)"
             :data-derived-write="derivedOf(element.code) || undefined"
             :data-covered-by="writeCoveredOf(element.code) || undefined"
             :title="writeTitle(element.code)"
@@ -344,22 +363,25 @@ function toggleWrite(code: string): void {
 }
 
 /*
- * 派生写 / 容器覆盖的角标：读 / 写按钮右上角一枚小链条。绝对定位在按钮内部 ⇒ **不占宽、不动对齐**
- * （按钮文字与尺寸一个字不变，`data-on` / `data-tri` 也不动）；点它仍然是点那颗按钮。
+ * 权限三态（契约 §5 / §8）：N 浅底；C 浅底 + 2px 深色 inset 内边框；E 整块深底 + 浅字。
+ *
+ * `data-on` / `data-tri` 仍是 all / none（C 也是 all，因为权限确实开着）—— 所以 C 必须显式盖住
+ * `.chip[data-on='true']` 的深底；按钮文字（读 / 写）与宽高在三种状态下逐字不变。
  */
-.chip[data-derived-write],
-.chip[data-covered-by] {
-  position: relative;
+.chip[data-perm-state='N'],
+.chip[data-perm-state='C'] {
+  background: var(--panel-2);
+  color: var(--ink);
 }
 
-.chip[data-derived-write]::after,
-.chip[data-covered-by]::after {
-  content: '\26D3\FE0E';
-  position: absolute;
-  top: 0;
-  right: 1px;
-  font-size: 8px;
-  line-height: 1;
-  pointer-events: none;
+.chip[data-perm-state='C'] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.chip[data-perm-state='E'] {
+  background: var(--active-bg);
+  border-color: var(--accent);
+  color: var(--active-ink);
+  font-weight: 600;
 }
 </style>

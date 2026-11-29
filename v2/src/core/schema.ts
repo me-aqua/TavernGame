@@ -220,6 +220,20 @@ function validateFailedTurn(value: unknown): void {
   requireString(value.text, 'save.failedTurn.text')
 }
 
+/** 回合快照（有才判）：`{ turn, tree, eventCount }[]`，形状不对 ⇒ `E_VALIDATION` */
+function validateSnapshots(value: unknown): void {
+  if (value === undefined) return
+  const snapshots = requireArray(value, 'save.snapshots')
+  snapshots.forEach((raw, index) => {
+    if (!isRecord(raw)) throw badField(`save.snapshots[${index}]`)
+    if (!Number.isInteger(raw.turn)) throw badField(`save.snapshots[${index}].turn`)
+    if (!isRecord(raw.tree)) throw badField(`save.snapshots[${index}].tree`)
+    if (!Number.isInteger(raw.eventCount) || (raw.eventCount as number) < 0) {
+      throw badField(`save.snapshots[${index}].eventCount`)
+    }
+  })
+}
+
 /**
  * 存档校验。给了 `card` 就一并核对「游戏卡 id 对得上」「状态树**覆盖全部值路径**且没有多余键」——
  * 这是引擎入场那一步用的形态；存储层读盘时没有卡可比，只校验它自己那一半（时间必须是六格）。
@@ -246,6 +260,7 @@ export function validateSave(save: Save, card?: Card): void {
     throw new AppError('E_VALIDATION', { message: t('error.events'), nextStep: t('next.home') })
   }
   validateFailedTurn(save.failedTurn)
+  validateSnapshots(save.snapshots)
   if (!isRecord(save.tree)) throw badField('save.tree')
   // 值的形状分两半：时间只住在 `0`（给了卡按卡的模式判，没给卡三种形状都收）；
   // 其它值要么是标量，要么是数组 / item 对象 —— 后者有卡时由下面的类型段按字段形状严格判，

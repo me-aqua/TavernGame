@@ -24,6 +24,7 @@ import { AppError } from './errors'
 import { mockReply } from './mock'
 import { arrayFieldRulesOf, buildPrompt, fieldWriteRuleOf } from './prompt'
 import { elementOfPath, toolsForNode, validateCard, validateSave } from './schema'
+import { withTurnSnapshot } from './snapshots'
 import {
   advanceTime,
   arrayRootOf,
@@ -783,13 +784,10 @@ export async function runTurn({
     at: now(),
   })
 
-  const nextSave: Save = {
-    ...save,
-    tree,
-    events: [...save.events, ...events],
-    turn,
-    updatedAt: now(),
-  }
+  const nextSave: Save = withTurnSnapshot(
+    { ...save, tree, events: [...save.events, ...events], turn, updatedAt: now() },
+    save,
+  )
   // 提交之前再验一次：本回合写进 tree 的东西必须让整份存档仍然合法（时间格尤其）。
   // 不合法 ⇒ 抛中文错误、不返回新存档，调用方按「本回合没发生」处理。
   validateSave(nextSave, card)

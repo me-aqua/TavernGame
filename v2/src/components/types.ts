@@ -12,6 +12,10 @@ export interface StoryLine {
    * 回合成功时存档事件里已经有它 ⇒ 这份副本撤掉；中止 / 出错时整条撤掉。
    */
   pending?: boolean
+  /** action：这一条行动属于第几轮（按存档事件里行动的次序，从 1 起）；乐观副本没有这一格 */
+  turn?: number
+  /** action：这一轮没有快照（旧存档 / 被 50 条上限挤掉）⇒ 编辑按钮禁用 */
+  editDisabled?: boolean
 }
 
 /**

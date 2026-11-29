@@ -17,13 +17,48 @@
  * 它和 `streaming` 互斥（第一段一到就换成正文），也不进 `items` —— 它不是故事，是一句状态。
  * 带 `pending` 的那条 action 是对话页的**乐观副本**（还没落盘），本组件只负责把它画出来。
  *
+ * **就地编辑中间行动**（阶段 4 补充契约 §7）：每条落盘的 action 行有一颗 `[data-action-edit]`
+ * （没有文字，图形用 `::before` 画 —— 行动行的 `textContent` 必须仍是行动原文）；
+ * `editingTurn` 命中那一轮时，那一行换成 `[data-action-edit-input]`（textarea）+ 重发 / 取消。
+ * 编辑态与文字都由对话页持有（`editingTurn` / `editingText`），这样警告弹层取消后编辑态原样还在。
+ * 没有快照的轮次（旧存档 / 被上限挤掉）按钮 `disabled` + 中文 `title`。
+ *
  * 空的段落（没有思考、没有工具调用）**不画空框** —— 没发生的事不该占一行。
  */
 import { t } from '../i18n'
 import type { TokenUsage } from '../core/types'
 import type { StoryItem } from './types'
 
-defineProps<{ items: StoryItem[]; streaming: string; generating: boolean; embedded?: boolean }>()
+withDefaults(
+  defineProps<{
+    items: StoryItem[]
+    streaming: string
+    generating: boolean
+    embedded?: boolean
+    /** 正在就地编辑的那一轮行动（`null` = 没有编辑态） */
+    editingTurn?: number | null
+    /** 编辑框里的草稿（由对话页持有，警告上取消后还在这里） */
+    editingText?: string
+  }>(),
+  { editingTurn: null, editingText: '' },
+)
+const emit = defineEmits<{
+  edit: [turn: number, text: string]
+  'edit-text': [text: string]
+  'cancel-edit': []
+  resend: []
+}>()
+
+/** 点编辑：禁用 / 乐观副本 / 没有轮次的那几条不开编辑态（合成 click 也不许绕过） */
+function requestEdit(item: StoryItem): void {
+  if (item.type !== 'action' || item.turn === undefined || item.editDisabled) return
+  emit('edit', item.turn, item.text)
+}
+
+/** 编辑框输入：草稿交回对话页（警告弹层开着时也不丢） */
+function onEditInput(event: Event): void {
+  emit('edit-text', (event.target as HTMLTextAreaElement).value)
+}
 
 /** trace 卡片的用量文案：入 / 出两个数；没有用量就直说，不拿 0 冒充 */
 function traceTokens(usage: TokenUsage | null): string {
@@ -44,13 +79,40 @@ function statsTokens(usage: TokenUsage | null): string {
       {{ t('play.emptyStory') }}
     </p>
     <template v-for="(item, index) in items" :key="index">
+      <!-- 就地编辑：这一轮的 action 行换成 textarea + 重发 / 取消（底部输入区不参与） -->
+      <div v-if="item.type === 'action' && editingTurn === item.turn" class="line editing" data-line="action">
+        <textarea
+          class="action-edit-input"
+          data-action-edit-input
+          :value="editingText"
+          @input="onEditInput"
+        ></textarea>
+        <div class="row action-edit-actions">
+          <button type="button" data-action-resend @click="$emit('resend')">
+            {{ t('play.editResend') }}
+          </button>
+          <button type="button" data-action-cancel @click="$emit('cancel-edit')">
+            {{ t('common.cancel') }}
+          </button>
+        </div>
+      </div>
       <div
-        v-if="item.type === 'action' || item.type === 'narration'"
+        v-else-if="item.type === 'action' || item.type === 'narration'"
         class="line"
         :data-line="item.type"
         :data-pending-action="item.pending ? 'true' : null"
       >
-        {{ item.text }}
+        <span class="line-text">{{ item.text }}</span>
+        <button
+          v-if="item.type === 'action' && item.turn !== undefined"
+          type="button"
+          class="icon action-edit"
+          data-action-edit
+          :disabled="item.editDisabled"
+          :title="item.editDisabled ? t('play.editUnavailable') : t('play.editAction')"
+          :aria-label="item.editDisabled ? t('play.editUnavailable') : t('play.editAction')"
+          @click="requestEdit(item)"
+        ></button>
       </div>
       <article
         v-else-if="item.type === 'trace'"
@@ -146,6 +208,42 @@ function statsTokens(usage: TokenUsage | null): string {
   /* 每个故事块之间的虚线分隔：行动与叙事同一版式（左对齐、无气泡底），只有这条线 */
   border-top: 1px dashed var(--line);
   padding-top: 8px;
+}
+
+/* action 行多一颗编辑入口：文字仍然占满整行（`textContent` 不变），按钮只占末尾一小格 */
+.line[data-line='action'] {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.line-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 编辑入口没有文字：图形走 `::before`，否则行动行的 textContent 会多一个「编辑」 */
+.action-edit::before {
+  content: '✎';
+  font-size: var(--fs3);
+  line-height: 1;
+}
+
+/* 就地编辑态：textarea 占满行动那一格，重发 / 取消在下面一行 */
+.line.editing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.action-edit-input {
+  min-height: 48px;
+  max-height: 160px;
+  resize: vertical;
+}
+
+.action-edit-actions {
+  justify-content: flex-end;
 }
 
 .line[data-line='narration'] {
