@@ -66,6 +66,8 @@ function placementOf(event: DragEvent): 'before' | 'after' {
  * 非法 ⇒ 清插入线、**不 preventDefault**、`dropEffect = 'none'`（浏览器给 no-drop 光标）。正式判断仍在 drop。
  */
 function onDragOver(id: string, event: DragEvent): void {
+  // 块自己的落点事件不许冒泡（右栏现在是平铺，留着这条防线给将来的嵌套）
+  event.stopPropagation()
   const source = dragging.value
   if (source === '' || source === id) {
     caret.value = null
@@ -84,12 +86,14 @@ function onDragOver(id: string, event: DragEvent): void {
 
 /** 离开这一块：只清这一块的插入线（在块内按钮之间移动时 target 不是整块，别闪） */
 function onDragLeave(id: string, event: DragEvent): void {
+  event.stopPropagation()
   if (event.target !== event.currentTarget) return
   if (caret.value?.id === id) caret.value = null
 }
 
 /** 落下：先清插入线；能不能换由 core 判（被拒就什么都不写），合法时按中线判前 / 后交给页面 */
 function onDrop(id: string, event: DragEvent): void {
+  event.stopPropagation()
   const source = dragging.value
   dragging.value = ''
   caret.value = null

@@ -126,41 +126,77 @@ function placementOf(event: DragEvent): 'before' | 'after' {
 }
 
 /**
- * 悬停：只对「有拖源、不是自己、且 core 判这次换序合法」的行允许落。
- * 合法 ⇒ 记下插入线（before / after）+ preventDefault + `move`；
- * 非法 ⇒ 清插入线、**不 preventDefault**、`dropEffect = 'none'`（浏览器给 no-drop 光标）。正式判断仍在 drop。
+ * 把「鼠标悬停在哪一行」解析成**真正的落点**：
+ *   · core 直接说 `(source, target, placement)` 合法 ⇒ 就用目标行自己；
+ *   · 否则只有 `after` 才有上卷：沿 target 的祖先找**最近的 A**，要求 `(source, A, 'after')` 合法
+ *     **且 target 是 A 的最后一条可见后代**（挂 A 的 after = 落在整棵 A 子树之后）⇒ 落点换成 A，
+ *     插入线仍画在 target 这一行；
+ *   · 都没有 ⇒ `null`（no-drop）。
+ * 例：根 `1` 悬停 `2.6.2`（`2` 的最后一条后代）下半 ⇒ 落点 `2` after、线在 `2.6.2`；
+ * `2.3` 悬停 `2.4.2` 下半 ⇒ 落点 `2.4` after、线在 `2.4.2`；`2.1` 不是 `2` 的最后一条后代 ⇒ no-drop。
+ */
+function resolveDrop(
+  source: string,
+  target: string,
+  placement: 'before' | 'after',
+): { target: string; placement: 'before' | 'after'; caret: string } | null {
+  const can = props.canReorder
+  if (can?.(source, target, placement) === true) {
+    return { target, placement, caret: caretRowOf(target, placement) }
+  }
+  if (placement !== 'after') return null
+  for (let ancestor = parentOfCode(target); ancestor !== undefined; ancestor = parentOfCode(ancestor)) {
+    if (can?.(source, ancestor, 'after') !== true) continue
+    if (caretRowOf(ancestor, 'after') !== target) continue
+    return { target: ancestor, placement: 'after', caret: target }
+  }
+  return null
+}
+
+/**
+ * 悬停：`resolveDrop` 解析出真正的落点才允许落。
+ * 合法 ⇒ 记下插入线 + preventDefault + `move`；
+ * 非法 ⇒ 清插入线、**不 preventDefault**、`dropEffect = 'none'`（浏览器给 no-drop 光标）。
  */
 function onDragOver(code: string, event: DragEvent): void {
+  // 行自己的落点事件不许冒泡：孩子行 / 祖先行各自算各自的 target，别让子行被当成祖先
+  event.stopPropagation()
   const source = dragging.value
   if (source === '' || source === code) {
     caret.value = null
     return
   }
-  const placement = placementOf(event)
-  if (props.canReorder?.(source, code, placement) !== true) {
+  const resolved = resolveDrop(source, code, placementOf(event))
+  if (resolved === null) {
     caret.value = null
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none'
     return
   }
-  caret.value = { target: code, code: caretRowOf(code, placement), placement }
+  caret.value = { target: resolved.target, code: resolved.caret, placement: resolved.placement }
   event.preventDefault()
   if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
 }
 
 /** 离开这一行：只清这一行的插入线（在行内按钮之间移动时 target 不是整行，别闪） */
 function onDragLeave(code: string, event: DragEvent): void {
+  // 同上：这一行的离开事件只算这一行
+  event.stopPropagation()
   if (event.target !== event.currentTarget) return
   if (caret.value !== null && (caret.value.target === code || caret.value.code === code)) caret.value = null
 }
 
-/** 落下：先清插入线；能不能换由 core 判（被拒就什么都不写），合法时按中线判前 / 后交给页面 */
+/** 落下：先清插入线；按 `resolveDrop` 的**解析后落点**（不是鼠标下面那一行）交给页面；解析不出就不落 */
 function onDrop(code: string, event: DragEvent): void {
+  // 同上：落下只按这一行自己的 target / placement 算
+  event.stopPropagation()
   const source = dragging.value
   dragging.value = ''
   caret.value = null
   if (source === '' || source === code) return
+  const resolved = resolveDrop(source, code, placementOf(event))
+  if (resolved === null) return
   event.preventDefault()
-  emit('reorder', source, code, placementOf(event))
+  emit('reorder', source, resolved.target, resolved.placement)
 }
 
 function onDragEnd(): void {

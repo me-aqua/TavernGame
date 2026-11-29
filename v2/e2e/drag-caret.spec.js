@@ -45,6 +45,18 @@ async function openContainerEditor(page) {
   return card
 }
 
+/** 左栏当前行清单：`[code, name]` 按 DOM 顺序（名字是夹具里的 ASCII 记号） */
+async function stateRows(page) {
+  return page
+    .locator('[data-state-item]')
+    .evaluateAll((rows) =>
+      rows.map((item) => [
+        item.getAttribute('data-state-item'),
+        item.querySelector('[data-state-name]').textContent.trim(),
+      ]),
+    )
+}
+
 /** 右栏块 id 清单（按 DOM 顺序；提示词 id 换序后不变） */
 async function promptIds(page) {
   return page
@@ -199,58 +211,115 @@ test.describe('落点插入线 · 右栏提示词', () => {
   })
 })
 
-test.describe('落点插入线 · 容器之后（`2.3` 拖到 `2.4` 下半）', () => {
-  test('线画在 2.4.2 之后（2.4.2 与 2.5 之间），不在容器行 2.4 上；落下后 2.3 落到整棵 2.4 子树之后', async ({
+test.describe('落点插入线 · 容器之后与祖先边界（exact model）', () => {
+  test('容器 `2.4`：上半线在 `2.4` itself、下半线在末子 `2.4.2` 之后（不在容器行上）；落下后 `2.3` 到整棵 `2.4` 之后', async ({
     page,
   }) => {
     await openContainerEditor(page)
 
     await startDrag(page, row('2.3'))
-    await hoverDrag(page, row('2.4'), 'after')
+    await hoverDrag(page, row('2.4'), 'before')
+    await expectCaret(page, row('2.4'), 'before')
 
-    // 落点是「整棵 2.4 子树之后」⇒ 线挂在最后一条可见后代 2.4.2 的 after 上
+    await hoverDrag(page, row('2.4'), 'after')
     await expectCaret(page, row('2.4.2'), 'after')
     await expect(
       page.locator(`${row('2.4')}[data-drop-caret]`),
       '容器行自己不能挂线（after 的落点在整棵子树末尾）',
     ).toHaveCount(0)
 
-    // 「2.4.2 与 2.5 之间」：2.5 就是紧跟在整棵 2.4 子树之后的那一行
-    const order = await page
-      .locator('[data-state-item]')
-      .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-state-item')))
-    expect(order.slice(order.indexOf('2.4')), '2.4 子树后面紧跟的就是 2.5').toEqual([
-      '2.4',
-      '2.4.1',
-      '2.4.2',
-      '2.5',
-    ])
+    // `2.4.2` 是根 2 的最后一条可见后代：它后面紧跟的是另一棵根 `3`
+    const rows = await stateRows(page)
+    const at = rows.findIndex(([code]) => code === '2.4')
+    expect(
+      rows.slice(at).map(([code]) => code),
+      '2.4 的子树之后紧跟另一棵根 3（2.4.2 就是末子行）',
+    ).toEqual(['2.4', '2.4.1', '2.4.2', '3', '3.1'])
 
     await dropDrag(page, row('2.4'), 'after')
     await expectNoCaret(page, '落下之后不能留着插入线')
 
-    // 阳性对照：2.3 落到整棵 2.4 子树之后 ⇒ 数组变 2.3（字段 2.3.1 / 2.3.2）、被拖的叶子变 2.4、2.5 不动
+    // 阳性对照：2.3 落到整棵 2.4 之后 ⇒ 数组变 2.3（字段 2.3.1 / 2.3.2）、被拖的叶子变 2.4
     await expect(page.locator(`${row('2.3')} [data-state-name]`), '数组应该变 2.3').toHaveText('bag')
     await expect(page.locator(`${row('2.3.1')} [data-state-name]`), '字段跟着改到 2.3.1').toHaveText('item')
     await expect(page.locator(`${row('2.3.2')} [data-state-name]`), '字段跟着改到 2.3.2').toHaveText('count')
     await expect(page.locator(`${row('2.4')} [data-state-name]`), '被拖的叶子应该变 2.4').toHaveText('mood')
-    await expect(page.locator(`${row('2.5')} [data-state-name]`), '2.5 不动').toHaveText('note')
   })
 
-  test('叶子与容器的上半都不变：叶子下半还画在叶子上；容器上半还画在容器自己身上', async ({ page }) => {
+  test('叶子不变：叶子 `2.2` 的下半还画在它自己身上；`dragend` 收线、行序不动', async ({ page }) => {
+    await openContainerEditor(page)
+    const rows = await stateRows(page)
+
+    await startDrag(page, row('2.3'))
+    await hoverDrag(page, row('2.2'), 'after')
+    await expectCaret(page, row('2.2'), 'after')
+
+    await endDrag(page)
+    await expectNoCaret(page, 'dragend 之后不能留着插入线')
+    await expect.poll(() => stateRows(page), '没有落下就不能换序').toEqual(rows)
+  })
+
+  test('根 `1` 落在末子行 `2.4.2`：上半无线；下半线在 `2.4.2` after，落下后 `1` 到整棵根 `2` 之后', async ({
+    page,
+  }) => {
     await openContainerEditor(page)
 
-    await startDrag(page, row('2.1'))
-    // 叶子（2.5 没有后代）：下半 ⇒ 线还在它自己身上
-    await hoverDrag(page, row('2.5'), 'after')
-    await expectCaret(page, row('2.5'), 'after')
-    // 容器的上半 ⇒ 线在容器行自己身上，不下沉到第一个孩子
-    await hoverDrag(page, row('2.4'), 'before')
-    await expectCaret(page, row('2.4'), 'before')
-    await expect(page.locator(`${row('2.4.1')}[data-drop-caret]`), 'before 不该画到第一个孩子上').toHaveCount(
-      0,
-    )
+    await startDrag(page, row('1'))
+    // 上半不是「整棵根 2 之后」那个边界 ⇒ 不允许落
+    await hoverDrag(page, row('2.4.2'), 'before')
+    await expectNoCaret(page, '末子行的上半不是边界')
+    // 下半 ⇒ 解析成「整棵根 2 之后」，线画在末子行 2.4.2 上
+    await hoverDrag(page, row('2.4.2'), 'after')
+    await expectCaret(page, row('2.4.2'), 'after')
 
+    await dropDrag(page, row('2.4.2'), 'after')
+    await expectNoCaret(page, '落下之后不能留着插入线')
+
+    // 阳性对照：根序 [2, 1, 3] 重编号 ⇒ player → 1、world → 2、scene → 3；2.4.2 跟着根 2 走到 1.4.2
+    await expect(page.locator(`${row('1')} [data-state-name]`), '根 2 变成根 1').toHaveText('player')
+    await expect(page.locator(`${row('2')} [data-state-name]`), '根 1 变成根 2').toHaveText('world')
+    await expect(page.locator(`${row('3')} [data-state-name]`), '根 3 不动').toHaveText('scene')
+    await expect(page.locator(`${row('1.4.2')} [data-state-name]`), '2.4.2 跟着根走').toHaveText('count')
+  })
+
+  test('兄弟的孩子只有末子行是边界：`2.4.1` ⇒ 无线；`2.4.2` ⇒ 线在它 after，落下后 `2.3` 到整棵 `2.4` 之后', async ({
+    page,
+  }) => {
+    await openContainerEditor(page)
+
+    await startDrag(page, row('2.3'))
+    // 2.4.1 不是 2.4 的最后一条后代 ⇒ 不许借祖先冒泡出线
+    await hoverDrag(page, row('2.4.1'), 'after')
+    await expectNoCaret(page, '非末子 2.4.1 不能借祖先冒泡出线')
+    // 末子 2.4.2 才是边界
+    await hoverDrag(page, row('2.4.2'), 'after')
+    await expectCaret(page, row('2.4.2'), 'after')
+
+    await dropDrag(page, row('2.4.2'), 'after')
+    await expectNoCaret(page, '落下之后不能留着插入线')
+    await expect(page.locator(`${row('2.3')} [data-state-name]`), '数组应该变 2.3').toHaveText('bag')
+    await expect(page.locator(`${row('2.3.1')} [data-state-name]`), '字段跟着改到 2.3.1').toHaveText('item')
+    await expect(page.locator(`${row('2.3.2')} [data-state-name]`), '字段跟着改到 2.3.2').toHaveText('count')
+    await expect(page.locator(`${row('2.4')} [data-state-name]`), '被拖的叶子应该变 2.4').toHaveText('mood')
+  })
+
+  test('非末子 `2.1`：根 `1` 悬停它 ⇒ 无线、落下不换序；同父的 `2.3` 悬停它 ⇒ 线在 `2.1` after（直接兄弟本来就是边界）', async ({
+    page,
+  }) => {
+    await openContainerEditor(page)
+    const rows = await stateRows(page)
+
+    await startDrag(page, row('1'))
+    await hoverDrag(page, row('2.1'), 'after')
+    await expectNoCaret(page, '根 1 悬停非末子 2.1 不能有线')
+    await dropDrag(page, row('2.1'), 'after')
+    await expectNoCaret(page, '落下之后也不能有线')
+    await expect.poll(() => stateRows(page), '被拒的拖拽不能换序').toEqual(rows)
+
+    // 对照：同一个 2.1，同父的 2.3 悬停它 ⇒ 合法（2.1 自己就是那条边界）
+    await startDrag(page, row('2.3'))
+    await hoverDrag(page, row('2.1'), 'after')
+    await expectCaret(page, row('2.1'), 'after')
     await endDrag(page)
     await expectNoCaret(page, '收尾要收线')
   })

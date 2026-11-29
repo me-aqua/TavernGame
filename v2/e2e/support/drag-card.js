@@ -101,20 +101,24 @@ export function dragCard() {
 }
 
 /**
- * 落点插入线在**容器之后**那一格用的卡：根 2 下四个同级 `2.3`（叶子）/ `2.4`（数组，带两个字段）/
- * `2.5`（叶子）。把 `2.3` 拖到 `2.4` 行的**下半**时，落点是「整棵 2.4 子树之后」——
- * 插入线要画在 `2.4.2` 后面（`2.4.2` 与 `2.5` 之间），而不是贴在 `2.4` 行下面。
+ * 落点插入线在**容器之后 / 祖先边界**那一格用的卡：
  *
  * ```text
- * 2 玩家（object，initial: 2.1 / 2.2 / 2.3 / 2.4 / 2.5）
+ * 1 世界（object，initial: 1.1）
+ *   1.1 区域（text）
+ * 2 玩家（object，initial: 2.1 / 2.2 / 2.3 / 2.4）
  *   2.1 名字（text）
  *   2.2 体力（integer）
  *   2.3 心情（text）          ← 被拖的那一行
- *   2.4 背包（array）         ← 容器（两个字段 ⇒ 两条后代行）
+ *   2.4 背包（array）         ← 容器（两个字段 ⇒ 两条后代行），**根 2 的最后一条后代是 2.4.2**
  *     2.4.1 物品（text）
  *     2.4.2 数量（integer）
- *   2.5 备注（text）          ← 容器之后的兄弟：插入线要落在它与 2.4.2 之间
+ * 3 场景（object，initial: 3.1）  ← 根 2 之后还有一棵根：拖根 1 到「整棵根 2 之后」看得出来
+ *   3.1 地点（text）
  * ```
+ *
+ * 这一张专门钉「祖先边界」：`2.4.2` 是根 `2` 的**最后一条可见后代**，
+ * 所以把根 `1` 拖到它下半 ⇒ 落点解析成「整棵根 `2` 之后」；而 `2.1` 不是最后一条 ⇒ 不合法。
  */
 export function dragContainerCard() {
   return v5Card({
@@ -136,7 +140,6 @@ export function dragContainerCard() {
           2.2: 10,
           2.3: 'MOOD',
           2.4: [{ id: 'id_1', '2.4.1': 'SWORD', '2.4.2': 1 }],
-          2.5: 'NOTE',
         },
       }),
       element('2.1', 'text', { name: 'hero' }),
@@ -145,11 +148,12 @@ export function dragContainerCard() {
       element('2.4', 'array', { name: 'bag' }),
       element('2.4.1', 'text', { name: 'item' }),
       element('2.4.2', 'integer', { name: 'count', min: 0, max: 999 }),
-      element('2.5', 'text', { name: 'note' }),
+      element('3', 'object', { name: 'scene', initial: { 3.1: 'SPOT' } }),
+      element('3.1', 'text', { name: 'spot' }),
     ],
     chain: [
       node('time', 'time', { writable: ['0'] }),
-      node('check', 'normal', { reads: ['2.3'], writable: ['2.3'] }),
+      node('check', 'normal', { reads: ['2.3', '2.4.1'], writable: ['2.3', '2.4'] }),
       node('output', 'output', { reads: ['pr1'], readsUpstream: ['check'], historyTurns: 3 }),
     ],
   })
