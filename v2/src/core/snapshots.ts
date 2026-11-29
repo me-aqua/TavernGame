@@ -28,7 +28,7 @@ export function restoreTurn(save: Save, turn: number): Save {
   const snapshot = snapshotForTurn(save, turn)
   if (snapshot === undefined) {
     throw new AppError('E_VALIDATION', {
-      message: t('error.snapshotMissing', { turn }),
+      message: t('error.turnSnapshotMissing', { turn }),
       nextStep: t('next.continue'),
       detail: { turn },
     })

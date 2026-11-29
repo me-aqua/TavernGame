@@ -237,7 +237,7 @@
   "error.historyTurns": "节点 {node} 的读取历史回合必须是 0 或正整数",
   "error.retryCount": "节点 {node} 的调用重试次数必须是 0 到 5 的整数",
   "error.turn": "存档的回合数不合法",
-  "error.snapshotMissing": "第 {turn} 轮的快照不存在，不能回到这一轮（旧存档或已超出最近 50 轮）",
+  "error.turnSnapshotMissing": "第 {turn} 轮的快照不存在，不能回到这一轮（旧存档或已超出最近 50 轮）",
   "error.treeMissing": "存档的状态树缺了 {code}",
   "error.treeExtra": "存档的状态树里多出了 {path}",
   "error.treeValue": "存档的状态树里 {path} 的值类型不对",

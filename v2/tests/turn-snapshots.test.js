@@ -329,7 +329,7 @@ describe('回退快照 · 编辑第 N 轮（§7）', () => {
     expect(result.save.tree['0']).toEqual({ ...TIME_VALUE, day: 2 })
   })
 
-  it('U12 旧存档 / 空快照 ⇒ 编辑不可用：restoreTurn 抛中文 E_VALIDATION，不返回半成品', async () => {
+  it('U12 旧存档 / 空快照 ⇒ 编辑不可用：restoreTurn 抛中文 E_VALIDATION，报文点名那一轮，不返回半成品', async () => {
     const card = makeCard()
     const old = makeSave(card)
     const { snapshotForTurn, restoreTurn } = await loadSnapshots()
@@ -339,9 +339,17 @@ describe('回退快照 · 编辑第 N 轮（§7）', () => {
       ['旧存档（没有这一格）', old],
       ['空快照数组', { ...old, snapshots: [] }],
     ]) {
-      const error = errorOf(() => restoreTurn(save, 1))
-      expect(error?.code, note).toBe('E_VALIDATION')
-      expect(error?.message, note).toMatch(CJK)
+      // 报文要**点名被请求的那一轮**（`error.turnSnapshotMissing` 的 {turn} 必须插进去）：
+      // 只判「中文」时，写死「第 1 轮」也能过 —— 换成第 2 轮才判得出它是插值而不是常量。
+      for (const [turn, wanted] of [
+        [1, '第 1 轮'],
+        [2, '第 2 轮'],
+      ]) {
+        const error = errorOf(() => restoreTurn(save, turn))
+        expect(error?.code, `${note} / 第 ${turn} 轮`).toBe('E_VALIDATION')
+        expect(error?.message, `${note} / 第 ${turn} 轮：报文必须是中文`).toMatch(CJK)
+        expect(error?.message, `${note} / 第 ${turn} 轮：报文要点名「${wanted}」`).toContain(wanted)
+      }
       expect(save.turn, `${note}：入参不许动`).toBe(0)
     }
   })
@@ -369,5 +377,23 @@ describe('回退快照 · 编辑第 N 轮（§7）', () => {
     const [loaded] = storage.loadSaves()
     expect(loaded.snapshots, '落盘再读回来，快照一条不少、值不变').toEqual(save.snapshots)
     expect(loaded.snapshots).toHaveLength(2)
+  })
+
+  it('U15 两条快照报文是两件事：卡片快照缺名字 ≠ 第 N 轮快照不存在（key 不许撞车）', async () => {
+    const card = makeCard()
+    const save = makeSave(card)
+    // 快照是一张合法卡，只是缺了名字 ⇒ 首页显示不了它（storage 自己的那条报文）
+    const nameless = { ...save, cardSnapshot: { ...save.cardSnapshot, name: undefined } }
+    const { STORAGE_KEYS, createStorage } = await loadStorage()
+    const [entry] = createStorage(
+      fakeBackend({ [STORAGE_KEYS.saves]: JSON.stringify([nameless]) }),
+    ).loadSaveEntries()
+    expect(entry.save, '这一条要落成坏项，不是整表抛').toBeUndefined()
+    const message = entry.error?.message ?? ''
+    expect(message, '报文必须是中文').toMatch(CJK)
+    expect(message, '要点名是「存档里的卡快照」显示不了').toMatch(/快照/)
+    // 两套文案共用一个 key 时，无论谁覆盖谁，这里都会露馅：要么冒出「第 N 轮」，要么漏出 `{turn}` 占位符。
+    expect(message, '这一条**不是**「第 N 轮快照不存在」（第 N 轮的文案里才有「轮」）').not.toContain('轮')
+    expect(message, '不许把未替换的占位符原样吐出来').not.toContain('{turn}')
   })
 })

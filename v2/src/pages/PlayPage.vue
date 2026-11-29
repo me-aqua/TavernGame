@@ -204,9 +204,9 @@ function cancelEdit(): void {
   editing.value = null
 }
 
-/** 点重发：先弹清除警告（此时还没截断、盘上一个字节没动） */
+/** 点重发：先弹清除警告（此时还没截断、盘上一个字节没动）；空 / 纯空白的行动不弹、不跑 */
 function requestResend(): void {
-  if (editing.value === null || running.value) return
+  if (editing.value === null || running.value || editing.value.text.trim() === '') return
   resendWarning.value = { ...editing.value }
 }
 

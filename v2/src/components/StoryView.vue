@@ -88,7 +88,13 @@ function statsTokens(usage: TokenUsage | null): string {
           @input="onEditInput"
         ></textarea>
         <div class="row action-edit-actions">
-          <button type="button" data-action-resend @click="$emit('resend')">
+          <!-- 空 / 纯空白的行动不能重发（与底部发送同一条闸）：按钮禁用，编辑态保留 -->
+          <button
+            type="button"
+            data-action-resend
+            :disabled="editingText.trim() === ''"
+            @click="$emit('resend')"
+          >
             {{ t('play.editResend') }}
           </button>
           <button type="button" data-action-cancel @click="$emit('cancel-edit')">
