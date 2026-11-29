@@ -1188,9 +1188,9 @@
   开关容器只动容器自己那条 code —— **既不补隐藏 ref，也不删子项自己的显式 `E`**（父在 / 父走都不改写它）。
   `refSource` 派生的写（`data-derived-write`）按钮显示 all，但点击是**静默 no-op**（不改数组、不弹提示；
   不论自己是否显式 / 被覆盖）；要关掉它只能去关源数组。口径：`v2/CONTRACT.md` §8.2 + `doc/DESIGN.md` 决定 #63。
-- **权限三态的视觉：不再用角标 / 链图标，改成三种底纹**（契约 §8）—— `N` = 浅底、`C` = 浅底 +
-  **`inset 3px` 的 `var(--active-bg)` 内边框（与 `E` 填充同色）**、`E` = **整块 `var(--active-bg)` 深底填充**；
-  文字仍是「读」/「写」，按钮宽高与读写列对齐不变；
+- **权限三态的视觉：纯填充，不用角标 / 内边框 / 链图标**（契约 §8）—— `N` = `var(--panel-2)` 底 + `var(--ink)` 字；
+  `C` = `color-mix(in srgb, var(--active-bg) 78%, var(--panel-2))` 底 + `var(--active-ink)` 字（`E` 的 78% 混浅底）；
+  `E` = `var(--active-bg)` 底 + `var(--active-ink)` 字；文字仍是「读」/「写」，按钮宽高与读写列对齐不变；
   新钩子 `data-perm-state="N|C|E"`（`data-on` / `data-tri` / `data-covered-by` / `data-derived-write` 保留），
   `title` 继续说明来源。口径：`v2/CONTRACT.md` §8.2 + `doc/DESIGN.md` 决定 #66。
 - **编辑处的两处视觉细节** —— 就地编辑的 textarea（`[data-action-edit-input]`）**全宽、`min-height: 120px`、
