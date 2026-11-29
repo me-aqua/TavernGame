@@ -92,7 +92,7 @@ function onDragEnd(): void {
         :data-prompt-block="prompt.id"
         :data-selected="prompt.id === selectedId ? 'true' : 'false'"
         :data-prompt-drag="draggableOf(prompt.id) ? prompt.id : undefined"
-        :draggable="draggableOf(prompt.id)"
+        :draggable="draggableOf(prompt.id) ? true : undefined"
         @click="$emit('select', prompt.id)"
         @dragstart="onDragStart(prompt.id, $event)"
         @dragover="onDragOver(prompt.id, $event)"

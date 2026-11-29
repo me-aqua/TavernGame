@@ -49,13 +49,27 @@ function orderedSiblings(
 }
 
 /**
- * 左栏：把 `sourceCode` 拖到同父兄弟 `targetCode` 的前 / 后。
+ * 左栏换序（只要新卡）：`reorderStateWithMapping` 的薄壳，换序规则全在那边。
+ */
+export function reorderState(card: Card, sourceCode: string, targetCode: string, placement: Placement): Card {
+  return reorderStateWithMapping(card, sourceCode, targetCode, placement).card
+}
+
+/**
+ * 左栏：把 `sourceCode` 拖到同父兄弟 `targetCode` 的前 / 后，并返回**旧 code → 新 code** 的映射。
  *
  * 只许同父同级；时间 `0` 不能动、也不能被别的行插到前面；目标不能在自己的子树里。
  * 换序后同层兄弟重编号 `1..n`（根层是 `1..n`、时间仍是 `0`），整棵子树的 code 一起改；
  * 初始值表（含数组 item 的字段键）、链的 `reads` / `writable`、ref 的三个 code 格跟着映射。
+ * 映射覆盖**全部**状态元素（未动的 code 是恒等项，被重编号的含整棵子树与 `<code>.0`），
+ * UI 直接查它，不再自己推顺序。
  */
-export function reorderState(card: Card, sourceCode: string, targetCode: string, placement: Placement): Card {
+export function reorderStateWithMapping(
+  card: Card,
+  sourceCode: string,
+  targetCode: string,
+  placement: Placement,
+): { card: Card; mapping: Map<string, string> } {
   if (sourceCode === targetCode) throw invalid(t('error.reorderSelf', { code: sourceCode }))
   const source = elementAt(card.state, sourceCode)
   elementAt(card.state, targetCode)
@@ -95,6 +109,12 @@ export function reorderState(card: Card, sourceCode: string, targetCode: string,
   } else {
     const ordered = orderedSiblings(childrenOf(card.state, parent), sourceCode, targetCode, placement)
     ordered.forEach((item, index) => mapSubtree(item.code, `${parent}.${index + 1}`))
+  }
+
+  // 未动的 code 也留一条恒等项：UI 的选择迁移只查这张表，不再自己推顺序
+  for (const item of card.state) {
+    if (!mapping.has(item.code)) mapping.set(item.code, item.code)
+    if (!mapping.has(`${item.code}.0`)) mapping.set(`${item.code}.0`, `${item.code}.0`)
   }
 
   // 每个根元素的初始值表按同一张映射表重建（数组 item 里的字段键也一起改）
@@ -146,7 +166,7 @@ export function reorderState(card: Card, sourceCode: string, targetCode: string,
     reads: node.reads.map((ref) => mapping.get(ref) ?? ref),
     writable: node.writable.map((ref) => mapping.get(ref) ?? ref),
   }))
-  return { ...card, state, chain }
+  return { card: { ...card, state, chain }, mapping }
 }
 
 /**

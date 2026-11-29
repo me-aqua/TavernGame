@@ -2,14 +2,13 @@
  * 编辑器拖拽换序（阶段 4 补充契约）：左栏同父兄弟 / 右栏提示词都走 `core/reorder` 的纯函数。
  *
  * 被拒（跨父 / 跨根 / 置顶 / 自己拖自己 / 开场相关）⇒ **零写入**：不碰草稿、不弹错、也不动选择。
- * 换序成功后同层重编号、被拖子树整段改名 —— 选中的 code 若落在被重编号的那组兄弟里（或住在某个
- * 兄弟的子树里），跟着映射到新 code；别的选择不动。
+ * 左栏换序的「旧 code → 新 code」全由 `reorderStateWithMapping` 给出（含整棵子树与 `<code>.0`），
+ * 这里**不再自己推兄弟顺序**：选中的 code 直接查映射（查不到就保持原值）。
  *
  * 这里只接四个回调（当前卡 / 改草稿 / 当前选中 / 改选中）：撤销栈仍由页面的 `updateCard` 管。
  */
 import { AppError } from '../core/errors'
-import { reorderPrompt, reorderState } from '../core/reorder'
-import { childrenOf, parentOfCode } from '../core/statetree'
+import { reorderPrompt, reorderStateWithMapping } from '../core/reorder'
 import type { Card } from '../core/types'
 
 export interface EditorReorderOptions {
@@ -29,54 +28,22 @@ export function useEditorReorder(options: EditorReorderOptions): {
   reorderPromptBlock: (source: string, target: string, placement: 'before' | 'after') => void
 } {
   /**
-   * 换序后把选中的 code 映射到新 code：只动被重编号的那组兄弟 ——
-   * 选中的若正好是其中一个（或住在它的子树里，`<old>.…`），整段前缀一起换；别的选择不动。
-   */
-  function remappedSelection(
-    current: Card,
-    source: string,
-    target: string,
-    placement: 'before' | 'after',
-  ): string | null {
-    const code = options.selected()
-    if (code === null) return null
-    const parent = parentOfCode(source)
-    const siblings =
-      parent === undefined
-        ? current.state.map((item) => item.code).filter((item) => !item.includes('.'))
-        : childrenOf(current.state, parent).map((item) => item.code)
-    const rest = siblings.filter((item) => item !== source)
-    const at = rest.indexOf(target)
-    if (at < 0) return null
-    const cut = placement === 'before' ? at : at + 1
-    const order = [...rest.slice(0, cut), source, ...rest.slice(cut)]
-    for (let index = 0; index < order.length; index += 1) {
-      const old = order[index]
-      // 根：`0 时间` 固定占 0，其余根按位置 1..n（不是 index + 1）；子行：按位置 1..n
-      const fresh = parent === undefined ? String(index) : `${parent}.${index + 1}`
-      if (code === old) return fresh
-      if (code.startsWith(`${old}.`)) return `${fresh}${code.slice(old.length)}`
-    }
-    return null
-  }
-
-  /**
    * 左栏拖拽换序：只在**同一父**的兄弟之间换（跨父 / 跨根 / 置顶 / 自己拖自己都由 core 拒）。
-   * 成功 ⇒ 换草稿并（必要时）把选中行带到新 code；被拒 ⇒ **零写入**（不弹错、不改选择）。
+   * 成功 ⇒ 换草稿，选中的 code 按 core 给的映射落到新 code；被拒 ⇒ **零写入**（不弹错、不改选择）。
    */
   function reorderStateRow(source: string, target: string, placement: 'before' | 'after'): void {
     const current = options.current()
     if (!current) return
-    let next: Card
+    let result: { card: Card; mapping: Map<string, string> }
     try {
-      next = reorderState(current, source, target, placement)
+      result = reorderStateWithMapping(current, source, target, placement)
     } catch (cause) {
       if (cause instanceof AppError && cause.code === 'E_VALIDATION') return
       throw cause
     }
-    const moved = remappedSelection(current, source, target, placement)
-    options.update(next)
-    if (moved !== null) options.select(moved)
+    const selected = options.selected()
+    options.update(result.card)
+    if (selected !== null) options.select(result.mapping.get(selected) ?? selected)
   }
 
   /** 右栏提示词拖拽换序：id 不变、`开场` 固定第一（core 拒掉开场当拖源 / 插到它前面） */

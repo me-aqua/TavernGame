@@ -8,12 +8,17 @@
  *     保存后刷新仍保持；
  *   · 左栏跨父 / 跨根拖拽被拒：一个字节都不写（DOM、`tg2.cards` 原始字节、保存后的卡都不变）；
  *   · 置顶：`0 时间` 不是拖源，别的根也不能插到它前面；
- *   · 右栏整列换序、id 不变；`开场` 固定第一（不是拖源，别的块也不能插到它前面）；保存后刷新仍保持。
+ *   · 选中跟随：被拖的行（根 / 嵌套）与被挤动但没被拖的行，换序后选中的都是**新 code**
+ *     （`[data-selected="true"]` 恰好一行）；被拒的跨父拖拽一个字都不动选中；
+ *   · 右栏整列换序、id 不变；`开场` 固定第一（不是拖源，别的块也不能插到它前面）；保存后刷新仍保持；
+ *   · 存档编辑器 `#/edit-save/:id`（结构锁死）：左栏状态行**一个拖源都没有**、真拖一次 `cardSnapshot`
+ *     逐字不变；右栏提示词同一页里**仍然可拖**，换序只进这一份 `cardSnapshot`（`tg2.cards` 一个字不动）。
  *
  * 判据钉的两条实现接口：
  *   1. **HTML5 DnD**：可拖的行带 `draggable="true"`（契约允许的另一支 pointer 不在本判据内）；
  *   2. **钩子**：可拖的行同时带 `[data-state-drag="<code>"]` / `[data-prompt-drag="<id>"]`，
- *      **置顶行不带**（`0` / `opening`）—— 「不可拖」有结构判据，不靠「拖了没反应」去反推。
+ *      **置顶行不带**（`0` / `opening`）—— 「不可拖」有结构判据，不靠「拖了没反应」去反推；
+ *      状态行另有 `[data-selected="true"|"false"]`（与右栏块同一套），选中跟随靠它读。
  *
  * 拖拽一律在页面里发**真的 HTML5 事件**（`dragstart` → `dragenter` / `dragover` → `drop` → `dragend`，
  * 五次共用一个 `DataTransfer`）：落点在目标行上半 = 插到它前面、下半 = 插到它后面（契约按中线判）。
@@ -26,11 +31,12 @@
  *    否则「拖拽根本没实现」也会让「没变化」的断言全绿，那种绿是假绿。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, MOCK_PRESET, readRaw, readStorage, route } from './support/app.js'
+import { boot, KEYS, makeSave, MOCK_PRESET, readRaw, readStorage, route } from './support/app.js'
 import { DRAG_CARD_ID, dragCard } from './support/drag-card.js'
 import { elementOf, rootInitialOf } from '../tests/support/state-fixtures.js'
 
 const CARD_ID = DRAG_CARD_ID
+const SAVE_ID = 's-drag'
 
 /** 状态树的一行 / 右栏的一块 */
 const row = (code) => `[data-state-item="${code}"]`
@@ -157,6 +163,34 @@ async function openEditor(page) {
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
   await expect(page.locator('[data-state-tree]')).toBeVisible()
   return card
+}
+
+/**
+ * 开存档编辑器（`#/edit-save/:saveId`）：卡与它的快照各一份种下去。
+ * 存档的 `tree` 由 `makeSave` 按根 `initial` 摊平（与「新建存档」同一个口径），`cardSnapshot` 是卡的深拷贝。
+ */
+async function openSaveEditor(page) {
+  const card = dragCard()
+  const save = makeSave(card, { id: SAVE_ID, name: 'drag save' })
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.saves]: [save], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.editSave(SAVE_ID),
+  })
+  await expect(page.locator('[data-page="editor"]')).toBeVisible()
+  await expect(page.locator('[data-state-tree]')).toBeVisible()
+  return { card, save }
+}
+
+/** 当前带 `data-selected="true"` 的行 code（按 DOM 顺序；没有就空数组） */
+async function selectedCodes(page) {
+  return page
+    .locator('[data-state-item][data-selected="true"]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-state-item')))
+}
+
+/** 选中的必须**恰好**是这一行（0 行 / 多行都算错） */
+async function expectSelected(page, code) {
+  await expect.poll(() => selectedCodes(page), { message: `选中的行应该恰好是 ${code}` }).toEqual([code])
 }
 
 /**
@@ -460,5 +494,115 @@ test.describe('右栏公共提示词 · 拖拽换序', () => {
 
     await dragRow(page, block('pr2'), block('pr1'), 'before')
     await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '阳性对照：换序必须真的生效')
+  })
+})
+
+test.describe('存档编辑器 · 状态树锁死、提示词仍可拖', () => {
+  test('状态行不是拖源：0 个 `[data-state-drag]`，真拖一次 cardSnapshot 逐字不变', async ({ page }) => {
+    const { card } = await openSaveEditor(page)
+    const rawSaves = await readRaw(page, KEYS.saves)
+    const rawCards = await readRaw(page, KEYS.cards)
+    const rows = await treeRows(page)
+
+    // 结构锁死的旁证：选中一行之后，新元素 / 加子元素 / 删除都不渲染
+    await page.locator(row('1.1.1')).click()
+    await expect(page.locator('[data-add-state]'), '存档编辑器不能新增元素').toHaveCount(0)
+    await expect(page.locator('[data-add-child]'), '存档编辑器不能加子元素').toHaveCount(0)
+    await expect(page.locator('[data-delete-state]'), '存档编辑器不能删元素').toHaveCount(0)
+
+    // 状态行一个拖源都没有：结构判据
+    await expect(page.locator('[data-state-item][data-state-drag]'), '状态行不是拖源').toHaveCount(0)
+    await expect(page.locator('[data-state-item][draggable="true"]'), '状态行不能 draggable').toHaveCount(0)
+
+    // 真拖一次（卡编辑器里合法的同父落点）：DOM 不动、两个键的原始字节都不动
+    await dragRow(page, row('1.1.3'), row('1.1.1'), 'before')
+    await expectRows(page, rows, '存档编辑器里状态行不能换序')
+    expect(await readRaw(page, KEYS.saves), 'cardSnapshot 所在那一键一个字节都不能动').toBe(rawSaves)
+    expect(await readRaw(page, KEYS.cards), '存档编辑器不碰 tg2.cards').toBe(rawCards)
+
+    // 被拒的拖拽也不能在草稿里留半截：存下去的快照还是原来那一份
+    await saveCard(page)
+    const [saved] = await readStorage(page, KEYS.saves)
+    expect(saved.cardSnapshot, '草稿里不能留半截换序').toEqual(card)
+    expect(await readRaw(page, KEYS.cards), '存档编辑器不写 tg2.cards').toBe(rawCards)
+
+    // 阳性对照：同一页的拖拽管线是活的（右栏提示词可拖）—— 状态行的「没动」不是「JS 没跑」
+    await dragRow(page, block('pr2'), block('pr1'), 'before')
+    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '阳性对照：同一页的提示词拖拽必须生效')
+  })
+
+  test('提示词块仍可拖：换序只进这一份 cardSnapshot，刷新保持', async ({ page }) => {
+    await openSaveEditor(page)
+    const rawCards = await readRaw(page, KEYS.cards)
+
+    await expect(page.locator(`${block('opening')}[data-prompt-drag]`), '开场不可拖').toHaveCount(0)
+    for (const id of ['pr1', 'pr2']) {
+      await expect(
+        page.locator(`${block(id)}[data-prompt-drag="${id}"][draggable="true"]`),
+        `${id} 在存档编辑器里仍然可拖`,
+      ).toHaveCount(1)
+    }
+
+    await expectPromptIds(page, ['opening', 'pr1', 'pr2'], '开场必须排第一')
+    await dragRow(page, block('pr2'), block('pr1'), 'before')
+    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], 'pr2 应该排到 pr1 前面')
+
+    await saveCard(page)
+    const [saved] = await readStorage(page, KEYS.saves)
+    expect(
+      saved.cardSnapshot.prompts.map((item) => item.id),
+      '换序写进这一份快照',
+    ).toEqual(['opening', 'pr2', 'pr1'])
+    expect(
+      saved.cardSnapshot.state.map((item) => item.code),
+      '提示词换序不该动状态树',
+    ).toEqual(dragCard().state.map((item) => item.code))
+    expect(await readRaw(page, KEYS.cards), '存档编辑器不写 tg2.cards').toBe(rawCards)
+
+    await reloadEditor(page)
+    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '刷新后顺序仍保持')
+  })
+})
+
+test.describe('选中跟随（`data-selected`）', () => {
+  test('嵌套行：被拖的那一行选中跟着走到新 code', async ({ page }) => {
+    await openEditor(page)
+    await page.locator(row('1.1.1')).click()
+    await expectSelected(page, '1.1.1')
+
+    await dragRow(page, row('1.1.1'), row('1.1.3'), 'after')
+    await expectRows(page, ROWS_AFTER, 'site 应该插到 wind 后面')
+    await expectSelected(page, '1.1.3')
+  })
+
+  test('根行：被拖的那一行选中跟着走到新 code', async ({ page }) => {
+    await openEditor(page)
+    await page.locator(row('2')).click()
+    await expectSelected(page, '2')
+
+    await dragRow(page, row('2'), row('1'), 'before')
+    await expectRows(page, ROWS_ROOT, '玩家应该排到世界前面并成为根 1')
+    await expectSelected(page, '1')
+  })
+
+  test('被挤动、没被拖的那一行也跟：选中跟着重编号', async ({ page }) => {
+    await openEditor(page)
+    await page.locator(row('1.1.2')).click()
+    await expectSelected(page, '1.1.2')
+
+    await dragRow(page, row('1.1.3'), row('1.1.1'), 'before')
+    await expectRows(page, ROWS_BEFORE, 'wind 应该插到 site 前面')
+    await expectSelected(page, '1.1.3')
+  })
+
+  test('跨父拖拽被拒：选中一个字不动', async ({ page }) => {
+    await openEditor(page)
+    await page.locator(row('1.1.1')).click()
+    await expectSelected(page, '1.1.1')
+    const rows = await treeRows(page)
+
+    await dragRow(page, row('1.1.1'), row('1.2'), 'before')
+    await expectRows(page, rows, '跨父拖拽不能换序')
+    await expectSelected(page, '1.1.1')
   })
 })
