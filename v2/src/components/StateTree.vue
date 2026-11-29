@@ -89,8 +89,12 @@ function draggableOf(code: string): boolean {
 /** 正在拖的行 code（`dragstart` 记下，`drop` / `dragend` 清掉） */
 const dragging = ref('')
 
+/** 当前**合法**落点与插在哪一边（只画一条插入线；非法 / 离开 / 落下都清掉） */
+const caret = ref<{ code: string; placement: 'before' | 'after' } | null>(null)
+
 /** 拖起一行：置顶行立刻取消；其余记下 code 并允许 move */
 function onDragStart(code: string, event: DragEvent): void {
+  caret.value = null
   if (!draggableOf(code)) {
     event.preventDefault()
     return
@@ -108,24 +112,37 @@ function placementOf(event: DragEvent): 'before' | 'after' {
 
 /**
  * 悬停：只对「有拖源、不是自己、且 core 判这次换序合法」的行允许落。
- * 非法落点**不 preventDefault**、`dropEffect = 'none'` ⇒ 浏览器给 no-drop 光标；正式判断仍在 drop。
+ * 合法 ⇒ 记下插入线（before / after）+ preventDefault + `move`；
+ * 非法 ⇒ 清插入线、**不 preventDefault**、`dropEffect = 'none'`（浏览器给 no-drop 光标）。正式判断仍在 drop。
  */
 function onDragOver(code: string, event: DragEvent): void {
   const source = dragging.value
-  if (source === '' || source === code) return
+  if (source === '' || source === code) {
+    caret.value = null
+    return
+  }
   const placement = placementOf(event)
   if (props.canReorder?.(source, code, placement) !== true) {
+    caret.value = null
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none'
     return
   }
+  caret.value = { code, placement }
   event.preventDefault()
   if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
 }
 
-/** 落下：能不能换由 core 判（被拒就什么都不写）；合法时按中线判前 / 后交给页面 */
+/** 离开这一行：只清这一行的插入线（在行内按钮之间移动时 target 不是整行，别闪） */
+function onDragLeave(code: string, event: DragEvent): void {
+  if (event.target !== event.currentTarget) return
+  if (caret.value?.code === code) caret.value = null
+}
+
+/** 落下：先清插入线；能不能换由 core 判（被拒就什么都不写），合法时按中线判前 / 后交给页面 */
 function onDrop(code: string, event: DragEvent): void {
   const source = dragging.value
   dragging.value = ''
+  caret.value = null
   if (source === '' || source === code) return
   event.preventDefault()
   emit('reorder', source, code, placementOf(event))
@@ -133,6 +150,7 @@ function onDrop(code: string, event: DragEvent): void {
 
 function onDragEnd(): void {
   dragging.value = ''
+  caret.value = null
 }
 
 /** 输出节点不写状态：它没有写按钮（`writable` 必须是空的） */
@@ -302,11 +320,13 @@ function toggleWrite(code: string): void {
         :data-selected="element.code === selectedCode ? 'true' : 'false'"
         :data-depth="codeDepth(element.code)"
         :data-state-drag="draggableOf(element.code) ? element.code : undefined"
+        :data-drop-caret="caret !== null && caret.code === element.code ? caret.placement : undefined"
         :draggable="draggableOf(element.code) ? true : undefined"
         :style="{ marginLeft: `${(codeDepth(element.code) - 1) * 12}px` }"
         @click="$emit('select', element.code)"
         @dragstart="onDragStart(element.code, $event)"
         @dragover="onDragOver(element.code, $event)"
+        @dragleave="onDragLeave(element.code, $event)"
         @drop="onDrop(element.code, $event)"
         @dragend="onDragEnd"
       >
@@ -407,6 +427,33 @@ function toggleWrite(code: string): void {
 /* 可拖的行给一个抓取手势（置顶的 0 与存档编辑器里的行不带这个属性） */
 .state-row[draggable='true'] {
   cursor: grab;
+}
+
+/*
+ * 拖拽插入线：合法落点那一行画一条 2px 强调线（before 在顶边、after 在底边）。
+ * 伪元素绝对定位 ⇒ **不占布局**（行高 / 对齐一个字不动）；`pointer-events: none` 不挡鼠标。
+ */
+.state-row {
+  position: relative;
+}
+
+.state-row[data-drop-caret='before']::before,
+.state-row[data-drop-caret='after']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.state-row[data-drop-caret='before']::before {
+  top: -1px;
+}
+
+.state-row[data-drop-caret='after']::after {
+  bottom: -1px;
 }
 
 /* 选中 = 深强调底 + 浅字（与首页卡行 / 提示词块同一套三态）；字重 600，与未选中行区分 */

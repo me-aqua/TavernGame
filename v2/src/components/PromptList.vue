@@ -40,7 +40,11 @@ function draggableOf(id: string): boolean {
 /** 正在拖的块 id（`dragstart` 记下，`drop` / `dragend` 清掉） */
 const dragging = ref('')
 
+/** 当前**合法**落点与插在哪一边（只画一条插入线；非法 / 离开 / 落下都清掉） */
+const caret = ref<{ id: string; placement: 'before' | 'after' } | null>(null)
+
 function onDragStart(id: string, event: DragEvent): void {
+  caret.value = null
   if (!draggableOf(id)) {
     event.preventDefault()
     return
@@ -58,24 +62,37 @@ function placementOf(event: DragEvent): 'before' | 'after' {
 
 /**
  * 悬停：只对「有拖源、不是自己、且 core 判这次换序合法」的块允许落。
- * 非法落点**不 preventDefault**、`dropEffect = 'none'` ⇒ 浏览器给 no-drop 光标；正式判断仍在 drop。
+ * 合法 ⇒ 记下插入线（before / after）+ preventDefault + `move`；
+ * 非法 ⇒ 清插入线、**不 preventDefault**、`dropEffect = 'none'`（浏览器给 no-drop 光标）。正式判断仍在 drop。
  */
 function onDragOver(id: string, event: DragEvent): void {
   const source = dragging.value
-  if (source === '' || source === id) return
+  if (source === '' || source === id) {
+    caret.value = null
+    return
+  }
   const placement = placementOf(event)
   if (props.canReorder?.(source, id, placement) !== true) {
+    caret.value = null
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none'
     return
   }
+  caret.value = { id, placement }
   event.preventDefault()
   if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
 }
 
-/** 落下：能不能换由 core 判（被拒就什么都不写）；合法时按中线判前 / 后交给页面 */
+/** 离开这一块：只清这一块的插入线（在块内按钮之间移动时 target 不是整块，别闪） */
+function onDragLeave(id: string, event: DragEvent): void {
+  if (event.target !== event.currentTarget) return
+  if (caret.value?.id === id) caret.value = null
+}
+
+/** 落下：先清插入线；能不能换由 core 判（被拒就什么都不写），合法时按中线判前 / 后交给页面 */
 function onDrop(id: string, event: DragEvent): void {
   const source = dragging.value
   dragging.value = ''
+  caret.value = null
   if (source === '' || source === id) return
   event.preventDefault()
   emit('reorder', source, id, placementOf(event))
@@ -83,6 +100,7 @@ function onDrop(id: string, event: DragEvent): void {
 
 function onDragEnd(): void {
   dragging.value = ''
+  caret.value = null
 }
 </script>
 
@@ -112,10 +130,12 @@ function onDragEnd(): void {
         :data-prompt-block="prompt.id"
         :data-selected="prompt.id === selectedId ? 'true' : 'false'"
         :data-prompt-drag="draggableOf(prompt.id) ? prompt.id : undefined"
+        :data-drop-caret="caret !== null && caret.id === prompt.id ? caret.placement : undefined"
         :draggable="draggableOf(prompt.id) ? true : undefined"
         @click="$emit('select', prompt.id)"
         @dragstart="onDragStart(prompt.id, $event)"
         @dragover="onDragOver(prompt.id, $event)"
+        @dragleave="onDragLeave(prompt.id, $event)"
         @drop="onDrop(prompt.id, $event)"
         @dragend="onDragEnd"
       >
@@ -184,6 +204,33 @@ function onDragEnd(): void {
 /* 可拖的块给一个抓取手势（「开场」不带 draggable，也就没有这个手势） */
 .block[draggable='true'] {
   cursor: grab;
+}
+
+/*
+ * 拖拽插入线：合法落点那一块画一条 2px 强调线（before 在顶边、after 在底边）。
+ * 伪元素绝对定位 ⇒ **不占布局**（块高 / 对齐一个字不动）；`pointer-events: none` 不挡鼠标。
+ */
+.block {
+  position: relative;
+}
+
+.block[data-drop-caret='before']::before,
+.block[data-drop-caret='after']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.block[data-drop-caret='before']::before {
+  top: -1px;
+}
+
+.block[data-drop-caret='after']::after {
+  bottom: -1px;
 }
 
 /* 选中 = 深强调底 + 浅字（与首页卡行 / 存档行 / 状态行同一套三态）；字重 600，与未选中块区分 */

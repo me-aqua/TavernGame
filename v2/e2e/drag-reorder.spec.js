@@ -27,12 +27,15 @@
  * ⚠️ 「刷新仍保持」一律**先点 `[data-save-card]` 再刷新**：编辑器的口径是「改动只进内存草稿，
  *    保存才落盘」（CONTRACT §8）。先存后刷这条判据对「拖完即时落盘」的实现同样成立。
  *
+ * 落点插入线（`[data-drop-caret]`）单独一份：`v2/e2e/drag-caret.spec.js`（同一次拖拽要在 dragover 之后、drop 之前读）。
+ *
  * ⚠️ 三个拒绝类用例都带**阳性对照**：同一页随后再做一次合法的拖拽，必须真的换序 ——
  *    否则「拖拽根本没实现」也会让「没变化」的断言全绿，那种绿是假绿。
  */
 import { expect, test } from '@playwright/test'
 import { boot, KEYS, makeSave, MOCK_PRESET, readRaw, readStorage, route } from './support/app.js'
 import { DRAG_CARD_ID, dragCard } from './support/drag-card.js'
+import { dragRow } from './support/drag-gestures.js'
 import { elementOf, rootInitialOf } from '../tests/support/state-fixtures.js'
 
 const CARD_ID = DRAG_CARD_ID
@@ -191,42 +194,6 @@ async function selectedCodes(page) {
 /** 选中的必须**恰好**是这一行（0 行 / 多行都算错） */
 async function expectSelected(page, code) {
   await expect.poll(() => selectedCodes(page), { message: `选中的行应该恰好是 ${code}` }).toEqual([code])
-}
-
-/**
- * 在页面里发一轮 HTML5 拖拽事件。`place = 'before'` 落在目标行 25% 高度处（中线以上），
- * `'after'` 落在 75% 处（中线以下）—— 契约按落点中线判前后，这两个位置分别落在中线两侧。
- * 返回前等两帧：让 Vue 把重排后的 DOM 画出来，后面的读数是新的。
- */
-async function dragRow(page, from, to, place) {
-  const ratio = place === 'before' ? 0.25 : 0.75
-  const result = await page.evaluate(`(() => {
-    const source = document.querySelector(${JSON.stringify(from)})
-    const target = document.querySelector(${JSON.stringify(to)})
-    if (source === null || target === null) return 'missing'
-    const rect = target.getBoundingClientRect()
-    const clientX = rect.left + rect.width / 2
-    const clientY = rect.top + rect.height * ${ratio}
-    const dataTransfer = new DataTransfer()
-    const fire = (element, type) =>
-      element.dispatchEvent(
-        new DragEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          dataTransfer,
-          clientX,
-          clientY,
-        }),
-      )
-    fire(source, 'dragstart')
-    fire(target, 'dragenter')
-    fire(target, 'dragover')
-    fire(target, 'drop')
-    fire(source, 'dragend')
-    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve('ok'))))
-  })()`)
-  expect(result, `拖拽源 / 目标必须存在：${from} -> ${to}`).toBe('ok')
 }
 
 /** 左栏当前行清单：`[code, name]` 按 DOM 顺序（名字是夹具里的 ASCII 记号） */
