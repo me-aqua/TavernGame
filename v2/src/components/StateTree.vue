@@ -11,7 +11,8 @@
  *     （老板口径：没有半态）—— 父行只看**自己的 ref 在不在**；**子行**（读 / 写同一套）看自己的 ref 或
  *     **object / array 祖先**的 ref（标量祖先不覆盖子行）。`reads` / `writable` 数组是唯一真源：
  *     关掉容器不会补隐藏的字段 ref。手写 / 导入的 `<code>.0`（只取自身值）也不再有半态。
- *     点标量行只动自己（开 / 关都不动后代 ref）；点 object / array 行开 = 去后代冗余、关 = 只摘自己。
+ *     点标量行只动自己（开 / 关都不动后代 ref）；点 object / array 行也只加 / 摘它自己的 code
+ *     （后代已有的显式 code 一律保留，不 filter 后代）。
  *   · **S2**（选中状态元素）：栏顶 `[data-add-state]`（新顶层元素）、每行 `[data-add-child]`（加子元素，
  *     第 5 层不出现、时间没有、**多引用没有**（关系子元素只挂在单引用那一对一的关系上）；数组子树里的字段也能加，
  *     item 级引用有孩子时自身值就住 `<code>.0`）与 `[data-delete-state]`（删这一棵，时间没有）。
@@ -85,7 +86,8 @@ function showsWrite(): boolean {
  *   · **写**还有第三种来源：**refSource 派生**（源数组可写 ⇒ 引擎自动给这个引用自身值的写权限）。
  *     它不在 `writable` 数组里，但按钮必须显示 **all** —— 权限确实开着，`data-on` 要跟引擎一致。
  * `writable` / `reads` 数组仍是**唯一真源**：不开容器就只留显式字段 ref，不补隐藏 ref。
- * 点标量行只动自己（开 / 关都不动后代 ref）；点 object / array 行开 = 去后代冗余、关 = 只摘自己。
+ * 点标量行只动自己（开 / 关都不动后代 ref）；点 object / array 行也只加 / 摘它自己的 code
+ * （后代已有的显式 code 一律保留，不 filter 后代）。
  */
 function triOf(field: 'read' | 'write', code: string): 'all' | 'none' {
   // 写：refSource 派生的那一档也算 all（不在数组里，但引擎给了权限）

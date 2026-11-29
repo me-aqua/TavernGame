@@ -211,12 +211,19 @@ test.describe('数组字段 · 编辑器眼睛', () => {
     )
     await expect(page.locator(readEye('2.4.1')), '父 on 让字段 eyes 全亮').toHaveAttribute('data-on', 'true')
     expect(await save(page)).toBe(0)
-    expect((await storedRefs(page)).reads).toEqual(['2.4'])
+    expect([...(await storedRefs(page)).reads].sort(), '父开只加父 code，两个显式字段的 E 保留').toEqual([
+      '2.4',
+      '2.4.1',
+      '2.4.2',
+    ])
 
     await page.locator(readEye('2.4')).click()
     await expect(page.locator(readEye('2.4')), '点父行 = 全反选').toHaveAttribute('data-tri', 'none')
     expect(await save(page)).toBe(0)
-    expect((await storedRefs(page)).reads).toEqual([])
+    expect([...(await storedRefs(page)).reads].sort(), '父关只删父 code，字段 E 保留').toEqual([
+      '2.4.1',
+      '2.4.2',
+    ])
   })
 
   test('父引用已开时点字段 ⇒ C→E 钉成显式（父仍 all、角标消失）', async ({ page }) => {

@@ -9,8 +9,10 @@
  *      整数 = JSON 整数、范围与步幅）；时间只写 `advance_time`，空写权限明说没有。
  *      末尾恒有一句「未列出的状态只读」。**非 `output` 节点永远出现**（空也要出现）；
  *      `output` 节点整段不出现（它什么也不写）。
- *   4. `<游戏历史记录>` + 历史条目（开场白打头，其后是最近 `historyTurns` 条叙事 + 行动，按事件先后排；
- *      本回合行动在最后）
+ *   4. `<游戏历史记录>` + 历史条目：开场白（非空时）带 `<开场·故事输出>`；之后每个已完成的回合
+ *      带 `<第n轮·玩家输入>`（行动）与 `<第n轮·故事输出>`（那一轮的全部叙事，一条标记正文连着排）；
+ *      本回合行动恒在最后，带 `<第{save.turn + 1}轮·玩家输入>`。取最近 `historyTurns` 条叙事 +
+ *      `historyTurns - 1` 条历史行动，轮号取整条事件流里的实际次序。
  *   5. `<上游输出·{nodeName}>` + 正文（`node.readsUpstream` 点名的那些节点，按**链顺序**取输出，逐字）；
  *      紧跟一段 `<上游工具调用·{nodeName}>`（同一上游本回合**最终成功**的调用，一行一条，没有就不出段）
  *   6. `<节点提示词>` + 正文（逐字）
@@ -294,8 +296,9 @@ function holidayLineOf(element: Card['state'][number], value: TimeValue): string
   return t('prompt.holidayLine', { names: names.join(t('prompt.holidaySeparator')) })
 }
 
-/** 历史里的一个回合：一个 `action` 开一个回合，后面跟着它的 `narration`（可能不止一条） */
+/** 历史里的一个回合：轮号（整条事件流里的实际次序）+ 一条行动 + 它的全部叙事 */
 interface HistoryTurn {
+  turn: number
   action: string
   narrations: string[]
 }
@@ -303,23 +306,31 @@ interface HistoryTurn {
 /**
  * 把事件流切成回合：一个 `action` 开一个新回合，其后的 `narration` 归它。
  * 只认这两类 —— `node` / `tool` / `write` 之类是过程记录，不进提示词。
- * **没有叙事的回合整条丢掉**：光有行动、没有下文的回合不占历史块的格子。
+ * 轮号按**整条事件流**里第几个行动算；**没有叙事的回合整条丢掉**（不占历史预算），
+ * 但轮号照旧消耗 —— 后面回合的号码不因此前移。
  */
 function turnsOf(events: SaveEvent[]): HistoryTurn[] {
   const turns: HistoryTurn[] = []
+  let turn = 0
   for (const event of events) {
-    if (event.type === 'action') turns.push({ action: event.text, narrations: [] })
-    else if (event.type === 'narration' && event.text !== '' && turns.length > 0) {
+    if (event.type === 'action') {
+      turn += 1
+      turns.push({ turn, action: event.text, narrations: [] })
+    } else if (event.type === 'narration' && event.text !== '' && turns.length > 0) {
       turns[turns.length - 1].narrations.push(event.text)
     }
   }
-  return turns.filter((turn) => turn.narrations.length > 0)
+  return turns.filter((entry) => entry.narrations.length > 0)
 }
 
 /**
  * 历史块的行：**开场白**（非空时）排最前，然后是最近 `turns` 条叙事 + 最近 `turns - 1` 条历史行动，
  * **按事件原有的先后穿插**，本回合这一条行动由调用方传进来、**恒排最后**（第 `turns` 条行动就是它，
  * 所以事件流里的只取 `turns - 1` 条）。
+ *
+ * 每一格都带自己的标记：开场 `<开场·故事输出>`；第 N 轮的行动 / 叙事分别用
+ * `<第N轮·玩家输入>` / `<第N轮·故事输出>`，同一轮的多条叙事只出一个故事标记、正文连着排；
+ * 行动 / 叙事只用标记区分，正文不带前缀。本回合用调用方给的 `currentTurn`（`save.turn + 1`）。
  *
  * 开场白是**最早的一条叙事**，与事件流里的叙事共用同一个预算 —— 预算满了就让位给更近的那些：
  *   · 新存档（没有事件）+ `turns = 1` ⇒ `开场白 · 本回合行动`（没有上一个行动可带）；
@@ -328,14 +339,25 @@ function turnsOf(events: SaveEvent[]): HistoryTurn[] {
  *   · `turns = 0` ⇒ 一条叙事都不取（开场白也不取），只剩本回合行动。
  *
  * 例（`turns = 2`，三个已完成回合 `a1 n1 a2 n2 a3 n3`）：`n2 · a3 · n3 · 本回合行动`。
- * 行动行带 `> ` 前缀，叙事（含开场白）就是正文本身。
  */
-function historyLines(opening: string, events: SaveEvent[], turns: number, action: string): string[] {
-  const entries: { isAction: boolean; text: string }[] = []
-  if (opening !== '') entries.push({ isAction: false, text: opening })
+function historyLines(
+  opening: string,
+  events: SaveEvent[],
+  turns: number,
+  action: string,
+  currentTurn: number,
+): string[] {
+  const entries: { tag: string; isAction: boolean; text: string }[] = []
+  if (opening !== '') entries.push({ tag: t('prompt.historyOpening'), isAction: false, text: opening })
   for (const turn of turnsOf(events)) {
-    entries.push({ isAction: true, text: turn.action })
-    for (const narration of turn.narrations) entries.push({ isAction: false, text: narration })
+    entries.push({ tag: t('prompt.historyAction', { turn: turn.turn }), isAction: true, text: turn.action })
+    for (const narration of turn.narrations) {
+      entries.push({
+        tag: t('prompt.historyNarration', { turn: turn.turn }),
+        isAction: false,
+        text: narration,
+      })
+    }
   }
 
   // 从尾往前各数各的：叙事最多 `turns` 条，历史行动最多 `turns - 1` 条
@@ -354,10 +376,18 @@ function historyLines(opening: string, events: SaveEvent[], turns: number, actio
     }
   }
 
-  const lines = entries
-    .filter((_, at) => picked.has(at))
-    .map((entry) => (entry.isAction ? `> ${entry.text}` : entry.text))
-  lines.push(`> ${action}`)
+  const lines: string[] = []
+  let tag = ''
+  for (const [at, entry] of entries.entries()) {
+    if (!picked.has(at)) continue
+    if (entry.tag !== tag) {
+      lines.push(`<${entry.tag}>`)
+      tag = entry.tag
+    }
+    lines.push(entry.text)
+  }
+  lines.push(`<${t('prompt.historyAction', { turn: currentTurn })}>`)
+  lines.push(action)
   return lines
 }
 
@@ -613,7 +643,13 @@ export function buildPrompt({ card, save, node, action, outputs, toolCalls = {} 
   // 开场白读卡上 `opening` 那一块（§6.1 保证每张卡都有），正文为空就是这张卡没有开场白。
   const opening = card.prompts.find((prompt) => prompt.id === OPENING_PROMPT_ID)?.body ?? ''
   blocks.push(
-    `<${t('prompt.historyBlock')}>\n${historyLines(opening, save.events, node.historyTurns, action).join('\n')}`,
+    `<${t('prompt.historyBlock')}>\n${historyLines(
+      opening,
+      save.events,
+      node.historyTurns,
+      action,
+      save.turn + 1,
+    ).join('\n')}`,
   )
 
   // 上游按**链顺序**拼（不是按点击/存储顺序）：谁先跑完，谁的话在前；一段一个标记。

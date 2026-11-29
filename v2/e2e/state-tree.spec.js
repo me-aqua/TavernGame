@@ -5,7 +5,7 @@
  *   · 左栏按 code 缩进；**`.0` 不单独出行**；有自身值的行显示自身值（时间显示公历格式）；
  *   · 【读】【写】是**文字按钮**；父行**只有两态**（满 / 未：自己的 code 在，或被 object / array
  *     祖先的 ref 覆盖；子引用不点亮父行）；子节点按钮只切自己；点父行只切自己的 code
- *     （**标量父不吞孩子 ref**，容器父把后代 ref 并进父 code）；
+ *     （**标量父不吞孩子 ref**；容器父只加自己的 code，**子项的显式 E 保留**）；
  *   · 第 5 层不再显示「加子元素」；给标量加孩子**不转换类型**；
  *   · 顶栏 `[data-save-card]`：编辑只改内存草稿，点保存才校验 + 落盘；
  *     校验不过 ⇒ 不写盘、草稿保留、中文错误清单可点回；合法 ⇒ 写盘。
@@ -150,7 +150,7 @@ test('文字按钮：【读】【写】在每一行都有，父行只有 all / n
   }
 })
 
-test('父【读】只切自己的 code：标量父不吞孩子 ref，容器父收掉后代冗余（all / none）', async ({ page }) => {
+test('父【读】只切自己的 code：标量父不吞孩子 ref，容器父只加自己的 code（all / none）', async ({ page }) => {
   const card = v5Card()
   await openEditor(page, card)
   /** 盘上 `time` 节点的 reads */
@@ -181,13 +181,14 @@ test('父【读】只切自己的 code：标量父不吞孩子 ref，容器父�
   expect(await save(page)).toBe(0)
   expect(await readsOf()).toEqual(['1.1.1'])
 
-  // object 父行 `1` 是容器 ⇒ 全选：后代 ref 并进父 code，孩子眼由容器派生亮
+  // object 父行 `1` 是容器 ⇒ 只加父自己的 code；子项的显式 E 保留（父在/父走都不改写）
   await page.locator(readEye('1')).click()
   await expect(page.locator(readEye('1'))).toHaveAttribute('data-tri', 'all')
   await expect(page.locator(readEye('1.1')), '容器覆盖 ⇒ 子行由父派生亮').toHaveAttribute('data-on', 'true')
   await expect(page.locator(readEye('1.1.1'))).toHaveAttribute('data-on', 'true')
+  await expect(page.locator(readEye('1.1.1')), '显式 E 无角标').not.toHaveAttribute('data-covered-by')
   expect(await save(page)).toBe(0)
-  expect(await readsOf(), '容器开 ⇒ 只留父 code').toEqual(['1'])
+  expect([...(await readsOf())].sort(), '容器开 ⇒ 加父 code，子项显式 E 保留').toEqual(['1', '1.1.1'])
 })
 
 test('父眼只认自己的 code：只引用 .0 ⇒ 父 none；.0 不出行', async ({ page }) => {

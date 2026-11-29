@@ -184,7 +184,10 @@ describe('提示词 · 状态段（v5 §5）', () => {
     expect(prompt).not.toContain('HERO')
     expect(prompt).not.toContain('SWORD')
     expect(prompt).toContain('<游戏历史记录>')
-    expect(prompt).toContain('> act one')
+    // 历史里行动靠标记区分，不再有 `> ` 前缀（2026-11-29）：新存档 ⇒ 第 1 轮就是本轮
+    expect(prompt, '本轮行动要带第 1 轮的输入标记').toContain('<第1轮·玩家输入>')
+    expect(prompt, '行动正文跟在标记后面').toContain('<第1轮·玩家输入>\nact one')
+    expect(prompt, '历史里不再有 `> ` 前缀').not.toContain('> act one')
     expect(prompt).toContain('<节点提示词>\nNODE_OUT')
   })
 })

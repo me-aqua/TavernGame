@@ -323,8 +323,8 @@ function patchElement(code: string, element: StateElement): void {
  *   · **C**（只是被 object / array 容器覆盖）⇒ 点它**也只加自己**（变成显式 E，权限不变、覆盖标记消失）；
  *     **不拆容器** —— 要彻底关掉这一列，去关那个容器。
  * 没有 C→N 这条路径。
- *   · 打开 **object / array 行**时加自己并去掉后代冗余（开容器 = 清单里只有容器 code，不逐个孩子）；
- *     标量行只加自己（孩子 ref 独立保留）。
+ *   · 打开 **object / array 行**时**只加自己**：后代已有的显式 code **一律保留**（不 filter 后代）；
+ *     关掉容器也只摘自己 —— 子行自己的 E 在父开 / 父关之间都不变（没有 E 的子行随覆盖回 C / N）。
  * 提示词块 / 上游节点那两种不是覆盖矩阵里的：它们只翻自己这一条。
  */
 function toggleRef(field: 'reads' | 'writable' | 'readsUpstream', ref0: string, tri?: 'all' | 'none'): void {
@@ -340,14 +340,7 @@ function toggleRef(field: 'reads' | 'writable' | 'readsUpstream', ref0: string, 
     return
   }
   // E ⇒ 摘自己（还覆盖就是 C）；N / C ⇒ 加自己（N→E、C→E，容器留着不动）
-  const own = list.includes(ref0)
-  const element = draft.state.find((item) => item.code === ref0)
-  const container = element?.type === 'object' || element?.type === 'array'
-  const next = own
-    ? list.filter((item) => item !== ref0)
-    : container
-      ? [...list.filter((item) => !item.startsWith(`${ref0}.`)), ref0]
-      : [...list, ref0]
+  const next = list.includes(ref0) ? list.filter((item) => item !== ref0) : [...list, ref0]
   patchNode(node.id, { [field]: next })
 }
 

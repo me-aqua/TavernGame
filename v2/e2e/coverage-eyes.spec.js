@@ -227,14 +227,17 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
     expect(sorted((await storedRefs(page)).reads)).toEqual(['2.2', '2.2.1'])
   })
 
-  test('[E16] 只开着孩子 3.1 时点 object 3 ⇒ 只留父 3（容器开 = 全选，去冗余）', async ({ page }) => {
+  test('[E16] 只开着孩子 3.1 时点 object 3 ⇒ 加父 code 但保留子项显式 E（不 filter 后代）', async ({
+    page,
+  }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['3.1'] })
     await openEditor(page, card)
 
     await page.locator(readEye('3')).click()
     await expectEye(page, '3', 'read', true)
     await expectEye(page, '3.1', 'read', true)
+    await expect(page.locator(readEye('3.1')), '子项是显式 E，无角标').not.toHaveAttribute('data-covered-by')
     await save(page)
-    expect((await storedRefs(page)).reads).toEqual(['3'])
+    expect(sorted((await storedRefs(page)).reads), '父开只加父 code，子项 E 保留').toEqual(['3', '3.1'])
   })
 })

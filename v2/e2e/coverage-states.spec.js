@@ -185,3 +185,43 @@ test('ref C 同时被 refSource 与容器带出：点击仍是 no-op（writable 
   expect(await save(page)).toBe(0)
   expect([...(await storedWritable(page))].sort(), '不往数组里补 2.5').toEqual(['2', '2.4'])
 })
+
+test('E 保留：显式子项先 E，再开父容器 ⇒ 不 filter 子项；关父容器后子项仍是 E', async ({ page }) => {
+  await openEditor(page, ['2.4.1'])
+
+  const child = page.locator(writeEye('2.4.1'))
+  await expect(child, '前置：子项显式 E').toHaveAttribute('data-on', 'true')
+  await expect(child).not.toHaveAttribute('data-covered-by')
+
+  await page.locator(writeEye('2.4')).click()
+  await expect(page.locator(writeEye('2.4')), '父容器打开').toHaveAttribute('data-tri', 'all')
+  await expect(child, '父开不删子项显式 E').toHaveAttribute('data-on', 'true')
+  await expect(child, '子项仍是 E，无角标').not.toHaveAttribute('data-covered-by')
+  expect(await save(page)).toBe(0)
+  expect([...(await storedWritable(page))].sort(), '父开只加父 code，子项 E 保留').toEqual(['2.4', '2.4.1'])
+
+  await page.locator(writeEye('2.4')).click()
+  await expect(page.locator(writeEye('2.4')), '父容器关闭').toHaveAttribute('data-tri', 'none')
+  await expect(child, '父关后子项仍是 E').toHaveAttribute('data-on', 'true')
+  await expect(child).not.toHaveAttribute('data-covered-by')
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page), '父关只删父 code').toEqual(['2.4.1'])
+})
+
+test('C→E 后关父容器：子项 E 不被改写', async ({ page }) => {
+  await openEditor(page, ['2.4'])
+
+  const child = page.locator(writeEye('2.4.1'))
+  await expect(child, '前置：C 被 2.4 覆盖').toHaveAttribute('data-covered-by', '2.4')
+  await child.click()
+  await expect(child, 'C→E').toHaveAttribute('data-on', 'true')
+  await expect(child).not.toHaveAttribute('data-covered-by')
+
+  await page.locator(writeEye('2.4')).click()
+  await expect(page.locator(writeEye('2.4')), '父容器关闭').toHaveAttribute('data-tri', 'none')
+  await expect(child, '父走后显式 E 仍保留').toHaveAttribute('data-on', 'true')
+  await expect(child).not.toHaveAttribute('data-covered-by')
+
+  expect(await save(page)).toBe(0)
+  expect(await storedWritable(page)).toEqual(['2.4.1'])
+})
