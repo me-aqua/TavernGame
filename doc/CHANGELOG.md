@@ -1189,7 +1189,7 @@
   `refSource` 派生的写（`data-derived-write`）按钮显示 all，但点击是**静默 no-op**（不改数组、不弹提示；
   不论自己是否显式 / 被覆盖）；要关掉它只能去关源数组。口径：`v2/CONTRACT.md` §8.2 + `doc/DESIGN.md` 决定 #63。
 - **权限三态的视觉：纯填充，不用角标 / 内边框 / 链图标**（契约 §8）—— `N` = `var(--panel-2)` 底 + `var(--ink)` 字；
-  `C` = `color-mix(in srgb, var(--active-bg) 65%, var(--panel-2))` 底 + `var(--active-ink)` 字（65% `--active-bg` + 35% `--panel-2`）；
+  `C` = `color-mix(in srgb, var(--active-bg) 50%, var(--panel-2))` 底 + `var(--active-ink)` 字（50% `--active-bg` + 50% `--panel-2`）；
   `E` = `var(--active-bg)` 底 + `var(--active-ink)` 字；文字仍是「读」/「写」，按钮宽高与读写列对齐不变；
   新钩子 `data-perm-state="N|C|E"`（`data-on` / `data-tri` / `data-covered-by` / `data-derived-write` 保留），
   `title` 继续说明来源。口径：`v2/CONTRACT.md` §8.2 + `doc/DESIGN.md` 决定 #66。
