@@ -17,6 +17,9 @@
  * 用的是新行动」不用读内部状态，直接读最后一条叙事。
  *
  * ⚠️ 这一份**不用底部发送**（`[data-send]`）：编辑态的重发是 `[data-action-resend]`。
+ *
+ * 编辑框几何（组长 2026-11-29 14:2x 更正）：**整行宽**（≥ 行动行内宽 - 2px）、**没有左右正边距**、
+ * `min-height ≥ 110` —— 不用「比行窄 + 左右留白的嵌入式卡片」那一版。
  */
 import { expect, test } from '@playwright/test'
 import {
@@ -302,6 +305,46 @@ test('快照存档：编辑第 2 轮 ⇒ 第 1 轮保留、第 3 轮丢弃，dat
   // 第 3 轮的行动与叙事都不在故事流里
   await expect(page.locator('[data-line]', { hasText: 'act three' })).toHaveCount(0)
   await expect(page.locator('[data-action-input]')).toHaveValue('')
+})
+
+test('就地编辑框几何：整行宽（≥ 行内宽 - 2px）、没有左右正边距、min-height ≥ 110', async ({ page }) => {
+  const save = historySave(2)
+  await boot(page, { storage: seeded(save) })
+  await openStory(page, CARD_ID, SAVE_ID)
+  await page.locator('[data-action-edit]').first().click()
+  await expect(page.locator('[data-action-edit-input]')).toHaveCount(1)
+
+  const geometry = await page.evaluate(`(() => {
+    const input = document.querySelector('[data-action-edit-input]')
+    if (!input) return { missing: 'input' }
+    const row = input.closest('[data-line="action"]')
+    if (!row) return { missing: 'row' }
+    const style = getComputedStyle(input)
+    const rowStyle = getComputedStyle(row)
+    const rowBox = row.getBoundingClientRect()
+    const inner =
+      rowBox.width -
+      parseFloat(rowStyle.borderLeftWidth) -
+      parseFloat(rowStyle.borderRightWidth) -
+      parseFloat(rowStyle.paddingLeft) -
+      parseFloat(rowStyle.paddingRight)
+    return {
+      width: input.getBoundingClientRect().width,
+      inner,
+      marginLeft: parseFloat(style.marginLeft) || 0,
+      marginRight: parseFloat(style.marginRight) || 0,
+      minHeight: parseFloat(style.minHeight) || 0,
+    }
+  })()`)
+
+  expect(geometry.missing, '编辑框或它所在的行不存在').toBeUndefined()
+  expect(geometry.width, '编辑框不是整行宽（比行内宽窄出 2px 以上）').toBeGreaterThanOrEqual(
+    geometry.inner - 2,
+  )
+  expect(geometry.marginLeft, '编辑框有左正边距（不是整行宽）').toBeLessThanOrEqual(0)
+  expect(geometry.marginRight, '编辑框有右正边距（不是整行宽）').toBeLessThanOrEqual(0)
+  expect(geometry.minHeight, '编辑框最小高度不足 110').toBeGreaterThanOrEqual(110)
+  await expect(page.locator('[data-action-input]'), '底部输入区不参与编辑').toHaveValue('')
 })
 
 test('旧存档没有 snapshots：编辑按钮 disabled + 中文提示，点了（哪怕合成了 click）什么都不发生', async ({

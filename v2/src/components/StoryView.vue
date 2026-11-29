@@ -235,7 +235,7 @@ function statsTokens(usage: TokenUsage | null): string {
   line-height: 1;
 }
 
-/* 就地编辑态：textarea 占满行动那一格，重发 / 取消在下面一行 */
+/* 就地编辑态：textarea 占满整行（不内缩）、能拖高；重发 / 取消在下面一行 */
 .line.editing {
   display: flex;
   flex-direction: column;
@@ -243,8 +243,11 @@ function statsTokens(usage: TokenUsage | null): string {
 }
 
 .action-edit-input {
-  min-height: 48px;
-  max-height: 160px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  max-height: 260px;
+  padding: 10px 12px;
   resize: vertical;
 }
 

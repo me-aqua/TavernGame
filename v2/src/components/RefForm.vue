@@ -222,6 +222,53 @@ function setBound(key: 'min' | 'max', event: Event): void {
   cursor: pointer;
 }
 
+/*
+ * 投影字段的勾选框：原生蓝框换成项目自己的方框（18px、1.5px 描边、圆角 4px）。
+ * `appearance: none` 之后它是一个普通盒子，勾用 `::after` 画；勾的颜色跟 E 态的浅字同一档
+ * （`--active-ink`），选中态整块用 `--active-bg`。行仍是 flex + gap，标签版式不动。
+ */
+.ref-field input[type='checkbox'] {
+  appearance: none;
+  flex: 0 0 auto;
+  position: relative;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.ref-field input[type='checkbox']:checked {
+  background: var(--active-bg);
+  border-color: var(--active-bg);
+}
+
+.ref-field input[type='checkbox']::after {
+  content: '✓';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--active-ink);
+  opacity: 0;
+}
+
+.ref-field input[type='checkbox']:checked::after {
+  opacity: 1;
+}
+
+/* 键盘聚焦才画 2px 强调色外环（鼠标点不亮） */
+.ref-field input[type='checkbox']:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 .ref-field-name {
   font-size: var(--fs2);
 }
