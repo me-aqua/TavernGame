@@ -7,7 +7,7 @@
  * 这一份只钉**看得见的那一半**：
  *   · 每颗读 / 写按钮都带 `data-perm-state="N|C|E"`（`data-on` / `data-tri` / `data-covered-by` /
  *     `data-derived-write` 保留给旧判据）；
- *   · `N` 浅底（`--panel-2`）+ 深字（`--ink`）· `C` **中档填充**（`--active-bg` 65% + `--panel-2` 35%，
+ *   · `N` 浅底（`--panel-2`）+ 深字（`--ink`）· `C` **中档填充**（`--active-bg` 50% + `--panel-2` 50%，
  *     比 N 深、比 E 浅）+ 浅字 · `E` 整块深底（`--active-bg`）+ 浅字；三档都**没有 inset 内边框**（fill-only）；
  *   · **没有角标 / 链图标**（`::after` 的计算内容为空）；
  *   · 三态下文字仍是「读」「写」，宽度 / 高度逐字不变（同一列 N / C / E 相等）。
@@ -20,6 +20,11 @@ import { KEYS, MOCK_PRESET, boot, route } from './support/app.js'
 import { refCard } from './support/ref-fixtures.js'
 
 const CARD_ID = 'c-ref'
+/**
+ * C（被带出）那一档的填充口径：`--active-bg` 50% + `--panel-2` 50%。
+ * 只有这一个数要改 —— 探针与断言都从它取；老板再调比例时改这里，别在别处抄第二份。
+ */
+const C_MIX_PERCENT = 50
 const row = (code) => `[data-state-item="${code}"]`
 const eye = (field, code) => `${row(code)} [data-eyes="${field}"]`
 
@@ -67,11 +72,11 @@ async function readStyle(page, selector) {
     }
     const style = getComputedStyle(element)
     const box = element.getBoundingClientRect()
-    // C 的填充口径（组长 2026-11-29）：--active-bg 65% + --panel-2 35% —— 用同一台浏览器算出来再比
+    // C 的填充口径：--active-bg ${C_MIX_PERCENT}% + --panel-2 —— 用同一台浏览器算出来再比
     const mix = document.createElement('span')
-    mix.style.backgroundColor = 'color-mix(in srgb, var(--active-bg) 65%, var(--panel-2))'
+    mix.style.backgroundColor = 'color-mix(in srgb, var(--active-bg) ${C_MIX_PERCENT}%, var(--panel-2))'
     document.body.appendChild(mix)
-    const mix65 = getComputedStyle(mix).backgroundColor
+    const expectedMix = getComputedStyle(mix).backgroundColor
     mix.remove()
     return {
       background: style.backgroundColor,
@@ -85,7 +90,7 @@ async function readStyle(page, selector) {
       activeBg: resolve('--active-bg'),
       activeInk: resolve('--active-ink'),
       ink: resolve('--ink'),
-      mix65,
+      expectedMix,
     }
   })()`)
 }
@@ -153,8 +158,8 @@ test('三态视觉：N 浅底深字 · C 中档填充浅字 · E 深底浅字；
   expect(covered.background, 'C 与 N 的底色一样（没有中档填充）').not.toBe(none.background)
   expect(covered.background, 'C 与 E 的底色一样（没有中档填充）').not.toBe(explicit.background)
   expect(
-    sameColor(covered.background, covered.mix65),
-    `C 的填充不是 --active-bg 65% + --panel-2 的混合：${covered.background} vs ${covered.mix65}`,
+    sameColor(covered.background, covered.expectedMix),
+    `C 的填充不是 --active-bg ${C_MIX_PERCENT}% + --panel-2 的混合：${covered.background} vs ${covered.expectedMix}`,
   ).toBe(true)
   const light = luminance(none.background)
   const mid = luminance(covered.background)
@@ -195,12 +200,12 @@ test('三态视觉：N 浅底深字 · C 中档填充浅字 · E 深底浅字；
   expect(writeDerived.background, 'refSource C 与 N 的底色一样').not.toBe(writeNone.background)
   expect(writeCovered.background, '两种 C 来源应是同一档中档填充').toBe(writeDerived.background)
   expect(
-    sameColor(writeCovered.background, writeCovered.mix65),
-    `写列容器 C 的填充不是 65% 混合：${writeCovered.background} vs ${writeCovered.mix65}`,
+    sameColor(writeCovered.background, writeCovered.expectedMix),
+    `写列容器 C 的填充不是 ${C_MIX_PERCENT}% 混合：${writeCovered.background} vs ${writeCovered.expectedMix}`,
   ).toBe(true)
   expect(
-    sameColor(writeDerived.background, writeDerived.mix65),
-    `写列 refSource C 的填充不是 65% 混合：${writeDerived.background} vs ${writeDerived.mix65}`,
+    sameColor(writeDerived.background, writeDerived.expectedMix),
+    `写列 refSource C 的填充不是 ${C_MIX_PERCENT}% 混合：${writeDerived.background} vs ${writeDerived.expectedMix}`,
   ).toBe(true)
   const writeLight = luminance(writeNone.background)
   const writeMid = luminance(writeCovered.background)

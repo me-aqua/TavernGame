@@ -33,7 +33,7 @@
  *   · **C**：自己的 code 不在，但**最近的 object / array 祖先**在，或（**写**）refSource 派生给了权限；
  *     按钮带 `[data-covered-by="<祖先>"]`（派生那条不重复挂），`title` 说「被 X 覆盖：读 / 写 X 时自动获得这一格的权限」；
  *   · **N**：两者都没有。
- * 三态**只影响视觉**：按钮带 `[data-perm-state="N|C|E"]` —— N 浅底、C 中棕填充（E 的 65% 混浅底）、
+ * 三态**只影响视觉**：按钮带 `[data-perm-state="N|C|E"]` —— N 浅底、C 中棕填充（`--active-bg` 与 `--panel-2` 各一半）、
  * E 整块深底浅字；不再有角标 / 链图标。`data-on` / `data-tri` / `data-covered-by` / `data-derived-write` 与 `title` 照旧保留。
  * 存储不变：数组里仍然只写显式 code。点按钮按老板 2026-11-29 的矩阵：
  *   · **N**（自己不在、也没有容器祖先）⇒ 加自己（N→E）；
@@ -363,7 +363,7 @@ function toggleWrite(code: string): void {
 }
 
 /*
- * 权限三态（契约 §5 / §8）：N 浅底；C 中棕填充（`--active-bg` 65% 混 `--panel-2`，白字仍可读、又比 E 浅一档）；
+ * 权限三态（契约 §5 / §8）：N 浅底；C 中棕填充（`--active-bg` 与 `--panel-2` 各一半，白字仍可读、又比 E 浅一档）；
  * E 整块深底 + 浅字。没有内边框 / 角标。
  *
  * `data-on` / `data-tri` 仍是 all / none（C 也是 all，因为权限确实开着）—— 所以 C 必须显式盖住
@@ -375,7 +375,7 @@ function toggleWrite(code: string): void {
 }
 
 .chip[data-perm-state='C'] {
-  background: color-mix(in srgb, var(--active-bg) 65%, var(--panel-2));
+  background: color-mix(in srgb, var(--active-bg) 50%, var(--panel-2));
   color: var(--active-ink);
 }
 
