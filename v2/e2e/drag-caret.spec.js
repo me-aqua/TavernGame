@@ -14,7 +14,7 @@
  */
 import { expect, test } from '@playwright/test'
 import { boot, KEYS, MOCK_PRESET, route } from './support/app.js'
-import { DRAG_CARD_ID, dragCard } from './support/drag-card.js'
+import { DRAG_CARD_ID, dragCard, dragContainerCard } from './support/drag-card.js'
 import { dropDrag, endDrag, hoverDrag, startDrag } from './support/drag-gestures.js'
 
 const CARD_ID = DRAG_CARD_ID
@@ -31,6 +31,18 @@ async function openEditor(page) {
   })
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
   await expect(page.locator('[data-state-tree]')).toBeVisible()
+}
+
+/** 开「容器之后」那张卡（根 2 下：2.3 叶子 / 2.4 数组 + 两个字段 / 2.5 叶子） */
+async function openContainerEditor(page) {
+  const card = dragContainerCard()
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.edit(card.id),
+  })
+  await expect(page.locator('[data-page="editor"]')).toBeVisible()
+  await expect(page.locator('[data-state-tree]')).toBeVisible()
+  return card
 }
 
 /** 右栏块 id 清单（按 DOM 顺序；提示词 id 换序后不变） */
@@ -113,8 +125,9 @@ test.describe('落点插入线 · 状态树', () => {
     await hoverDrag(page, row('1.1.1'), 'before')
     await expectCaret(page, row('1.1.1'), 'before')
 
-    await hoverDrag(page, row('1.1.1'), 'after')
-    await expectCaret(page, row('1.1.1'), 'after')
+    // 下半要挑**叶子**看（带后代的容器，after 会下沉到整棵子树的末尾 —— 那是下面「容器之后」那一条的事）
+    await hoverDrag(page, row('1.1.2'), 'after')
+    await expectCaret(page, row('1.1.2'), 'after')
 
     // 跨父不是合法落点：插入线一条都不许留（包括刚才那条）
     await hoverDrag(page, row('1.2'), 'before')
@@ -183,5 +196,62 @@ test.describe('落点插入线 · 右栏提示词', () => {
     await endDrag(page)
     await expectNoCaret(page, 'dragend 之后不能留着插入线')
     await expect.poll(() => promptIds(page), '没有落下就不该换序').toEqual(order)
+  })
+})
+
+test.describe('落点插入线 · 容器之后（`2.3` 拖到 `2.4` 下半）', () => {
+  test('线画在 2.4.2 之后（2.4.2 与 2.5 之间），不在容器行 2.4 上；落下后 2.3 落到整棵 2.4 子树之后', async ({
+    page,
+  }) => {
+    await openContainerEditor(page)
+
+    await startDrag(page, row('2.3'))
+    await hoverDrag(page, row('2.4'), 'after')
+
+    // 落点是「整棵 2.4 子树之后」⇒ 线挂在最后一条可见后代 2.4.2 的 after 上
+    await expectCaret(page, row('2.4.2'), 'after')
+    await expect(
+      page.locator(`${row('2.4')}[data-drop-caret]`),
+      '容器行自己不能挂线（after 的落点在整棵子树末尾）',
+    ).toHaveCount(0)
+
+    // 「2.4.2 与 2.5 之间」：2.5 就是紧跟在整棵 2.4 子树之后的那一行
+    const order = await page
+      .locator('[data-state-item]')
+      .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-state-item')))
+    expect(order.slice(order.indexOf('2.4')), '2.4 子树后面紧跟的就是 2.5').toEqual([
+      '2.4',
+      '2.4.1',
+      '2.4.2',
+      '2.5',
+    ])
+
+    await dropDrag(page, row('2.4'), 'after')
+    await expectNoCaret(page, '落下之后不能留着插入线')
+
+    // 阳性对照：2.3 落到整棵 2.4 子树之后 ⇒ 数组变 2.3（字段 2.3.1 / 2.3.2）、被拖的叶子变 2.4、2.5 不动
+    await expect(page.locator(`${row('2.3')} [data-state-name]`), '数组应该变 2.3').toHaveText('bag')
+    await expect(page.locator(`${row('2.3.1')} [data-state-name]`), '字段跟着改到 2.3.1').toHaveText('item')
+    await expect(page.locator(`${row('2.3.2')} [data-state-name]`), '字段跟着改到 2.3.2').toHaveText('count')
+    await expect(page.locator(`${row('2.4')} [data-state-name]`), '被拖的叶子应该变 2.4').toHaveText('mood')
+    await expect(page.locator(`${row('2.5')} [data-state-name]`), '2.5 不动').toHaveText('note')
+  })
+
+  test('叶子与容器的上半都不变：叶子下半还画在叶子上；容器上半还画在容器自己身上', async ({ page }) => {
+    await openContainerEditor(page)
+
+    await startDrag(page, row('2.1'))
+    // 叶子（2.5 没有后代）：下半 ⇒ 线还在它自己身上
+    await hoverDrag(page, row('2.5'), 'after')
+    await expectCaret(page, row('2.5'), 'after')
+    // 容器的上半 ⇒ 线在容器行自己身上，不下沉到第一个孩子
+    await hoverDrag(page, row('2.4'), 'before')
+    await expectCaret(page, row('2.4'), 'before')
+    await expect(page.locator(`${row('2.4.1')}[data-drop-caret]`), 'before 不该画到第一个孩子上').toHaveCount(
+      0,
+    )
+
+    await endDrag(page)
+    await expectNoCaret(page, '收尾要收线')
   })
 })

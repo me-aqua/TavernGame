@@ -99,3 +99,58 @@ export function dragCard() {
     ],
   })
 }
+
+/**
+ * 落点插入线在**容器之后**那一格用的卡：根 2 下四个同级 `2.3`（叶子）/ `2.4`（数组，带两个字段）/
+ * `2.5`（叶子）。把 `2.3` 拖到 `2.4` 行的**下半**时，落点是「整棵 2.4 子树之后」——
+ * 插入线要画在 `2.4.2` 后面（`2.4.2` 与 `2.5` 之间），而不是贴在 `2.4` 行下面。
+ *
+ * ```text
+ * 2 玩家（object，initial: 2.1 / 2.2 / 2.3 / 2.4 / 2.5）
+ *   2.1 名字（text）
+ *   2.2 体力（integer）
+ *   2.3 心情（text）          ← 被拖的那一行
+ *   2.4 背包（array）         ← 容器（两个字段 ⇒ 两条后代行）
+ *     2.4.1 物品（text）
+ *     2.4.2 数量（integer）
+ *   2.5 备注（text）          ← 容器之后的兄弟：插入线要落在它与 2.4.2 之间
+ * ```
+ */
+export function dragContainerCard() {
+  return v5Card({
+    id: 'c-drag-container',
+    name: 'drag container card',
+    state: [
+      element('0', 'time', {
+        name: 'time',
+        timeMode: 'year-minute',
+        initial: { ...TIME_VALUE },
+        holidays: holidaysOf(),
+      }),
+      element('1', 'object', { name: 'world', initial: { 1.1: 'AREA' } }),
+      element('1.1', 'text', { name: 'area' }),
+      element('2', 'object', {
+        name: 'player',
+        initial: {
+          2.1: 'HERO',
+          2.2: 10,
+          2.3: 'MOOD',
+          2.4: [{ id: 'id_1', '2.4.1': 'SWORD', '2.4.2': 1 }],
+          2.5: 'NOTE',
+        },
+      }),
+      element('2.1', 'text', { name: 'hero' }),
+      element('2.2', 'integer', { name: 'stamina', min: 0, max: 100, stepMin: 1, stepMax: 10 }),
+      element('2.3', 'text', { name: 'mood' }),
+      element('2.4', 'array', { name: 'bag' }),
+      element('2.4.1', 'text', { name: 'item' }),
+      element('2.4.2', 'integer', { name: 'count', min: 0, max: 999 }),
+      element('2.5', 'text', { name: 'note' }),
+    ],
+    chain: [
+      node('time', 'time', { writable: ['0'] }),
+      node('check', 'normal', { reads: ['2.3'], writable: ['2.3'] }),
+      node('output', 'output', { reads: ['pr1'], readsUpstream: ['check'], historyTurns: 3 }),
+    ],
+  })
+}

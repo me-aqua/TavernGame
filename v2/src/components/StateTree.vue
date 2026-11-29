@@ -89,8 +89,23 @@ function draggableOf(code: string): boolean {
 /** 正在拖的行 code（`dragstart` 记下，`drop` / `dragend` 清掉） */
 const dragging = ref('')
 
-/** 当前**合法**落点与插在哪一边（只画一条插入线；非法 / 离开 / 落下都清掉） */
-const caret = ref<{ code: string; placement: 'before' | 'after' } | null>(null)
+/** 当前**合法**落点与插在哪一边（`code` 是画插入线的那一行；非法 / 离开 / 落下都清掉） */
+const caret = ref<{ target: string; code: string; placement: 'before' | 'after' } | null>(null)
+
+/**
+ * 插入线挂在**哪一行**：`before` 就挂目标行自己；`after` 落在带后代的容器上时挂到它**最后一条可见后代**
+ * （`elements` 就是显示顺序，`<code>.` 前缀认出整棵子树）—— 否则线会画在容器行正下方、看起来像
+ * 「插进它的孩子前面」，而实际落点是**整个子树之后**。
+ */
+function caretRowOf(code: string, placement: 'before' | 'after'): string {
+  if (placement === 'before') return code
+  const prefix = `${code}.`
+  let last = code
+  for (const element of props.elements) {
+    if (element.code.startsWith(prefix)) last = element.code
+  }
+  return last
+}
 
 /** 拖起一行：置顶行立刻取消；其余记下 code 并允许 move */
 function onDragStart(code: string, event: DragEvent): void {
@@ -127,7 +142,7 @@ function onDragOver(code: string, event: DragEvent): void {
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none'
     return
   }
-  caret.value = { code, placement }
+  caret.value = { target: code, code: caretRowOf(code, placement), placement }
   event.preventDefault()
   if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
 }
@@ -135,7 +150,7 @@ function onDragOver(code: string, event: DragEvent): void {
 /** 离开这一行：只清这一行的插入线（在行内按钮之间移动时 target 不是整行，别闪） */
 function onDragLeave(code: string, event: DragEvent): void {
   if (event.target !== event.currentTarget) return
-  if (caret.value?.code === code) caret.value = null
+  if (caret.value !== null && (caret.value.target === code || caret.value.code === code)) caret.value = null
 }
 
 /** 落下：先清插入线；能不能换由 core 判（被拒就什么都不写），合法时按中线判前 / 后交给页面 */
