@@ -124,71 +124,93 @@ async function storedCard(page) {
   return (await readStorage(page, KEYS.cards)).find((card) => card.id === CARD_ID)
 }
 
-/**
- * 每一行的三段几何：行内容区左 / 右到节点按钮的距离（= 槽宽 + gap）、节点框、行宽。
- * 不要求实现给空槽挂钩子：空槽是否保留，用「节点离行内容区左右边距」量。
- */
+/** 一行的读数：序号（`1`）+ 名字（`time`）→ 显示 `1 time`；读 / × 的相对位置、整行 computed 样式 */
 async function measureWorkflowRows(page) {
   return page.evaluate(`(() => {
     const rows = [...document.querySelectorAll('[data-workflow-strip] [data-node-order]')]
     return rows.map((row) => {
-      const node = row.querySelector('[data-node-id]')
+      const index = row.querySelector('[data-node-index]')
+      const name = row.querySelector('[data-node-id]')
       const read = row.querySelector('[data-read-upstream]')
       const remove = row.querySelector('[data-node-remove]')
       const style = getComputedStyle(row)
       const rowRect = row.getBoundingClientRect()
-      const nodeRect = node.getBoundingClientRect()
-      const contentLeft = rowRect.left + (parseFloat(style.paddingLeft) || 0)
-      const contentRight = rowRect.right - (parseFloat(style.paddingRight) || 0)
+      const indexRect = index.getBoundingClientRect()
+      const nameRect = name.getBoundingClientRect()
+      const readRect = read === null ? null : read.getBoundingClientRect()
+      const removeRect = remove === null ? null : remove.getBoundingClientRect()
+      const buttons = [...row.querySelectorAll('button')]
+      const indexText = index.textContent.replace(/\\s+/g, ' ').trim()
+      const indexContainsName = index.contains(name)
+      // 序号和名字挂在同一个元素上时，data-node-id 的 textContent 也带序号 —— 去掉前缀再当名字
+      const nameText = indexContainsName
+        ? indexText.replace(/^\\d+\\s*/, '')
+        : name.textContent.replace(/\\s+/g, ' ').trim()
+      const label = indexContainsName ? indexText : indexText + ' ' + nameText
       return {
-        id: node.getAttribute('data-node-id'),
-        selected: node.getAttribute('data-selected') === 'true',
-        gap: parseFloat(style.columnGap) || 0,
-        leftOffset: nodeRect.left - contentLeft,
-        rightOffset: contentRight - nodeRect.right,
-        nodeLeft: nodeRect.left,
-        nodeWidth: nodeRect.width,
-        readWidth: read === null ? null : read.getBoundingClientRect().width,
-        removeWidth: remove === null ? null : remove.getBoundingClientRect().width,
-        rowWidth: contentRight - contentLeft,
+        order: Number(row.getAttribute('data-node-order')),
+        indexText,
+        nameText,
+        indexContainsName,
+        label,
+        // 序号 + 名字（空白归一化后）—— 视觉上两者之间有 gap，文本节点有没有空格都行
+        labelKey: label.replace(/\\s+/g, ''),
+        indexLeft: indexRect.left,
+        indexRight: indexRect.right,
+        nameLeft: nameRect.left,
+        nameRight: nameRect.right,
+        rowLeft: rowRect.left,
+        rowRight: rowRect.right,
+        rowWidth: rowRect.width,
+        rowHeight: rowRect.height,
+        border: [
+          style.borderTopWidth,
+          style.borderRightWidth,
+          style.borderBottomWidth,
+          style.borderLeftWidth,
+        ].map((value) => parseFloat(value) || 0),
+        radius: parseFloat(style.borderTopLeftRadius) || 0,
+        background: style.backgroundColor,
+        readLeft: readRect === null ? null : readRect.left,
+        readRight: readRect === null ? null : readRect.right,
+        removeLeft: removeRect === null ? null : removeRect.left,
+        removeRight: removeRect === null ? null : removeRect.right,
+        removeIsLastButton: remove !== null && buttons.at(-1) === remove,
       }
     })
   })()`)
 }
 
+/** 公共提示词第一个块（PromptList `.block`）的 computed 外形，用来对齐工作流行 */
+async function promptBlockShape(page) {
+  return page.evaluate(`(() => {
+    const block = document.querySelector('[data-prompt-block]')
+    const style = getComputedStyle(block)
+    const rect = block.getBoundingClientRect()
+    return {
+      height: rect.height,
+      borderWidths: [
+        style.borderTopWidth,
+        style.borderRightWidth,
+        style.borderBottomWidth,
+        style.borderLeftWidth,
+      ].map((value) => parseFloat(value) || 0),
+      radius: parseFloat(style.borderTopLeftRadius) || 0,
+      background: style.backgroundColor,
+    }
+  })()`)
+}
+
+/** 选中公共提示词块时的背景（用来对照「选中行 = 深底」） */
+async function selectedPromptBackground(page) {
+  return page.evaluate(
+    `getComputedStyle(document.querySelector('[data-prompt-block][data-selected="true"]')).backgroundColor`,
+  )
+}
+
 /** 小于 1px 的几何误差（浏览器亚像素） */
 const closeEnough = (actual, expected, label) =>
   expect(Math.abs(actual - expected), `${label}：${actual} vs ${expected}`).toBeLessThanOrEqual(1)
-
-/** 固定三槽：每行 = [读 A][节点 B][× A]；空槽仍占 A；B 与节点左缘不随选中变 */
-async function expectFixedThreeSlots(page, label) {
-  const rows = await measureWorkflowRows(page)
-  expect(rows, `${label}：细条上四个节点行`).toHaveLength(4)
-
-  const { gap } = rows[0]
-  const slotSpan = rows[0].leftOffset // A + gap
-  const nodeWidth = rows[0].nodeWidth
-  const nodeLeft = rows[0].nodeLeft
-  const slotWidth = slotSpan - gap // A
-
-  expect(slotWidth, `${label}：读 / 删槽宽 A > 0`).toBeGreaterThan(0)
-  for (const row of rows) {
-    expect(row.leftOffset, `${label} ${row.id}：左槽宽 = A + gap`).toBeGreaterThan(0)
-    closeEnough(row.leftOffset, slotSpan, `${label} ${row.id}：左槽宽`)
-    closeEnough(row.rightOffset, slotSpan, `${label} ${row.id}：右槽宽`)
-    closeEnough(row.nodeWidth, nodeWidth, `${label} ${row.id}：节点宽 B`)
-    closeEnough(row.nodeLeft, nodeLeft, `${label} ${row.id}：节点左缘`)
-    closeEnough(row.rowWidth, slotSpan * 2 + nodeWidth, `${label} ${row.id}：行宽 = A+gap+B+gap+A`)
-    // 按钮在槽里（槽宽由左右偏移量出；× 是 24px 的 icon，读 chip 30px，都可以小于等于 A）
-    if (row.readWidth !== null) {
-      expect(row.readWidth, `${label} ${row.id}：读按钮要装进左槽`).toBeLessThanOrEqual(slotWidth + 1)
-    }
-    if (row.removeWidth !== null) {
-      expect(row.removeWidth, `${label} ${row.id}：× 要装进右槽`).toBeLessThanOrEqual(slotWidth + 1)
-    }
-  }
-  return rows
-}
 
 test('标题行：＋ 在「工作流」右边；点一下在 output 前加普通节点并自动选中', async ({ page }) => {
   await openEditor(page)
@@ -288,13 +310,14 @@ test('删除：× 只在所选 normal 右边；time / output / 未选中没有�
   await expect(page.locator('[data-node-remove]'), '只有所选 normal 一颗 ×').toHaveCount(1)
   await expect(page.locator('[data-node-remove="check"]')).toHaveCount(1)
   const geometry = await page.evaluate(`(() => {
-    const node = document.querySelector(${JSON.stringify(node('check'))}).getBoundingClientRect()
-    const remove = document.querySelector('[data-node-remove="check"]').getBoundingClientRect()
-    return { nodeRight: node.right, removeLeft: remove.left, nodeTop: node.top, nodeBottom: node.bottom, removeTop: remove.top, removeBottom: remove.bottom }
+    const remove = document.querySelector('[data-node-remove="check"]')
+    const label = remove.closest('[data-node-order]').querySelector('[data-node-id]').getBoundingClientRect()
+    const removeRect = remove.getBoundingClientRect()
+    return { labelRight: label.right, removeLeft: removeRect.left, labelTop: label.top, labelBottom: label.bottom, removeTop: removeRect.top, removeBottom: removeRect.bottom }
   })()`)
-  expect(geometry.removeLeft, '× 要在所选节点右边').toBeGreaterThanOrEqual(geometry.nodeRight - 1)
-  expect(geometry.removeTop, '× 与节点同一行').toBeLessThan(geometry.nodeBottom)
-  expect(geometry.removeBottom).toBeGreaterThan(geometry.nodeTop)
+  expect(geometry.removeLeft, '× 要在所选节点的名字右边').toBeGreaterThanOrEqual(geometry.labelRight - 1)
+  expect(geometry.removeTop, '× 与节点同一行').toBeLessThan(geometry.labelBottom)
+  expect(geometry.removeBottom).toBeGreaterThan(geometry.labelTop)
 
   await page.locator(node('extra')).click()
   await page.locator('[data-node-remove="extra"]').click()
@@ -328,7 +351,7 @@ test('删除：× 只在所选 normal 右边；time / output / 未选中没有�
   expect(await nodeIds(page), '刷新后删除结果还在').toEqual(['time', 'check', 'output'])
 })
 
-test('上游读按钮：在节点左边、只长在所选节点前面；没选中全都没有；点它不改选中', async ({ page }) => {
+test('上游读按钮：在名字右边、只长在所选节点前面；没选中全都没有；点它不改选中', async ({ page }) => {
   await openEditor(page)
 
   await expect(page.locator('[data-read-upstream]'), '没选中节点 ⇒ 一个读按钮都没有').toHaveCount(0)
@@ -339,13 +362,14 @@ test('上游读按钮：在节点左边、只长在所选节点前面；没选�
     const read = page.locator(`[data-read-upstream][data-upstream-id="${id}"]`)
     await expect(read).toHaveCount(1)
     const geometry = await page.evaluate(`(() => {
-      const node = document.querySelector(${JSON.stringify(node(id))}).getBoundingClientRect()
-      const read = document.querySelector('[data-read-upstream][data-upstream-id="${id}"]').getBoundingClientRect()
-      return { nodeLeft: node.left, readRight: read.right, nodeTop: node.top, nodeBottom: node.bottom, readTop: read.top, readBottom: read.bottom }
+      const read = document.querySelector('[data-read-upstream][data-upstream-id="${id}"]')
+      const label = read.closest('[data-node-order]').querySelector('[data-node-id]').getBoundingClientRect()
+      const readRect = read.getBoundingClientRect()
+      return { labelRight: label.right, readLeft: readRect.left, labelTop: label.top, labelBottom: label.bottom, readTop: readRect.top, readBottom: readRect.bottom }
     })()`)
-    expect(geometry.readRight, `读按钮要在 ${id} 这个节点左边`).toBeLessThanOrEqual(geometry.nodeLeft + 1)
-    expect(geometry.readTop, `读按钮与 ${id} 同一行`).toBeLessThan(geometry.nodeBottom)
-    expect(geometry.readBottom).toBeGreaterThan(geometry.nodeTop)
+    expect(geometry.readLeft, `读按钮要在 ${id} 这个名字右边`).toBeGreaterThanOrEqual(geometry.labelRight - 1)
+    expect(geometry.readTop, `读按钮与 ${id} 同一行`).toBeLessThan(geometry.labelBottom)
+    expect(geometry.readBottom).toBeGreaterThan(geometry.labelTop)
   }
   await expect(page.locator('[data-read-upstream][data-upstream-id="output"]')).toHaveCount(0)
 
@@ -507,35 +531,119 @@ test('硬校验失败：只出错误清单，不弹警告层（§8.3.6）', asyn
   await expect(page.locator('[data-save-ok]')).toHaveCount(0)
 })
 
-test('固定三槽：[读][节点][×] 的槽宽 / 节点框不随选中变化（§4）', async ({ page }) => {
+test('工作流行 = 公共提示词同款大框；序号 + 名字在左（§4）', async ({ page }) => {
   await openEditor(page)
-  const unselected = await expectFixedThreeSlots(page, '未选中的链')
+  const rows = await measureWorkflowRows(page)
+  const block = await promptBlockShape(page)
 
-  for (const [selectedId, removable] of [
-    ['time', false],
-    ['check', true],
-    ['output', false],
-  ]) {
-    await page.locator(node(selectedId)).click()
-    const rows = await expectFixedThreeSlots(page, `选中 ${selectedId}`)
-    const selected = rows.find((row) => row.id === selectedId)
-    expect(selected.selected, `${selectedId}：选中的那一行`).toBe(true)
-
-    // 选中普通节点：× 出现且宽度 = A；time / output 没有 ×（空槽仍占 A）
-    if (removable) {
-      expect(selected.removeWidth, '选中 normal ⇒ × 出现').not.toBeNull()
-      await expect(page.locator(`[data-node-remove="${selectedId}"]`)).toHaveCount(1)
+  expect(rows.map((row) => row.order)).toEqual([0, 1, 2, 3])
+  expect(
+    rows.map((row) => row.labelKey),
+    '显示 = 序号 + 名字（顺序固定）',
+  ).toEqual(['1time', '2check', '3extra', '4output'])
+  for (const row of rows) {
+    expect(row.labelKey, `第 ${row.order + 1} 行显示 = n + 名字`).toBe(`${row.order + 1}${row.nameText}`)
+    if (row.indexContainsName) {
+      expect(row.indexText, `第 ${row.order + 1} 行的序号标签里带名字`).toContain(row.nameText)
+      expect(row.nameLeft, `第 ${row.order + 1} 行名字在序号标签内`).toBeGreaterThanOrEqual(row.indexLeft - 1)
     } else {
-      expect(selected.removeWidth, `${selectedId} 不可删 ⇒ × 不渲染`).toBeNull()
+      expect(row.indexText, `第 ${row.order + 1} 行的序号`).toBe(String(row.order + 1))
+      expect(row.indexRight, `第 ${row.order + 1} 行序号在名字左边`).toBeLessThanOrEqual(row.nameLeft + 1)
     }
+    closeEnough(row.rowHeight, block.height, `第 ${row.order + 1} 行高 = 提示词块高（row-h）`)
+    for (const [index, value] of row.border.entries()) {
+      closeEnough(value, block.borderWidths[index], `第 ${row.order + 1} 行 border #${index}`)
+    }
+    closeEnough(row.radius, block.radius, `第 ${row.order + 1} 行圆角 = 提示词块圆角`)
+    expect(row.background, `第 ${row.order + 1} 行未选中背景 = panel`).toBe(block.background)
+    closeEnough(row.nameLeft, rows[0].nameLeft, `第 ${row.order + 1} 行名字左缘对齐`)
+  }
 
-    // 与未选中那一跑逐行对照：节点框宽 / 左缘都不许因为选中而变
-    for (const row of rows) {
-      const baseline = unselected.find((item) => item.id === row.id)
-      closeEnough(row.nodeWidth, baseline.nodeWidth, `选中 ${selectedId} 后 ${row.id} 节点宽`)
-      closeEnough(row.nodeLeft, baseline.nodeLeft, `选中 ${selectedId} 后 ${row.id} 节点左缘`)
+  // 选中 = 深底：拿公共提示词块的「选中背景」当同一套视觉的对照
+  await page.locator('[data-prompt-block="pr1"]').click()
+  await expect(page.locator('[data-prompt-block="pr1"]')).toHaveAttribute('data-selected', 'true')
+  const selectedBackground = await selectedPromptBackground(page)
+  expect(selectedBackground, '提示词块选中后应当换深底').not.toBe(block.background)
+
+  await page.locator(node('check')).click()
+  await expect(page.locator(node('check'))).toHaveAttribute('data-selected', 'true')
+  const selectedRows = await measureWorkflowRows(page)
+  for (const row of selectedRows) {
+    expect(row.background, `第 ${row.order + 1} 行背景`).toBe(
+      row.order === 1 ? selectedBackground : block.background,
+    )
+  }
+})
+
+test('读 / × 都在名字右边、× 最右；读只给上游、× 只给所选 normal', async ({ page }) => {
+  await openEditor(page)
+  await expect(page.locator('[data-read-upstream]'), '没选中 ⇒ 没有读').toHaveCount(0)
+  await expect(page.locator('[data-node-remove]'), '没选中 ⇒ 没有 ×').toHaveCount(0)
+
+  await page.locator(node('output')).click()
+  let rows = await measureWorkflowRows(page)
+  expect(
+    rows.filter((row) => row.readLeft !== null),
+    '选中 output ⇒ 三个上游各一颗',
+  ).toHaveLength(3)
+  expect(rows[3].readLeft, 'output 自己不是上游').toBeNull()
+  for (const row of rows) {
+    expect(row.removeLeft, 'output 不是 normal ⇒ 没有 ×').toBeNull()
+    if (row.readLeft !== null) {
+      expect(row.readLeft, `第 ${row.order + 1} 行读按钮在名字右边`).toBeGreaterThanOrEqual(row.nameRight - 1)
     }
   }
+
+  await page.locator(node('check')).click()
+  rows = await measureWorkflowRows(page)
+  expect(rows[0].readLeft, '只有 time 是 check 的上游').not.toBeNull()
+  expect(rows[1].readLeft, '所选节点自己没有读按钮').toBeNull()
+  expect(rows[1].removeLeft, '所选 normal 有 ×').not.toBeNull()
+  expect(rows[1].removeLeft, '× 在名字右边').toBeGreaterThanOrEqual(rows[1].nameRight - 1)
+  expect(rows[1].removeIsLastButton, '× 是行内最后一个按钮（最右）').toBe(true)
+  expect(rows[1].removeRight, '× 的右缘不早于名字右缘').toBeGreaterThanOrEqual(rows[1].nameRight - 1)
+  for (const row of rows) {
+    if (row.readLeft !== null) {
+      expect(row.readLeft, `选中 check 时 ${row.order + 1} 行的读按钮在右边`).toBeGreaterThanOrEqual(
+        row.nameRight - 1,
+      )
+    }
+  }
+
+  await page.locator(node('time')).click()
+  rows = await measureWorkflowRows(page)
+  expect(
+    rows.every((row) => row.readLeft === null && row.removeLeft === null),
+    '首节点没有上游 / time 不可删',
+  ).toBe(true)
+})
+
+test('序号自动重算：改名 / 拖拽后仍是 n + 名字；落盘 name 不带编号', async ({ page }) => {
+  await openEditor(page)
+  const labels = async () => (await measureWorkflowRows(page)).map((row) => row.labelKey)
+  expect(await labels()).toEqual(['1time', '2check', '3extra', '4output'])
+
+  await page.locator(node('check')).click()
+  await page.locator('[data-node-name]').fill('RENAMED')
+  await expect.poll(labels, '改名后序号跟着更新').toEqual(['1time', '2RENAMED', '3extra', '4output'])
+  await saveCard(page)
+  let saved = await storedCard(page)
+  expect(saved.chain.find((item) => item.id === 'check').name).toBe('RENAMED')
+  expect(
+    saved.chain.every((node) => !/^\s*\d/.test(node.name)),
+    'node.name 里不许带序号',
+  ).toBe(true)
+
+  // 拖拽换序：extra 拖到 check 前面 ⇒ 序号重算，名字不变
+  await dragRow(page, dragSource('extra'), node('check'), 'before')
+  expect(await labels()).toEqual(['1time', '2extra', '3RENAMED', '4output'])
+  await saveCard(page)
+  saved = await storedCard(page)
+  expect(saved.chain.map((item) => item.name)).toEqual(['time', 'extra', 'RENAMED', 'output'])
+  expect(
+    saved.chain.every((node) => !/^\s*\d/.test(node.name)),
+    '拖拽后 node.name 也不带序号',
+  ).toBe(true)
 })
 
 test('细条宽度固定：拖左栏 / 右栏分隔条都不改变细条宽度', async ({ page }) => {

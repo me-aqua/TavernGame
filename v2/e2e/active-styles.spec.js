@@ -113,17 +113,18 @@ test('读 / 写 chip：开着 = 深底浅字（对比度 ≥ 4.5），关着 = �
   expect(hovered.color, '悬停把开着的 chip 字色改了').toBe(on.color)
 })
 
-test('工作流选中节点：深底浅字 + 600（对比度 ≥ 4.5），未选中的保持普通按钮色 / 400', async ({ page }) => {
+test('工作流选中行：深底浅字 + 600（对比度 ≥ 4.5），未选中的保持面板底色 / 400', async ({ page }) => {
   await page.locator('[data-node-id="check"]').click()
-  const selected = await readStyle(page, '[data-node-id="check"][data-selected="true"]')
-  expectActive(selected, '选中的工作流节点')
-  expect(selected.weight, '选中的节点不是 600 字重').toBeGreaterThanOrEqual(600)
+  // 新 UI：工作流一行是一只大盒子（与公共提示词块同款），选中态在内层 `.row` 上
+  const selected = await readStyle(page, '[data-workflow-strip] [data-node-order].selected')
+  expectActive(selected, '选中的工作流行')
+  expect(selected.weight, '选中的工作流行不是 600 字重').toBeGreaterThanOrEqual(600)
 
-  const idle = await readStyle(page, '[data-node-id="time"]')
-  expect(idle.background, '未选中的节点底色被改了').toBe(idle.panel)
-  expect(idle.color, '未选中的节点字色被改了').toBe(idle.ink)
-  expect(luminance(idle.color), '未选中的节点不是「浅底深字」').toBeLessThan(luminance(idle.background))
-  expect(idle.weight, '未选中的节点不该加粗（应是 400）').toBeLessThan(600)
+  const idle = await readStyle(page, '[data-workflow-strip] [data-node-order]')
+  expect(idle.background, '未选中的工作流行底色被改了').toBe(idle.panel)
+  expect(idle.color, '未选中的工作流行字色被改了').toBe(idle.ink)
+  expect(luminance(idle.color), '未选中的工作流行不是「浅底深字」').toBeLessThan(luminance(idle.background))
+  expect(idle.weight, '未选中的工作流行不该加粗（应是 400）').toBeLessThan(600)
 })
 
 test('状态树选中行：深底浅字 + 600（对比度 ≥ 4.5），未选中的保持浅底深字 / 400', async ({ page }) => {

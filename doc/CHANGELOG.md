@@ -22,6 +22,10 @@
 
 ### 新增（阶段 6 · 2026-11-30）
 
+- **工作流行改成公共提示词同款大盒子（2026-11-30 22:37 定稿）**：每行是一只 `1px var(--line)` 边框、8px 圆角、
+  `var(--row-h)` 高、面板底的盒子（选中 = 深棕底 + 浅字 + 600）；盒内从左到右是**自动序号**（`[data-node-index]`，
+  链下标 + 1，显示成 `1 时间`／`2 判定`／`n 输出`，只显示、不写进卡）· 节点名 · 读 · ×（**最右**）。
+  细条宽度 96 → 132 → **168px**（装得下一整行，仍不参与左右栏拖拽）。
 - **工作流节点增删（编辑器）**：细条标题行右侧 `[data-node-add]` 加一个普通节点（id 取未用的最小编号 `node-1`…、
   默认名「新节点」、字段全空），插在输出节点前一个位置并当场选中；所选普通节点右边 `[data-node-remove]` 删它
   （先走 `[data-node-remove-confirm]` 确认），删完把这个 id 从每个节点的 `readsUpstream` 里清掉、选中回退到前一个
@@ -1853,4 +1857,5 @@ DeepSeek 官方、硅基流动、OpenRouter、Mistral 均允许浏览器直连
 [0.3.0]: https://github.com/me-aqua/TavernGame/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/me-aqua/TavernGame/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/me-aqua/TavernGame/releases/tag/v0.1.0
+
 

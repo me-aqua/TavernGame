@@ -72,7 +72,6 @@ test('编辑器两档高度：行内控件 28px、行/块容器 36px；36 里的
   await page.locator('[data-node-id="check"]').click()
   const selectedNode = await measureHeights(page, [
     // 行内控件（28）
-    '[data-node-id="time"]',
     '[data-eyes="read"]',
     '[data-eyes="write"]',
     '[data-read-upstream]',
@@ -82,9 +81,10 @@ test('编辑器两档高度：行内控件 28px、行/块容器 36px；36 里的
     '[data-add-prompt]',
     '[data-delete-prompt]',
     '[data-page="editor"] .page-bar button',
-    // 行 / 块容器（36）
+    // 行 / 块容器（36）：工作流行与公共提示词块同一档
     '[data-state-item]',
     '[data-prompt-block]',
+    '[data-workflow-strip] [data-node-order]',
   ])
 
   // 同屏对照要趁 S1（选中节点）量：切到 S2 之后读 chip / 上游 chip 就不在页面上了
@@ -93,12 +93,12 @@ test('编辑器两档高度：行内控件 28px、行/块容器 36px；36 里的
       const block = document.querySelector('[data-prompt-block="pr1"]')
       const chip = block.querySelector('[data-prompt-read][data-prompt-id="pr1"]')
       const node = document.querySelector('[data-node-id="time"]')
-      const nodeRow = node.parentElement
+      const nodeRow = node.closest('[data-node-order]')
       const nodeChip = nodeRow.querySelector('[data-read-upstream][data-upstream-id="time"]')
       return {
         block: block.offsetHeight,
         blockChip: chip ? chip.offsetHeight : null,
-        node: node.offsetHeight,
+        node: nodeRow.offsetHeight,
         nodeChip: nodeChip ? nodeChip.offsetHeight : null,
         chipIsInsideBlock: block.contains(chip),
         chipIsInNodeRow: nodeChip ? nodeRow.contains(nodeChip) : false,
@@ -123,7 +123,6 @@ test('编辑器两档高度：行内控件 28px、行/块容器 36px；36 里的
 
   // 逐组量：两档分开判
   const inlineSelectors = new Set([
-    '[data-node-id="time"]',
     '[data-eyes="read"]',
     '[data-eyes="write"]',
     '[data-read-upstream]',
@@ -156,11 +155,11 @@ test('编辑器两档高度：行内控件 28px、行/块容器 36px；36 里的
   expect(pair.blockChip, '提示词块里的读 chip 不是 28px').toBeLessThanOrEqual(INLINE_RANGE[1])
   expect(pair.block, '36 的块与 28 的 chip 不许一样高').toBeGreaterThan(pair.blockChip)
 
-  // 同屏对照②：节点按钮与它同一行的上游读 chip 必须相同（都是 28）
+  // 同屏对照②：工作流行是 36 的盒子，它里面那颗上游读 chip 是 28
   expect(pair.chipIsInNodeRow, '上游读 chip 不在节点那一行里（对照失效）').toBe(true)
-  expect(pair.node, '节点按钮不是 28px').toBeGreaterThanOrEqual(INLINE_RANGE[0])
-  expect(pair.node, '节点按钮不是 28px').toBeLessThanOrEqual(INLINE_RANGE[1])
+  expect(pair.node, '工作流行不是 36px').toBeGreaterThanOrEqual(ROW_RANGE[0])
+  expect(pair.node, '工作流行不是 36px').toBeLessThanOrEqual(ROW_RANGE[1])
   expect(pair.nodeChip, '同行的上游读 chip 不是 28px').toBeGreaterThanOrEqual(INLINE_RANGE[0])
   expect(pair.nodeChip, '同行的上游读 chip 不是 28px').toBeLessThanOrEqual(INLINE_RANGE[1])
-  expect(pair.node, '节点按钮与它这一行的读 chip 高度不一致').toBe(pair.nodeChip)
+  expect(pair.node, '36 的工作流行与 28 的 chip 不许一样高').toBeGreaterThan(pair.nodeChip)
 })

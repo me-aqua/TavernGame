@@ -2,8 +2,11 @@
 /**
  * 工作流细条（SPEC §5 · 阶段 6 契约 §4）：固定节点，竖着排，点一下选中。
  *
- * 每行从左到右固定三件套：**上游读按钮**（`[data-read-upstream]`，只有排在所选节点前面的节点才有）、
- * **节点按钮**（点击选中）、**删除按钮**（`[data-node-remove]`，只有所选的那一个是普通节点时才有）。
+ * 每行是一只和**公共提示词块**（`PromptList` 的 `.block`）同版式的盒子：`1px var(--line)` 边框、
+ * 8px 圆角、`var(--row-h)` 高、深棕选中底。盒子里从左到右是
+ * **自动序号**（`[data-node-index]`，`1..n` 由链下标 + 1 算出来，只是显示，不写进卡）、
+ * **节点名**（`[data-node-id]`，点击选中）、**上游读按钮**（`[data-read-upstream]`，只有排在所选节点
+ * 前面的节点才有）、**删除按钮**（`[data-node-remove]`，只有所选的那一个是普通节点时才有，最右）。
  * 标题行右侧是**新增普通节点** `[data-node-add]`。
  *
  * 时间与普通节点可以拖拽换序（`[data-node-drag]`）；**输出节点既不是拖源、也不是落点** —— 它固定最后。
@@ -43,6 +46,11 @@ const isUpstream = (index: number): boolean => selectedIndex.value >= 0 && index
 /** 这一行能不能拖：结构锁死、输出节点都不行 */
 function draggableOf(node: ChainNode): boolean {
   return props.structureLocked !== true && node.type !== 'output'
+}
+
+/** 节点名上的 `data-selected`：判据读的就是这一格（`'true'` / `'false'`） */
+function selectedOf(node: ChainNode): string {
+  return node.id === props.selectedId ? 'true' : 'false'
 }
 
 /** 这一行右边要不要画删除：只有**所选**的普通节点 */
@@ -148,53 +156,45 @@ function onDragEnd(): void {
         v-for="(node, index) in nodes"
         :key="node.id"
         class="row"
+        :class="{ selected: node.id === selectedId }"
         :data-node-type="node.type"
         :data-node-order="index"
         :data-node-drag="draggableOf(node) ? node.id : undefined"
         :data-node-drop-caret="caret !== null && caret.id === node.id ? caret.placement : undefined"
         :draggable="draggableOf(node) ? true : undefined"
+        @click="$emit('select', node.id)"
         @dragstart="onDragStart(node, $event)"
         @dragover="onDragOver(node, $event)"
         @dragleave="onDragLeave(node, $event)"
         @drop="onDrop(node, $event)"
         @dragend="onDragEnd"
       >
-        <span class="slot read-slot">
-          <button
-            v-if="isUpstream(index)"
-            type="button"
-            class="chip"
-            data-read-upstream
-            :data-upstream-id="node.id"
-            :data-on="readsUpstream.includes(node.id) ? 'true' : 'false'"
-            :title="t('editor.upstreamEye')"
-            @click.stop="$emit('toggle-read', node.id)"
-          >
-            {{ t('editor.eyeRead') }}
-          </button>
+        <span class="index" data-node-index :title="t('editor.nodeIndex')">{{ index + 1 }}</span>
+        <span class="name ellipsis" :data-node-id="node.id" :data-selected="selectedOf(node)">
+          {{ node.name }}
         </span>
         <button
+          v-if="isUpstream(index)"
           type="button"
-          class="node"
-          :class="{ selected: node.id === selectedId }"
-          :data-node-id="node.id"
-          :data-selected="node.id === selectedId ? 'true' : 'false'"
-          @click="$emit('select', node.id)"
+          class="chip"
+          data-read-upstream
+          :data-upstream-id="node.id"
+          :data-on="readsUpstream.includes(node.id) ? 'true' : 'false'"
+          :title="t('editor.upstreamEye')"
+          @click.stop="$emit('toggle-read', node.id)"
         >
-          {{ node.name }}
+          {{ t('editor.eyeRead') }}
         </button>
-        <span class="slot remove-slot">
-          <button
-            v-if="removableOf(node)"
-            type="button"
-            class="icon"
-            :data-node-remove="node.id"
-            :title="t('editor.deleteNode')"
-            @click.stop="$emit('remove', node.id)"
-          >
-            {{ t('common.remove') }}
-          </button>
-        </span>
+        <button
+          v-if="removableOf(node)"
+          type="button"
+          class="icon"
+          :data-node-remove="node.id"
+          :title="t('editor.deleteNode')"
+          @click.stop="$emit('remove', node.id)"
+        >
+          {{ t('common.remove') }}
+        </button>
       </div>
     </div>
   </div>
@@ -202,16 +202,13 @@ function onDragEnd(): void {
 
 <style scoped>
 /*
- * 细条宽度固定 132px：比原来的 96 宽出来的一截是给「读 / 节点名 / ×」三件套留的。
- * 它不参与左右栏拖拽（判据只钉「拖左 / 右栏时宽度不变」）。
- *
- * `--slot-w` 是两侧**固定槽**的宽：读 chip 正好 30px（`.chip` 的 min-width），删除按钮是 24px 的
- * `.icon`，居中放进同一个 30px 槽。槽宽写在这一处，行模板只引用。
+ * 细条宽度**固定** 168px：装得下「序号 + 名字 + 读 + ×」一整行，又不挤压中栏
+ * （1280 宽下 左 280 + 右 320 + 细条 168 + 分隔条 12 = 780，中栏还剩 500）。
+ * 它不参与左右栏拖拽（`editor-columns.spec.js` 只钉「拖左 / 右栏时宽度不变」）。
  */
 .strip {
-  --slot-w: 30px;
   flex: 0 0 auto;
-  width: 132px;
+  width: 168px;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
@@ -228,38 +225,50 @@ function onDragEnd(): void {
   padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 /*
- * 一行 = **固定三格**：`[读槽][节点][删除槽]`。
+ * 一行 = **一只盒子**，与右栏公共提示词块（`PromptList` 的 `.block`）同版式：
+ * 1px `--line` 边框、8px 圆角、`var(--row-h)` 高、面板底色；选中 = 深棕底 + 浅字 + 字重 600
+ * （与首页卡行 / 存档行 / 状态行同一套三态）。
  *
- * 为什么是 grid 而不是 flex：两侧按钮是**条件渲染**的（只有所选节点前面的节点才有读 chip、只有所选
- * 普通节点才有 ×）。用 flex 时缺失的按钮会把宽度让给节点，于是「选中判定」那一行的节点比别的行宽、
- * 文字左缘也跟着挪 —— 同一列节点看上去在抖。三格写死（两侧各 `--slot-w`、中间 `minmax(0, 1fr)`）之后：
- * 缺按钮的槽**照样占位**、节点宽度与左缘在**所有行、所有选中态**下逐像素一致。
+ * 盒子里从左到右：**自动序号**（`[data-node-index]`，显示 `index + 1`，只是显示，不写进卡）·
+ * **节点名**（`[data-node-id]`，`flex: 1 1 auto` 吃掉余量）· **读 chip** · **×**（最右）。
+ * 读 / × 是条件渲染的，所以名字的**右端**会随它们出现而收窄；名字的**左缘**只由序号列的固定
+ * 宽度决定 —— 同一列文字不会左右跳。
  * `position: relative` 给插入线做定位父级；可拖的行给抓取手势（输出节点不带 `draggable`）。
  */
 .row {
   position: relative;
-  display: grid;
-  grid-template-columns: var(--slot-w) minmax(0, 1fr) var(--slot-w);
-  gap: 4px;
+  display: flex;
   flex: 0 0 auto;
+  gap: 4px;
   align-items: center;
   min-width: 0;
+  height: var(--row-h);
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  cursor: pointer;
 }
 
-/* 两侧固定槽：宽度恒定、内容居中；没有按钮时是一块空占位（不是 0 宽） */
-.slot {
-  width: var(--slot-w);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* 悬停只把边框变深（底色不动）；这一条要在 .selected 之前，选中行的 accent 边框才不被盖掉 */
+.row:hover {
+  border-color: var(--line-strong);
 }
 
 .row[draggable='true'] {
   cursor: grab;
+}
+
+/* 选中 = 深强调底 + 浅字（与首页卡行 / 存档行 / 提示词块同一套三态）；字重 600 */
+.row.selected {
+  border-color: var(--accent);
+  background: var(--active-bg);
+  color: var(--active-ink);
+  font-weight: 600;
 }
 
 /*
@@ -285,22 +294,40 @@ function onDragEnd(): void {
   bottom: -1px;
 }
 
-/* 节点格：占满中间那一格（宽度不由内容决定），文字超长省略号 —— 不许把行撑宽 */
-.node {
-  width: 100%;
+/*
+ * 「序号 + 名字」那一块（`[data-node-index]`）：吃掉行里剩下的宽度，读 / × 都排在它右边。
+ * 左缘由序号列的固定最小宽决定 ⇒ 每一行、每一种选中态下名字的左缘都一样。
+ */
+.label {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 4px;
+  align-items: center;
   min-width: 0;
+  /* 高度 = 控件档 28：`[data-node-id]` 挂在它身上，行高与控件高度两档都守得住 */
   height: var(--control-h);
-  font-size: var(--fs3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-/* 选中 = 深底浅字（`--active-bg` / `--active-ink`），边框仍是 accent。悬停只换边框（全局 button:hover），背景与字色不动 */
-.node.selected {
-  border-color: var(--accent);
-  background: var(--active-bg);
+/*
+ * 自动序号：固定最小宽 + 右对齐 —— 1..99 都是同一列宽，名字的左缘不随位数挪。
+ * 次要文字用 `--ink-soft`；选中行跟着换浅色（与首页 `.item.selected .muted` 同一条）。
+ */
+.index {
+  flex: 0 0 auto;
+  min-width: 14px;
+  font-size: var(--fs3);
+  color: var(--ink-soft);
+  text-align: right;
+}
+
+.row.selected .index {
   color: var(--active-ink);
-  font-weight: 600;
+}
+
+/* 节点名：吃掉余量、不撑宽行；高度仍是控件档 28（行里的文字与控件统一这一档） */
+.name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs3);
 }
 </style>
