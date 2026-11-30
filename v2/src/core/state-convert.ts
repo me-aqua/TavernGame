@@ -570,6 +570,11 @@ export interface Conversion {
   warnings: string[]
 }
 
+/** 转换的内部结果：单次映射（旧 code → 新 code，只含被移位的子树）也一并交出去 */
+interface ConversionPlan extends Conversion {
+  mapping: Map<string, string>
+}
+
 /** 拒绝的理由（只有位置约束这几条；类型组合一条都不拒） */
 function refusalOf(state: StateElement[], element: StateElement, type: StateType): AppError | undefined {
   if (type === 'time' && element.type !== 'time') {
@@ -608,7 +613,7 @@ function refusalOf(state: StateElement[], element: StateElement, type: StateType
  * 条目列表先**深拷贝**再改：入参卡是编辑器草稿，探针（`conversionWarningsOf`）与确认框都跑在这条路上，
  * 就地写会让「取消确认」留下改坏的草稿（C8：入参 `card` 一个字节不动）。
  */
-function convertKeyColumn(card: Card, code: string, type: StateType): Conversion {
+function convertKeyColumn(card: Card, code: string, type: StateType): ConversionPlan {
   const element = elementAt(card.state, code)
   const dictCode = parentOfCode(code) as string
   const table = initialTableOf(card.state, code)
@@ -661,6 +666,7 @@ function convertKeyColumn(card: Card, code: string, type: StateType): Conversion
   return {
     card: withInitialTable({ ...card, state }, rootCodeOf(code), nextTable),
     warnings,
+    mapping: new Map(),
   }
 }
 
@@ -676,7 +682,7 @@ function entriesOf(value: unknown): Record<string, unknown>[] {
  * **值那一半**把 `code` 这棵子树的整棵值读出来、按矩阵变成新值、摊回新 schema。
  * 容器子树里的字段走同一套值转换，只是**每个 item / entry 各转一份**（0 条 ⇒ 只有 schema）。
  */
-function planOf(card: Card, code: string, type: StateType): Conversion {
+function planOf(card: Card, code: string, type: StateType): ConversionPlan {
   const element = elementAt(card.state, code)
   if (isDictionaryKeyElement(card.state, element)) return convertKeyColumn(card, code, type)
   const from = element.type
@@ -744,7 +750,7 @@ function planOf(card: Card, code: string, type: StateType): Conversion {
       isScalar(from) && isScalar(type) && own !== blankOf(layout.state, elementAt(layout.state, code)),
     enumFellBack: false,
   })
-  return { card: finalCard, warnings }
+  return { card: finalCard, warnings, mapping: layout.mapping }
 }
 
 /**
@@ -752,11 +758,31 @@ function planOf(card: Card, code: string, type: StateType): Conversion {
  * 位置不允许的组合（时间、字典键元素 → 容器 / 引用）⇒ `E_VALIDATION`，入参一个字节不动。
  */
 export function setElementType(card: Card, code: string, type: StateType): Card {
+  return setElementTypeWithMapping(card, code, type).card
+}
+
+/**
+ * 换一个元素的类型，并交出**全量**映射（面板表要跟着重挂）：键 = 换之前的每个状态元素 code，
+ * 值 = 它的新 code（映射不到 / 已不存在 ⇒ `undefined`）。
+ */
+export function setElementTypeWithMapping(
+  card: Card,
+  code: string,
+  type: StateType,
+): { card: Card; mapping: Map<string, string | undefined> } {
   const element = elementAt(card.state, code)
-  if (element.type === type) return card
+  const identity = new Map<string, string | undefined>(card.state.map((item) => [item.code, item.code]))
+  if (element.type === type) return { card, mapping: identity }
   const refusal = refusalOf(card.state, element, type)
   if (refusal !== undefined) throw refusal
-  return planOf(card, code, type).card
+  const plan = planOf(card, code, type)
+  const live = new Set(plan.card.state.map((item) => item.code))
+  const mapping = new Map<string, string | undefined>()
+  for (const old of card.state) {
+    const mapped = plan.mapping.get(old.code) ?? old.code
+    mapping.set(old.code, live.has(mapped) ? mapped : undefined)
+  }
+  return { card: plan.card, mapping }
 }
 
 /**

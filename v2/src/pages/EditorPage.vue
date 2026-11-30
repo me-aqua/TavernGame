@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 编辑器（SPEC §5）：左状态树（可拖宽）· 工作流细条（固定宽）· 中编辑（可拖）· 右公共提示词（可拖）。
+ * 编辑器（SPEC §5）：左状态树（可拖宽）· 工作流细条（固定宽，下半区是两个显示面板列表）·
+ * 中编辑（可拖，包在 `EditorMiddle` 里）· 右公共提示词（可拖）。
  *
  * **一份文件两种模式**，因为表单、栏宽、状态机都该是同一套：
  *   · 卡模式 `#/edit/:cardId`：改 `tg2.cards` 里这张卡，模型写 `tg2.nodeModels[cardId]`；
@@ -36,13 +37,12 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import EditorMiddle from '../components/EditorMiddle.vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
-import NodeForm from '../components/NodeForm.vue'
-import PromptForm from '../components/PromptForm.vue'
+import PanelLists from '../components/PanelLists.vue'
 import PromptList from '../components/PromptList.vue'
 import SaveErrors from '../components/SaveErrors.vue'
 import SaveWarnings from '../components/SaveWarnings.vue'
-import StateForm from '../components/StateForm.vue'
 import StateTree from '../components/StateTree.vue'
 import WorkflowStrip from '../components/WorkflowStrip.vue'
 import { asAppError, storage } from '../app-context'
@@ -50,6 +50,7 @@ import { cloneCard, nextPromptId, nextStateCode } from '../cards'
 import { useEditorChain } from '../composables/useEditorChain'
 import { useEditorColumns } from '../composables/useEditorColumns'
 import { useEditorHistory } from '../composables/useEditorHistory'
+import { useEditorPanels } from '../composables/useEditorPanels'
 import { useEditorReorder } from '../composables/useEditorReorder'
 import { useEditorSave } from '../composables/useEditorSave'
 import type { AppError } from '../core/errors'
@@ -57,8 +58,8 @@ import { validateCard, validateSave } from '../core/schema'
 import {
   addChild,
   conversionWarningsOf,
-  removeNode,
-  setElementType,
+  removeNodeWithMapping,
+  setElementTypeWithMapping,
   setInitial,
   setTimeMode,
 } from '../core/statetree'
@@ -136,6 +137,7 @@ const { canUndo, canRedo, snapshot, undo, redo } = useEditorHistory(
 const selectedNodeId = ref<string | null>(null)
 const selectedCode = ref<string | null>(null)
 const selectedPromptId = ref<string | null>(null)
+const selectedPanelId = ref<string | null>(null)
 // 左右栏宽与拖拽：夹取规则 / 双击复位 / 松手落盘都住在 composable 里。rowEl 给模板当四栏横带的 ref
 const rowEl = ref<HTMLElement | null>(null)
 const { columns, loadColumns, startDrag, resetColumns } = useEditorColumns(rowEl, (cause) => {
@@ -151,16 +153,36 @@ const selectedPrompt = computed(
   () => card.value?.prompts.find((prompt) => prompt.id === selectedPromptId.value) ?? null,
 )
 
+/** 面板表 / 选中面板与全部面板动作（规则住 `core/panels`，这里只接线） */
+const {
+  tables: panelTables,
+  selectedPanel,
+  selectPanel,
+  addPanelOf,
+  removePanelOf,
+  reorderPanelOf,
+  movePanelOf,
+  canReorderPanel,
+  canMovePanel,
+  toggleInclude,
+  panelTriOf,
+  patchPanelOf,
+  remapForState,
+} = useEditorPanels({
+  current: () => card.value,
+  update: (next) => updateCard(() => next),
+  selected: selectedPanelId,
+  /** 选中面板前先清掉节点 / 元素 / 提示词的选择（中栏换成 PanelForm、左栏进勾选模式） */
+  clearOthers: () => {
+    selectedNodeId.value = null
+    selectedCode.value = null
+    selectedPromptId.value = null
+  },
+  fail: (cause) => (error.value = asAppError(cause)),
+})
+
 /** 页栏标题：卡名（存档模式是快照里的名字）；还没读出来时显示目标 id */
 const title = computed(() => card.value?.name ?? saveId ?? cardId)
-
-/** 中栏标题：编辑·<当前选中对象的名字>；什么都没选就是「编辑」 */
-const middleTitle = computed(() => {
-  if (selectedNode.value) return t('editor.editTitle', { name: selectedNode.value.name })
-  if (selectedElement.value) return t('editor.editTitle', { name: selectedElement.value.name })
-  if (selectedPrompt.value) return t('editor.editTitle', { name: selectedPrompt.value.title })
-  return t('editor.editTitleEmpty')
-})
 
 /** 确认层的文案与确认按钮：删除说「删除」，换模式 / 换类型 / 离开说「确定」/「离开」 */
 const pendingMessage = computed(() => {
@@ -319,6 +341,7 @@ const { reorderStateRow, reorderPromptBlock, canReorderStateRow, canReorderPromp
   update: (next) => updateCard(() => next),
   selected: () => selectedCode.value,
   select: (code) => (selectedCode.value = code),
+  remap: (next, mapping) => remapForState(next, mapping),
 })
 
 /** 节点增删 / 换序（阶段 6 契约 §3 / §4）：规则住 `core/chain-edit`，这里只接线、挪选中、报清掉的上游 */
@@ -346,12 +369,14 @@ function selectNode(nodeId: string): void {
   selectedNodeId.value = nodeId
   selectedCode.value = null
   selectedPromptId.value = null
+  selectedPanelId.value = null
 }
 
 function selectElement(code: string): void {
   selectedCode.value = code
   selectedNodeId.value = null
   selectedPromptId.value = null
+  selectedPanelId.value = null
 }
 
 // S3：选中一块公共提示词（中栏换成 PromptForm）
@@ -359,6 +384,7 @@ function selectPrompt(id: string): void {
   selectedPromptId.value = id
   selectedNodeId.value = null
   selectedCode.value = null
+  selectedPanelId.value = null
 }
 
 function addState(): void {
@@ -394,7 +420,8 @@ function addChildOf(code: string): void {
 function removeState(code: string): void {
   const current = card.value
   if (!current) return
-  updateCard((card0) => removeNode(card0, code))
+  const { card: next, mapping } = removeNodeWithMapping(current, code)
+  updateCard(() => remapForState(next, mapping))
   if (selectedCode.value === code) selectedCode.value = null
 }
 
@@ -420,10 +447,14 @@ function retypeElement(code: string, type: StateType, select: HTMLSelectElement)
   applyRetype(code, type, select)
 }
 
-/** 真正换类型（已确认过）：成功清错误，被拒把下拉拨回真实类型 */
+/** 真正换类型（已确认过）：成功清错误，被拒把下拉拨回真实类型；同类型 = no-op（不进撤销栈、不标脏） */
 function applyRetype(code: string, type: StateType, select: HTMLSelectElement): void {
   try {
-    updateCard((current) => setElementType(current, code, type))
+    const current = card.value
+    if (!current) return
+    if (current.state.find((item) => item.code === code)?.type === type) return
+    const { card: next, mapping } = setElementTypeWithMapping(current, code, type)
+    updateCard(() => remapForState(next, mapping))
     error.value = null
   } catch (cause) {
     error.value = asAppError(cause)
@@ -583,12 +614,14 @@ function goBack(): void {
           :node="selectedNode"
           :selected-code="selectedCode"
           :structure-locked="editingSave"
+          :panel-state="selectedPanel ? panelTriOf : null"
           @add="addState"
           @select="selectElement"
           @remove="requestRemoveState"
           @add-child="addChildOf"
           @toggle-read="(code, tri) => toggleRef('reads', code, tri)"
           @toggle-write="(code, tri) => toggleRef('writable', code, tri)"
+          @toggle-include="toggleInclude"
           @reorder="reorderStateRow"
           :can-reorder="canReorderStateRow"
         />
@@ -614,43 +647,43 @@ function goBack(): void {
         @add="addNode"
         @remove="requestRemoveNode"
         @reorder="reorderNode"
-      />
+      >
+        <template #panels>
+          <PanelLists
+            :panels="panelTables"
+            :selected-id="selectedPanelId"
+            :structure-locked="editingSave"
+            :can-reorder="canReorderPanel"
+            :can-move="canMovePanel"
+            @add="addPanelOf"
+            @select="selectPanel"
+            @remove="removePanelOf"
+            @reorder="reorderPanelOf"
+            @move="movePanelOf"
+          />
+        </template>
+      </WorkflowStrip>
 
-      <section class="col middle" data-col="middle">
-        <div class="panel-head">
-          <div class="col-title" data-panel-title>
-            <span class="ellipsis">{{ middleTitle }}</span>
-          </div>
-        </div>
-        <div class="middle-body">
-          <NodeForm
-            v-if="selectedNode"
-            :node="selectedNode"
-            :presets="presets"
-            :preset-id="presetIdFor(selectedNode.id)"
-            @patch="(patch) => patchNode(selectedNode!.id, patch)"
-            @preset="(presetId) => choosePreset(selectedNode!.id, presetId)"
-          />
-          <StateForm
-            v-else-if="selectedElement"
-            :element="selectedElement"
-            :state="card.state"
-            :initial-locked="editingSave"
-            :current-tree="save?.tree"
-            @edit="(element) => patchElement(selectedElement!.code, element)"
-            @retype="(type, select) => retypeElement(selectedElement!.code, type, select)"
-            @initial="setInitialValue"
-            @current="setCurrentValue"
-            @time-mode="requestTimeMode"
-          />
-          <PromptForm
-            v-else-if="selectedPrompt"
-            :prompt="selectedPrompt"
-            @patch="(patch) => patchPrompt(selectedPrompt!.id, patch)"
-          />
-          <div v-else data-empty-middle></div>
-        </div>
-      </section>
+      <EditorMiddle
+        :card="card"
+        :node="selectedNode"
+        :element="selectedElement"
+        :prompt="selectedPrompt"
+        :panel="selectedPanel"
+        :presets="presets"
+        :preset-id="selectedNode ? presetIdFor(selectedNode.id) : ''"
+        :structure-locked="editingSave"
+        :current-tree="save?.tree"
+        @patch-node="patchNode"
+        @preset="choosePreset"
+        @patch-element="patchElement"
+        @retype="retypeElement"
+        @initial="setInitialValue"
+        @current="setCurrentValue"
+        @time-mode="requestTimeMode"
+        @patch-prompt="patchPrompt"
+        @patch-panel="patchPanelOf"
+      />
 
       <div
         class="splitter"
@@ -731,19 +764,6 @@ function goBack(): void {
   min-width: 0;
   min-height: 0;
   background: var(--panel);
-  overflow: hidden;
-}
-
-.col.middle {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.middle-body {
-  flex: 1 1 auto;
-  min-height: 0;
   overflow: hidden;
 }
 

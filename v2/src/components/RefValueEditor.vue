@@ -4,7 +4,7 @@
  *
  *   · **一个 ref 恰好一个目标**：有值 ⇒ 一行投影文字；还没选 ⇒ 「选择引用」按钮；
  *   · **没有「清空」**：删除引用只能连外层数组那条 item 一起删（或整表换成别的目标）；
- *   · 行里显示投影字段，永远不显示裸 id；候选来自源容器，已选中的不再出现在选择器里；
+ *   · 行里显示投影字段，永远不显示裸 id；候选来自源容器，**当前目标也继续列着**（点它是 no-op）；
  *   · 带子元素的 ref：自身值住 `<code>.0`，值编辑器编辑的就是那一格（孩子由别的行管）。
  *
  * **嵌套源**（`refSource` 是容器里的容器，层数 = `sourceLayersOf` 的长度 ≥ 2）：值不是裸 id 而是
@@ -110,9 +110,10 @@ const scopeRows = computed(() =>
 /** 选择器开着没有 */
 const picking = ref(false)
 
-/** 选一条目标：顶层源落裸 id；嵌套源落 `{ scope, id }`（scope 就是现在走通的那一截） */
+/** 选一条目标：顶层源落裸 id；嵌套源落 `{ scope, id }`；点当前目标 = 合法 no-op（只收起选择器） */
 function pick(id: string): void {
   picking.value = false
+  if (id === currentId.value) return
   emit('change', depth.value === 0 ? id : { scope: walk.value.scope, id })
 }
 
@@ -122,11 +123,8 @@ function chooseScope(at: number, event: Event): void {
   emit('change', { scope: instanceWalkOf(layers.value, rootItems.value, picked).scope, id: '' })
 }
 
-/** 已选中的 id 不再出现在候选里（要换目标就选另一条） */
-const taken = computed(() => (currentId.value === undefined ? [] : [currentId.value]))
-
 /** 候选为空时给一句人话（源容器空 / 筛选后没有候选） */
-const noCandidate = computed(() => candidatesOf(props.element, targetItems.value, taken.value).length === 0)
+const noCandidate = computed(() => candidatesOf(props.element, targetItems.value).length === 0)
 </script>
 
 <template>
@@ -172,7 +170,6 @@ const noCandidate = computed(() => candidatesOf(props.element, targetItems.value
       :state="state"
       :element="element"
       :items="targetItems"
-      :taken="taken"
       @pick="pick"
       @close="picking = false"
     />

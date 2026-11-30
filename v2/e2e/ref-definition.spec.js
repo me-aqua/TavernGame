@@ -331,8 +331,11 @@ test.describe('嵌套源：逐层选实例 + 选目标，保存 / 刷新 / 提�
     // 换目标：候选只列**选中那份实例**里的 item
     await page.locator(`${initialRow('2.8')} [data-ref-choose]`).click()
     await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    await expect(page.locator('[data-ref-candidate]'), '只有一份实例、已选走一条 ⇒ 只剩一条').toHaveCount(1)
-    await expect(page.locator('[data-ref-candidate="id_1"]'), '同一份实例里的另一条').toHaveCount(1)
+    await expect(page.locator('[data-ref-candidate]'), '只有一份实例、两条内袋 item 都在候选里').toHaveCount(
+      2,
+    )
+    await expect(page.locator('[data-ref-candidate="id_1"]'), '当前目标的兄弟也在').toHaveCount(1)
+    await expect(page.locator('[data-ref-candidate="id_2"]'), '当前目标本身也在').toHaveCount(1)
     const pickerText = await page.locator('[data-ref-picker]').innerText()
     expect(pickerText, '不许把别的实例的内袋串进来').not.toContain('火绒')
     expect(pickerText, '也不许把第 4 件物品的内袋串进来').not.toContain('药囊内衬')

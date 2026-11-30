@@ -33,6 +33,7 @@ import {
 } from './state-codes'
 import { dictionaryValueIssues, integerRangeOf, valueFits } from './state-values'
 import { elementOfPath, pathsOf } from './state-data'
+import { panelIssues } from './panels'
 import { isFieldRef } from './state-refs'
 import { isItemId, refDefinitionIssues, refIdOf, refPointerOf, refValueIssues } from './state-ref-type'
 import { HOLIDAY_GROUPS } from './holidays'
@@ -504,14 +505,14 @@ function chainIssues(card: Card): CardIssue[] {
 }
 
 /**
- * 整卡的问题清单：状态树 + 链的规矩，一条一个 `{ code, path, message, errorCode }`；干净卡 ⇒ `[]`。
- * 保存按钮拿它当「能不能写盘」的判据，`validateCard` 拿它抛第一条 —— 两边不会各判一套。
+ * 整卡的问题清单：状态树 + 链的规矩 + 面板表形状，一条一个 `{ code, path, message, errorCode }`；
+ * 干净卡 ⇒ `[]`。保存按钮拿它当「能不能写盘」的判据，`validateCard` 拿它抛第一条 —— 两边不会各判一套。
  *
  * `initial: false` ⇒ **初始值这一族整块不判**（缺根 / 少路径 / 多键 / 值不符 / 子元素带 initial 都不报）：
  * 存档编辑器改的是卡快照的非初始字段，卡快照里的初始值早就展开成 `save.tree`，存档模式也不显示它。
  */
 export function cardIssues(card: Card, options: { initial?: boolean } = {}): CardIssue[] {
-  return [...stateIssues(card, options.initial !== false), ...chainIssues(card)]
+  return [...stateIssues(card, options.initial !== false), ...chainIssues(card), ...panelIssues(card)]
 }
 
 /**

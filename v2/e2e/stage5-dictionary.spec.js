@@ -357,10 +357,11 @@ test.describe('引用指进字典条目（草案 §5.3 / §7）', () => {
     await expect(refRow, '初始引用指向晨风镇').toContainText('晨风镇')
     await expect(refRow).toContainText('壁炉一直烧着')
 
-    // 换目标：候选里不再出现已选中的 id_1（一个 ref 恰好一个目标）
+    // 换目标：当前目标也继续出现在候选里（阶段 7 补充口径），点另一条换目标
     await page.locator('[data-initial-row="1.3"] [data-ref-choose]').click()
     await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    await expect(page.locator('[data-ref-candidate="id_1"]')).toHaveCount(0)
+    await expect(page.locator('[data-ref-candidate="id_1"]'), '当前目标继续列出来').toHaveCount(1)
+    await expect(page.locator('[data-ref-candidate="id_2"]')).toHaveCount(1)
     await page.locator('[data-ref-candidate="id_2"]').click()
     await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
     await expect(refRow, '选完之后行里显示新的键值与描述').toContainText('镇郊')

@@ -20,6 +20,8 @@ export interface EditorReorderOptions {
   selected: () => string | null
   /** 把选中挪到新 code */
   select: (code: string) => void
+  /** 状态换序后的重挂（面板表要跟着同一张映射表走）；没给就只换状态树 */
+  remap?: (next: Card, mapping: Map<string, string>) => Card
 }
 
 /** 编辑器的拖拽换序：返回左栏状态树 / 右栏提示词两个 `@reorder` 处理器与各自的「能不能落」判据 */
@@ -44,7 +46,7 @@ export function useEditorReorder(options: EditorReorderOptions): {
       throw cause
     }
     const selected = options.selected()
-    options.update(result.card)
+    options.update(options.remap === undefined ? result.card : options.remap(result.card, result.mapping))
     if (selected !== null) options.select(result.mapping.get(selected) ?? selected)
   }
 

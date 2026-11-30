@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /**
- * 对话页（SPEC §5）：故事流 → 输入框 + 发送；流式、可停止、每回合自动存档。
+ * 对话页（SPEC §5）：左面板 / 中对话 / 右面板 三栏；中栏是故事流 → 输入框 + 发送。
  *
- * 三条最要紧的语义：
+ * 左右栏来自卡快照的 `panels`（只读展示，值读 `save.tree`；空表那一侧不占列），
+ * 分隔条调宽（`tg2.settings.playerColumns`）、侧栏高度水填与扁平容器的宽 / 窄形态
+ * 都住在 `composables/usePlayPanels`。中栏这一段的三条语义：
  *   · **跑的一律是 `save.cardSnapshot`**（不是 `tg2.cards` 里那张现卡）——
  *     改卡只影响之后新建的存档，旧存档按它冻结时的那张卡跑（SPEC §9.4）；
  *     模型同理：**优先用这一份存档自己的 `nodeModels`**，没有这一格才回落卡级映射；
@@ -35,12 +37,15 @@
  * 就再也拿不回来了。闸门**不能**挂在 `error` 上：`error` 也装着回合中途的 provider 错误，
  * 那种失败之后故事与输入框必须还在。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
+import PanelBlock from '../components/PanelBlock.vue'
 import StoryView from '../components/StoryView.vue'
 import type { StoryItem } from '../components/types'
 import { asAppError, storage } from '../app-context'
+import { usePlayPanels } from '../composables/usePlayPanels'
+import { usePlayerColumns } from '../composables/usePlayerColumns'
 import { AppError } from '../core/errors'
 import { runTurn } from '../core/engine'
 import { OPENING_PROMPT_ID, validateCard, validateSave } from '../core/schema'
@@ -78,6 +83,42 @@ const debugEnabled = ref(new URLSearchParams(location.search).get('debug') === '
 /** 本轮**还没落盘**的 trace / turnStats：边跑边显示，回合结束就并进 `save.events` */
 const liveEvents = ref<SaveEvent[]>([])
 let controller: AbortController | null = null
+
+// —— 三栏布局：左右面板只读展示（值读 `save.tree`），栏宽住本机设置 ——
+
+/** 页面主体（量栏宽夹取用） */
+const bodyEl = ref<HTMLElement | null>(null)
+/** 左右栏宽与拖拽：默认 300 / 300，左右各最小 180、中栏 ≥480；松手落盘 */
+const {
+  widths,
+  load: loadColumns,
+  startDrag,
+  reclamp,
+} = usePlayerColumns(bodyEl, (cause) => {
+  error.value = cause
+})
+/** 左右面板：显示数据、宽度与高度水填（规则住 composables/usePlayPanels） */
+const {
+  leftBlocks,
+  rightBlocks,
+  sideScroll,
+  panelShrink,
+  panelHeights,
+  registerBlock,
+  registerSide,
+  relayout,
+  disconnect,
+} = usePlayPanels({
+  card: () => save.value?.cardSnapshot ?? null,
+  tree: () => save.value?.tree ?? null,
+  widths,
+})
+
+/** 视口变了：先按新视口夹栏宽，再当场重算高度（下一帧再补一次，等内容 reflow） */
+function onViewportResize(): void {
+  reclamp()
+  relayout()
+}
 
 /** 故事的第一段：「开场」那块公共提示词的正文（空则不放） */
 const openingBody = computed(
@@ -163,10 +204,19 @@ onMounted(() => {
     // 模型映射：这一份存档自己的（`save.nodeModels`）优先；没有这一格就是旧存档，回落卡级那一片
     nodePresets.value = found.nodeModels ?? storage().loadNodeModels()[props.cardId] ?? {}
     if (found.turn > 0) status.value = t('play.status', { turn: found.turn })
+    loadColumns()
+    reclamp()
   } catch (cause) {
     loadFailed.value = true
     error.value = asAppError(cause)
   }
+  window.addEventListener('resize', onViewportResize)
+  relayout()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onViewportResize)
+  disconnect()
 })
 
 function persistSave(next: Save): void {
@@ -350,8 +400,37 @@ function goBack(): void {
 
     <ErrorPanel v-if="error" :error="error" />
 
-    <div v-if="!loadFailed" class="page-body">
-      <div class="play-main">
+    <div v-if="!loadFailed" ref="bodyEl" class="page-body play-body">
+      <section
+        v-if="leftBlocks.length > 0"
+        :ref="(element) => registerSide('left', element)"
+        class="play-side"
+        :class="{ 'side-scroll': sideScroll.left }"
+        :style="{ width: `${widths.left}px` }"
+        data-panel-side-col="left"
+      >
+        <PanelBlock
+          v-for="block in leftBlocks"
+          :key="block.panel.id"
+          :ref="(element) => registerBlock(block.panel.id, element)"
+          :data-panel-block="block.panel.id"
+          :class="{ 'no-shrink': sideScroll.left }"
+          :model="block.model"
+          :shrink="panelShrink[block.panel.id]"
+          :height-px="panelHeights[block.panel.id]"
+        />
+      </section>
+
+      <div
+        v-if="leftBlocks.length > 0"
+        class="splitter"
+        data-player-splitter="left"
+        role="separator"
+        aria-orientation="vertical"
+        @pointerdown="startDrag('left', $event)"
+      ></div>
+
+      <div class="play-main" data-player-center>
         <StoryView
           :items="items"
           :streaming="streaming"
@@ -404,6 +483,35 @@ function goBack(): void {
           <button v-if="running" type="button" data-stop @click="stop">{{ t('play.stop') }}</button>
         </div>
       </div>
+
+      <div
+        v-if="rightBlocks.length > 0"
+        class="splitter"
+        data-player-splitter="right"
+        role="separator"
+        aria-orientation="vertical"
+        @pointerdown="startDrag('right', $event)"
+      ></div>
+
+      <section
+        v-if="rightBlocks.length > 0"
+        :ref="(element) => registerSide('right', element)"
+        class="play-side"
+        :class="{ 'side-scroll': sideScroll.right }"
+        :style="{ width: `${widths.right}px` }"
+        data-panel-side-col="right"
+      >
+        <PanelBlock
+          v-for="block in rightBlocks"
+          :key="block.panel.id"
+          :ref="(element) => registerBlock(block.panel.id, element)"
+          :data-panel-block="block.panel.id"
+          :class="{ 'no-shrink': sideScroll.right }"
+          :model="block.model"
+          :shrink="panelShrink[block.panel.id]"
+          :height-px="panelHeights[block.panel.id]"
+        />
+      </section>
     </div>
 
     <!-- 重发中间行动的清除警告：取消只关它（编辑态保留），确认才截断历史 + 重跑 -->
@@ -457,6 +565,43 @@ function goBack(): void {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* 三栏主体：左右侧栏宽度由本机设置给，中栏恒为余量 */
+.play-body {
+  align-items: stretch;
+}
+
+/* 一侧面板：面板按自然高从上到下排；高度由水填结果定（被夹的块在框内滚） */
+.play-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0 6px;
+  overflow: hidden;
+}
+
+/* 每块都夹到 80 仍放不下 ⇒ 这一侧整体滚 */
+.play-side.side-scroll {
+  overflow-y: auto;
+}
+
+/* 分隔条：拖它改左右栏宽（中栏吸收；中栏下限由脚本夹取） */
+.splitter {
+  flex: 0 0 auto;
+  width: 6px;
+  cursor: col-resize;
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.splitter:hover {
+  background: var(--line);
 }
 
 /* 失败回合的调试卡：虚线框、与故事流同宽；只在调试开着时渲染 */

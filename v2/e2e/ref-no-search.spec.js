@@ -106,8 +106,12 @@ test.describe('引用值层：选择器里没有搜索（§1）', () => {
     ).toHaveCount(0)
     expect(await picker.innerText(), '选择器里不许出现「搜索」字样').not.toContain('搜索')
 
-    // 去掉搜索之后候选照旧列全（2.6 无筛选：短剑 / 银币；已选中的斗篷不再列），并且点得到、写回
-    expect(await candidateIds(page), '候选照旧是没被选中的那两条').toEqual([ID.sword, ID.coin])
+    // 去掉搜索之后候选照旧列全（2.6 无筛选：短剑 / 当前目标斗篷 / 银币），并且点得到、写回
+    expect(await candidateIds(page), '候选是源里全部三条（含当前目标）').toEqual([
+      ID.sword,
+      ID.cloak,
+      ID.coin,
+    ])
     await page.locator(`[data-ref-candidate="${ID.coin}"]`).click()
     await expect(page.locator('[data-ref-picker]'), '选完要收起来').toHaveCount(0)
     await expect(page.locator(`${scope} [data-ref-row]`), '选中即写回来').toContainText('银币')

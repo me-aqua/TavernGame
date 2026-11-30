@@ -20,6 +20,9 @@ const WHERE = {
   'core/statetree.ts': '阶段 2.1 契约 v5 §1–§6（CONTRACT §2.1 尚未补）',
   'core/reorder.ts': '拖拽排序契约（2026-11-29）· 判据层',
   'core/chain-edit.ts': '阶段 6 工作流节点契约 §2–§5（增删 / 换序 / 保存警告）',
+  'core/panels.ts': '阶段 7 显示面板契约 §2–§3 / §6（数据、三态、渲染模型）',
+  'cards.ts': '阶段 7 显示面板契约 §2.6（新卡带空面板表）',
+  'components/ref-support.ts': '阶段 7 补充小项 §8.5（当前选中的引用项继续出现在候选里）',
 }
 
 /**

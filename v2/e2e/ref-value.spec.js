@@ -4,9 +4,11 @@
  * 一个 ref **恰好一个目标**，所以这一份量的是：
  *   · 行里显示投影字段（不是裸 id）；行里没有「添加 / 计数 / 清空」——
  *     `[data-ref-add]` / `[data-ref-count]` / `[data-ref-row-remove]` 一条都不许出现；
- *   · 「更换引用」的选择器只列满足筛选、且**没被选中**的 item（银币不出现、已选中的不出现）；
+ *   · 「更换引用」的选择器列出源里所有满足筛选的 item —— **当前目标也在里面**（阶段 7 补充口径）；
+ *     点当前目标是合法 no-op；`[data-ref-empty]` 只在源真的空 / 筛选后没有 item 时出现；
  *   · **多个引用 = 数组装单引用**：`2.7` 两条 item 各一条引用，删掉 item 就少一条引用；
- *   · 候选为空（源容器里唯一一条已经被选走）⇒ 选择器没有候选 + 一句人话（`[data-ref-empty]`）；
+ *   · 候选为空（源真的空 / 筛选后没有 item）⇒ 选择器没有候选 + 一句人话（`[data-ref-empty]`）；
+ *     源里还有当前目标时不许出现这句（阶段 7 补充口径）；
  *   · **没有 `null` / 没有 `min` / `max`**：ref 元素上没有「零条」这一态，也没有上下限控件；
  *   · 存档编辑器：当前值用**当前数组**现算（不是卡快照），写 `save.tree` 不动卡快照；
  *   · 筛选 = 是：把已选 item 的可手持改成「否」⇒ 保存被拦、点名引用元素；
@@ -103,17 +105,17 @@ test.describe('一个 ref 恰好一个目标（R1）', () => {
     await expect(page.locator(`${scope} [data-ref-choose]`), '换目标的入口要在').toHaveCount(1)
   })
 
-  test('换目标：选择器只列满足筛选、且没被选中的 item；选中写回 id', async ({ page }) => {
+  test('换目标：选择器列出源里所有合法 item（含当前目标）；选别的 item 写回 id', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const scope = initialRow('2.8')
 
     await page.locator(`${scope} [data-ref-choose]`).click()
     await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    expect(await candidateIds(page), '筛选 2.4.3 = 是：斗篷已被选中，只剩短剑').toEqual([ID.sword])
+    expect(await candidateIds(page), '筛选 2.4.3 = 是：短剑 + 当前目标斗篷').toEqual([ID.sword, ID.cloak])
     const pickerText = await page.locator('[data-ref-picker]').innerText()
     expect(pickerText, '银币（可手持 = 否）不出现').not.toContain('银币')
-    expect(pickerText, '已选中的斗篷不再列').not.toContain('斗篷')
+    expect(pickerText, '当前目标斗篷也在候选里').toContain('斗篷')
 
     await page.locator(`[data-ref-candidate="${ID.sword}"]`).click()
     await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
@@ -145,17 +147,20 @@ test.describe('一个 ref 恰好一个目标（R1）', () => {
     expect(await initialOf(page, '2.7'), '剩一条 item、一个目标').toEqual([{ id: 'id_1', '2.7.1': ID.sword }])
   })
 
-  test('候选为空（唯一一条已经被选走）：选择器没有候选，并给一句人话', async ({ page }) => {
+  test('源里只剩当前目标：选择器仍列这一条，且不提示「没有候选」；点同一条是 no-op', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const scope = initialRow('2.11')
 
-    await expect(page.locator(`${scope} [data-ref-empty]`), '没有候选时要给一句人话').toBeVisible()
+    await expect(page.locator(`${scope} [data-ref-empty]`), '源里还有当前目标 ⇒ 不许说没有候选').toHaveCount(
+      0,
+    )
     await page.locator(`${scope} [data-ref-choose]`).click()
-    await expect(page.locator('[data-ref-candidate]'), '源容器 2.10 只剩已被选走的那一条').toHaveCount(0)
-    await expect(page.locator('[data-ref-picker-close]'), '选择器要能关掉').toBeVisible()
-    await page.locator('[data-ref-picker-close]').click()
-    await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
+    await expect(page.locator('[data-ref-candidate]'), '当前目标继续列出来').toHaveCount(1)
+    await expect(page.locator(`[data-ref-candidate="id_1"]`), '就是当前这一条').toHaveCount(1)
+    await page.locator('[data-ref-candidate="id_1"]').click()
+    await expect(page.locator('[data-ref-picker]'), '点同一条也正常收起').toHaveCount(0)
+    await expect(page.locator(`${scope} [data-ref-row]`), '值保持不变').toContainText('甲板')
 
     expect(await save(page)).toBe(0)
     expect(await initialOf(page, '2.11'), '没换目标 ⇒ 值不动').toBe('id_1')
@@ -171,7 +176,8 @@ test.describe('存档编辑器：当前值（R1）', () => {
     await expect(page.locator(`${scope} [data-ref-row]`)).toContainText('短剑')
     await page.locator(`${scope} [data-ref-choose]`).click()
     await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    expect(await candidateIds(page), '候选来自当前数组且过筛选（长弓在；斗篷不在、银币不可手持）').toEqual([
+    expect(await candidateIds(page), '候选来自当前数组且过筛选（短剑 + 长弓；银币不可手持）').toEqual([
+      ID.sword,
       ID.bow,
     ])
     expect(await page.locator('[data-ref-picker]').innerText(), '卡快照里的斗篷不该出现').not.toContain(
@@ -251,7 +257,7 @@ test.describe('ref 带子元素（§5.2）', () => {
     await expect(page.locator(`${own} [data-ref-add]`), '子元素不改变单值形状').toHaveCount(0)
 
     await page.locator(`${own} [data-ref-choose]`).click()
-    expect(await candidateIds(page), '筛选照旧（银币不在；斗篷可选）').toEqual([ID.cloak])
+    expect(await candidateIds(page), '筛选照旧（银币不在；短剑 + 斗篷可选）').toEqual([ID.sword, ID.cloak])
     await page.locator(`[data-ref-candidate="${ID.cloak}"]`).click()
     await expect(page.locator(`${own} [data-ref-row]`)).toContainText('斗篷')
     await expect(page.locator(initialRow('2.9.1')), '换目标不动子元素').toBeVisible()

@@ -77,6 +77,7 @@ export function freshCard(id: string, name: string): Card {
       readsUpstream: [...node.readsUpstream],
     })),
     prompts: [openingBlock()],
+    panels: { left: [], right: [] },
   }
 }
 

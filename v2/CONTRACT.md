@@ -19,9 +19,10 @@ v2/
   tsconfig.json  strict + include src/**/*.ts|vue + stories/**/*.ts + .storybook/**/*.ts
   scripts/check-lines.mjs  v2 文件长度闸（800 行）
   src/  main.ts  router.ts  i18n.ts  env.d.ts
-    core/  storage.ts errors.ts prompt.ts engine.ts schema.ts statetree.ts chain-edit.ts mock.ts tool-definitions.ts (+ provider.ts deadline.ts types.ts)
+    core/  storage.ts errors.ts prompt.ts engine.ts schema.ts statetree.ts chain-edit.ts panels.ts mock.ts tool-definitions.ts (+ provider.ts deadline.ts types.ts)
        statetree 的活按种类分在 state-codes / state-values / state-array / state-data / state-issues（statetree 只留导出面）
        chain-edit 管工作流节点的增删 / 换序 / 保存警告（纯函数，不碰 DOM）
+       panels 管卡上的显示面板表 / 三态勾选 / 状态 code 变化时的重挂 / 纯数据渲染模型（不碰 DOM）
     components/*.vue  pages/ HomePage.vue EditorPage.vue PlayPage.vue SettingsPage.vue  locales/zh-CN.json  data/sample-card.json  styles/*.css
   tests/  vitest（node，被测 src/core/**）  e2e/  Playwright（dist/v2）  stories/ .storybook/  组件故事与巡检
 ```
@@ -52,8 +53,10 @@ v2/
   chain: [{ id, type: 'time' | 'normal' | 'output', name,
             reads: string[], writable: string[], readsUpstream: string[],
             historyTurns: number, retryCount: number, prompt: string }], // 顺序即执行顺序
-  prompts: [{ id, title, body }]
+  prompts: [{ id, title, body }],
+  panels?: { left: DisplayPanel[], right: DisplayPanel[] }  // 可选；缺失 = 两张空表
 }
+// DisplayPanel = { id: 'panel-N', name: string, showNames: boolean, items: string[] }
 ```
 
 - **状态树是扁平的、键是完整 code**（v5）：`state[]` 只是**声明**，值住在存档的 `tree` 里（§2.2）。
@@ -83,6 +86,10 @@ v2/
 
 - 新建卡 `state = [{ code:'0', name:'时间', note:'', type:'time', timeMode:'year-minute', initial:{year:1024,month:1,day:1,hour:8,minute:0}, holidays:{international:false,china:false,traditional:false} }]`，`prompts = [{ id:'opening', title:'开场', body:'' }]`；每张卡都带 `opening`（新建 / 删不掉 / 排第一，标题来自 `card.openingTitle`）。
 - 新增状态元素 / 提示词块不自动进入任何节点的 `reads` / `writable`，作者用眼睛打开。
+- **显示面板**（阶段 7 契约 `.team/leader/2026-12-01/显示面板-契约.md`；`src/core/panels.ts`）：`panels` 是**可选新增字段**（旧卡 / 手写卡缺失 ⇒ 读成 `{ left: [], right: [] }`，不迁移、不报错；新建卡显式带两张空表）。**左右是两个独立列表**（没有 `side` 字段）：各自维护顺序 / 新增 / 删除 / 排序，数组顺序 = 玩家页从上到下；每侧最多 5 块、合计最多 10 块。`DisplayPanel.items` **只存显式 E** 的状态元素 code（`C` 被祖先带出 / 祖先键链、`N` 未选都是现算、不落盘）；面板与 `reads` / `writable` 是两套独立数据。面板 id 是 ASCII `panel-N`（新建取两张表里未用的最小编号），`name` 允许空串（显示时回退「面板」）、不要求全局唯一。`cardIssues` 对 `panels` 做形状校验（必须是 `{ left: DisplayPanel[], right: DisplayPanel[] }`；每项 id 非空且两张表唯一、showNames 布尔、items 是字符串数组且每个 code 都在当前 `state` 里；left / right 各 ≤5、合计 ≤10）⇒ `E_VALIDATION`，保存被拦。
+- **面板三态与祖先键链**（`panelStateOf`）：`E` = 自己的 code 在 `items` 里；`C` = 不在、但**任一祖先元素**（不只数组 / 字典）在 `items` 里；**字典键链**（面板专用）：选中的元素在字典嵌套内部时，从顶层字典到直接父字典的**每一层键元素 `<D>.0` 都显示为 C**（由被选中的后代带出；容器本身仍 `N`；这些键 C 不写进 `items`）。点击矩阵与读写权限一致：`N` / `C` ⇒ `E`（只加自己，不拆祖先），`E` ⇒ 摘自己（还有祖先覆盖 ⇒ `C`，否则 `N`）；没有 `C → N`。有效渲染根（`effectivePanelRoots`）= `items` 里存在的显式 E 去掉被另一个 E 祖先覆盖的项，按 code 数字序。
+- **状态树变化时面板重挂**（`remapPanels`，与 `reads` / `writable` / `refFields` 同一张映射表）：`Map<string, string | undefined>`，键 = 旧 code、值 = 新 code；`undefined` 或**键缺失** ⇒ 从 `items` 移除。换序 / 删元素 / 换类型都在**同一个 `updateCard`** 里算完 ⇒ 一次 `Ctrl+Z` 状态与面板一起回；面板本身不删（`items` 清空后显示「未选择显示内容」）。
+- **面板渲染模型**（`renderPanelModel`，纯数据、编辑器预览与游戏页共用）：标量 = `field` 一行；嵌套容器 / 有孩子的标量 = 每条记录一个 `record` 块；**扁平容器** = `columns`（宽态，每条记录一列、列并排、列内不折行）或 `stacked`（窄态，每条记录一块、块内可折行），由 `options.width` 与模型自带的 `minWidth` 决定（不传宽度 = `columns`）；位于字典嵌套内的根按**祖先键链分组**（`group`，同一记录下的多个选中项合并进同一组）；空数组 / 空字典 = `empty`。值一律是人话字符串：数字 `String`、时间 `formatTime`、引用给投影文字（字典源先键值、再投影字段，不出现裸 id / `[object Object]`）、缺值「—」；`showNames` 只决定渲染层显不显示名字（模型里 `name` 一直在），**字典键值照旧显示、数组一律不显示序号**（模型里不出现 `#n`）。
 - **新增工作流节点**（阶段 6）：只能加**普通节点**（时间 / 输出各恰好一个，由硬约束守），id 取链上未用的最小编号 `node-1`…（新建卡用 `time` / `output` 这两个名字，手写卡的节点 id 只要非空且唯一即可，硬校验不强制这两个名字），默认字段逐字 `{ id:'node-N', type:'normal', name:'新节点', reads:[], writable:[], readsUpstream:[], historyTurns:0, retryCount:0, prompt:'' }`，插在输出节点前一个位置。节点 id 是 `readsUpstream` 的身份：重命名节点不改 id，删节点时该 id 从每个节点的 `readsUpstream` 里清掉。没有类型下拉（`time` / `normal` / `output` 创建后不能互转）。
 - **不做旧卡兼容 / 迁移**：没有 `normalizeCard`；`type:'string'`、`{day,hour}` 时间、缺 `opening`、带 `proof`、`readsUpstream` 是布尔的老卡，`validateCard` 直接报中文 `E_VALIDATION`（链规矩坏了是 `E_CHAIN`），不补字段。
 - `readsUpstream` 是节点 id 数组，只能引用链上排在它前面的节点（自己与下游 ⇒ `E_CHAIN`）；空数组 = 不读上游。
@@ -126,11 +133,12 @@ v2/
 ### 2.4 Settings
 
 ```js
-{ schemaVersion: 1, theme: 'light' | 'dark', editorColumns: { left: number, right: number }, sampleSeeded?: boolean }
-// editorColumns 单位 px，中栏 = 余量；sampleSeeded 是示例卡已种过的一次性标记
+{ schemaVersion: 1, theme: 'light' | 'dark', editorColumns: { left: number, right: number },
+  playerColumns?: { left: number, right: number }, sampleSeeded?: boolean }
+// editorColumns / playerColumns 单位 px（中栏 / 中间栏 = 余量）；sampleSeeded 是示例卡已种过的一次性标记
 ```
 
-默认 `{ schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 } }`。
+默认 `{ schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 } }`；`playerColumns` 在玩家第一次拖游戏页分隔条时写入，缺省 = 左 300 / 右 300（`DEFAULT_PLAYER_COLUMNS`，不在 `DEFAULT_SETTINGS` 里 —— 旧设置读回来不多出这一格）。
 
 ### 2.5 NodeModels（本机映射，不是卡的一部分）
 
@@ -448,9 +456,9 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 ### 8.2 编辑器
 
 - 四区一行排开：`[data-col="left"]` · `[data-workflow-strip]` · `[data-col="middle"]` · `[data-col="right"]`；左 / 右可拖，细条固定 **150px**（实测装得下「序号 + 5 个汉字的节点名 + 读 / ×」一整行、不出现省略号；判据只钉「拖左右栏时宽度不变」），中栏恒为余量。
-- 四个面板标题共用 `.col-title` 同版式（41px = `--control-h` + 13px、`padding: 6px 8px`、1px 实线下边框），各带 `data-panel-title`；加号按钮在标题条外（绝对定位）；中栏标题：节点 / 元素 / 提示词 → `编辑·<name>`，没选 → `编辑`；中栏字段表不自带标题。
+- 四个面板标题共用 `.col-title` 同版式（41px = `--control-h` + 13px、`padding: 6px 8px`、1px 实线下边框），各带 `data-panel-title`；加号按钮在标题条外（绝对定位）；中栏标题：节点 / 元素 / 提示词 → `编辑·<name>`，面板 / 没选 → `编辑`；中栏字段表不自带标题。
 - 分隔条：`[data-splitter="left"]` 在左栏右缘（往右拖 = 左栏变宽），`[data-splitter="right"]` 在右栏左缘（往左拖 = 右栏变宽）；双击恢复默认 280 / 320；夹取左 `[200, 480]`、右 `[240, 560]`，中栏不得小于 320；拖完落盘 `tg2.settings.editorColumns`（整数 px），刷新保留。
-- 选中态互斥：S0 什么都没选 · S1 选中工作流节点 · S2 选中状态元素 · S3 选中公共提示词块；两个 `ref` 互相清空，任一时刻最多一格。
+- 选中态互斥：S0 什么都没选 · S1 选中工作流节点 · S2 选中状态元素 · S3 选中公共提示词块 · S4 选中显示面板；四者互相清空，任一时刻最多一格（选面板 ⇒ 清掉节点 / 元素 / 提示词，左栏进面板勾选模式；选节点 / 元素 / 提示词 ⇒ 清掉面板）。
 - 左栏：S0 只有 `[data-state-code]` + `[data-state-name]`；S1 每行 `[data-eyes="read"]` / `[data-eyes="write"]`（**文字按钮**「读」/「写」，带 `data-on` 与 `data-tri="all|none"`（显示只有开 / 关，没有半态；`C` 态另有 `data-covered-by`、三态视觉用 `data-perm-state`，见下一条），切换当前节点的 `reads` / `writable`），写眼睛只看 `node.writable`、`output` 没有写眼睛；S2 栏顶 `[data-add-state]`（裸 `+`）、每行 `[data-add-child="<code>"]`（第 5 层不渲染、时间没有；引用照旧能加 —— 一个引用恰好一个目标；**数组子树里的字段也有**（含 item 级引用：有孩子时它的自身值就住 `<code>.0`），与普通节点同权）与 `[data-delete-state]`（裸 `×`，时间没有），S2 不出现眼睛。**数组的分量与字段行都有眼睛**：`2.4`（容器）与 `2.4.1` / `2.4.2.1` / `2.4.2.2.1`（字段，含嵌套 / 穿 array 字段）都能点，点了往 `reads` / `writable` 写的是**那条权限引用**（不是值路径）。
 - 状态树 `[data-state-tree]`：每行 `[data-state-item="<code>"]` + `data-depth="<显示层级>"`（普通行 = 可见深度：`0` ⇒ 1、`1.1` ⇒ 2；字典键行 `<D>.0` = 容器的显示层级 + 1，如 `1.1.0` ⇒ 3，缩进也随之多 12px），行内只有 `[data-state-code]` / `[data-state-name]` / 眼睛 / 加子元素 / 删除 —— **初始值与当前值都不显示**（`[data-state-value]` 不存在）；`.0` 永远不单独出行；数组的字段行照常出行（它们是 schema）。
 - **选中行的整棵可见子树一起点亮（2026-11-30）**：后代行（code 前缀 `<选中 code>.`，**含字典的键行 `<D>.0`**）带 `data-subtree="true"`，底色 `color-mix(in srgb, var(--accent) 7%, var(--panel))`，并各带一条子元素 `.subtree-rail`（`aria-hidden`；`position:absolute; left:0; top:-3px; bottom:-3px; width:2px; border-radius:1px; background:var(--accent); pointer-events:none`）—— 竖线 `top/bottom: -3px` 量的是行的**内边距盒**（行的 1px 透明边框 ⇒ 在行边框盒外各伸 2px），正好铺满 4px 行距：相邻两行的线首尾相接，整块读成一个括号。**选中行自己不带 `data-subtree`、也没有 `.subtree-rail`**（仍是 `.selected` 的深底浅字），兄弟与祖先不点亮；选中一变当帧重算（旧标记立刻消失），清空选中 ⇒ 全页没有 `data-subtree` / `.subtree-rail`；没有后代的行不出现额外标记。不占布局、不改点击 / 拖拽行为（伪元素仍归落点插入线 `data-drop-caret`）。`structureLocked`（存档编辑器）同一套视觉。
@@ -463,7 +471,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 
 **一个 ref 恰好一个目标**：ref 没有 `min` / `max`、自身值不会是 `null`，所以关系子元素**永远可写**（不再有「先有目标」这一档）、`[data-ref-field="<字段 code>"]`（checkbox，只列源数组的**直接** `text` / `integer` / `enum` 子字段，勾选顺序 = `refFields` 的顺序；**原生蓝框换成项目自己的方框**：`appearance:none`、18px 见方、1.5px 描边、4px 圆角，选中整块 `var(--active-bg)`、勾 `var(--active-ink)`，键盘聚焦才画 2px `var(--accent)` 外环）、`[data-ref-filter-field]`（select，`value=""` = 不筛选）、`[data-ref-filter-value]`（只在选了筛选字段时存在：enum ⇒ select + 白名单选项、integer ⇒ `type="number"`、text ⇒ `type="text"`）。**没有 `[data-ref-min]` / `[data-ref-max]`**（一个引用恰好一个目标，这两个格子已从卡格式、校验、工具 schema、编辑器删除）。**没有搜索控件**（2026-11-29 补充契约 §1）：引用自与引用值选择器都只给列表 / 层级路径，`[data-ref-source-search]` / `[data-ref-picker-search]` 不存在，文案里也没有「搜索」。换源清空 `refFields` 与 `refFilter`。**没有预览面板**（`[data-ref-preview]` / `[data-preview]` 恒为 0）。
 
-- **引用的值编辑器**（`RefValueEditor.vue`；卡模式住在 `[data-initial-row="<自身值路径>"]` 里，存档模式住在 `[data-current-tree-row="<自身值路径>"]` 里，数组 item 的 `ref` 字段也用它）：**恰好一个目标**：没选时是 `[data-ref-choose]`「选择引用」，有值时是一行 `[data-ref-row="1"]`（行文字只有投影字段的值，**不出现裸 id**）+ 同一颗按钮「更改引用」。**没有「清空」（`[data-ref-row-remove]` 不存在）**：要换目标就选另一条，要删引用就删外层数组那一条 item；也没有多引用行构建器（`[data-ref-add]` / `[data-ref-count]` / `[data-ref-error]` 不存在）。选择器 `[data-ref-picker]`：`[data-ref-candidate="<item 的隐藏 id>"]` 只列满足 `refFilter` 且未被选中的 item（已选中的不渲染）、`[data-ref-picker-close]` 不开火地关掉（**没有搜索框**）。带子元素的 ref：自身值住 `<code>.0`，孩子那几行照旧渲染（目标永远在）。**嵌套源**（`refSource` 是容器里的容器，层数 = `sourceLayersOf` 的长度 ≥ 2）的值是 `{ scope, id }`：值编辑器先画一块 `[data-ref-scope-block]`，逐层选实例 `[data-ref-scope="<层序>"]`（0 = 最外层，由外到内；`value=""` 是「未选」，层名用那一层的容器名，候选是**上一层选中实例里**的 item / entry，文字用那一层的键值（字典）/ 第一个标量字段（数组），**不出现裸 id**）；目标选择器只列选中的那份实例里的 item（`[data-ref-candidate]` 同前），scope 没走满时不开「选择引用」。**换任意一层 ⇒ 更深层与目标一律作废**（scope 只留真的走通的那一截、目标回到「没选」，保存被拦）—— 不许留一个指不到的旧 id 装作还选着。顶层源一个 `[data-ref-scope]` 都不渲染，值仍是**裸 id 字符串**。
+- **中栏 S2 · 引用的值编辑器**（`RefValueEditor.vue`；卡模式住在 `[data-initial-row="<自身值路径>"]` 里，存档模式住在 `[data-current-tree-row="<自身值路径>"]` 里，数组 item 的 `ref` 字段也用它）：**恰好一个目标**：没选时是 `[data-ref-choose]`「选择引用」，有值时是一行 `[data-ref-row="1"]`（行文字只有投影字段的值，**不出现裸 id**）+ 同一颗按钮「更改引用」。**没有「清空」（`[data-ref-row-remove]` 不存在）**：要换目标就选另一条，要删引用就删外层数组那一条 item；也没有多引用行构建器（`[data-ref-add]` / `[data-ref-count]` / `[data-ref-error]` 不存在）。选择器 `[data-ref-picker]`：`[data-ref-candidate="<item 的隐藏 id>"]` 列出满足 `refFilter` 的 item —— **当前目标也继续列在候选里**（不按「已选过」过滤；点同一条 = 合法 no-op：收起选择器、值不变），`[data-ref-picker-close]` 不开火地关掉（**没有搜索框**）；`[data-ref-empty]`（`editor.refNoCandidate`）只在**筛选后真的一个 item 都没有**时出现。带子元素的 ref：自身值住 `<code>.0`，孩子那几行照旧渲染（目标永远在）。**嵌套源**（`refSource` 是容器里的容器，层数 = `sourceLayersOf` 的长度 ≥ 2）的值是 `{ scope, id }`：值编辑器先画一块 `[data-ref-scope-block]`，逐层选实例 `[data-ref-scope="<层序>"]`（0 = 最外层，由外到内；`value=""` 是「未选」，层名用那一层的容器名，候选是**上一层选中实例里**的 item / entry，文字用那一层的键值（字典）/ 第一个标量字段（数组），**不出现裸 id**）；目标选择器只列选中的那份实例里的 item（`[data-ref-candidate]` 同前，**含当前目标**），scope 没走满时不开「选择引用」。**换任意一层 ⇒ 更深层与目标一律作废**（scope 只留真的走通的那一截、目标回到「没选」，保存被拦）—— 不许留一个指不到的旧 id 装作还选着。顶层源一个 `[data-ref-scope]` 都不渲染，值仍是**裸 id 字符串**。
 - **删被引用 item**（引用契约 §8.3，`[data-array-remove]`）：一个引用恰好一个目标 ⇒ 只要有引用依赖这一条（嵌套源还包括 `scope` 链上每一层）就**整笔拒绝**，`[data-delete-error]` 点名受影响的引用元素，item 一个都不动；没有引用依赖 ⇒ 直接删。不再有「先清空引用再删」的确认档。
 - **数组的初始值编辑块**（`ArrayValue.vue`，`[data-initial-block]` 里）：`[data-array="<数组值路径>"]` 是一个数组值（顶层 `2.4`，嵌套字段如 `2.4.3.2`）；每个 item 是 `[data-array-item]` + `data-array-index="<n>"`（**1 基**，删一项后剩下的重排为 1..n；这两个钩子只挂顶层 item 列表，嵌套数组不重复挂）；字段控件 `[data-array-field="<字段 code>"]`、字段中文名 `[data-array-field-name="<字段 code>"]`（显示 `物品` / `数量`，**不显示 code**）、整数格右边的 `[data-array-range]` 小字 `min~max`（`integerRangeOf` 的生效上下限）、`object` 字段块 `[data-array-object="<字段 code>"]`（里面按孩子 code 递归）；**有孩子的标量字段**：自己的输入仍在字段行（`[data-array-field="<code>"]` 读写 `<code>.0` 的裸值），孩子的行紧跟在下面（`[data-array-field-name]` / `[data-array-field="<child code>"]`，递归）；**删除按钮 `[data-array-remove]` 与第一个字段同一行**（卡片直接从第一行开始，没有空白首行；0 字段的坏卡单独一行）；`[data-array-add]` 追加一项（默认值来自 `arrayItemOf`）、`[data-array-remove]` 删掉这一项（**不弹确认**）、`[data-array-empty]` 空数组时可见（`[]` 合法，不是错误态）。编辑只改内存草稿，点 `[data-save-card]` 才写盘；落盘值 = 根元素 `initial['2.4']` 的整份数组（不写 `2.4.0`）。整数字段空输入不写草稿（恢复旧值），合法整数才更新。
 - **当前值块（存档模式）**：当前值**只在选中根元素时**由 `[data-current-tree]` 显示；非根元素（标量 / 数组 / 数组字段）**不渲染**自己的当前值块 —— `[data-current-value]` 与 `[data-current-array]` 一个都不出现（值不在中栏重复）。卡模式没有当前值块。
@@ -473,6 +481,9 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 中栏 S3：`[data-prompt-title]` + `[data-prompt-body]`（textarea）；没选：`[data-empty-middle]`（空壳，不写句子）。
 - `[data-node-preset]`：选项 = `tg2.presets` 全部；当前值 = 这个节点解析出的预设 id（映射没有就是 `presets[0].id`）；改动写 `tg2.nodeModels[cardId][nodeId]`，**不动卡**；一个预设都没有时为空、`aria-disabled="true"`（不另挂提示）。
 - 工作流细条 `[data-workflow-strip]`（阶段 6 契约 §4）：标题行是 `工作流` + 右侧 `[data-node-add]`（新增普通节点，`+`）；每行是**一只大盒子**，与右栏公共提示词块（`PromptList` 的 `.block`）同版式：`1px var(--line)` 边框、8px 圆角、`var(--row-h)` 高（36）、`padding: 3px 6px`、`var(--panel)` 底，行距 4px；选中 = `var(--active-bg)` 深棕底 + `var(--active-ink)` 浅字 + 字重 600。盒子里从左到右是 `[data-node-index]`（**自动序号**：链下标 + 1，显示成 `1 时间`／`2 判定`／`n 输出`，只显示、不写进 `node.name` 也不写进卡）· `[data-node-id="<id>"]`（节点名，点击选中，带 `data-selected`，`flex: 1 1 auto` 吃掉余量）· `[data-read-upstream]`（可能不存在）· `[data-node-remove="<id>"]`（只有所选的那一个是普通节点时才有，**最右**）。行容器带 `data-node-type`（`time|normal|output`）、`data-node-order`（数组下标，`"0"…"n"`）、可拖时 `data-node-drag="<id>"`（输出节点恒无）与拖拽插入线 `data-node-drop-caret="before|after"`。**读 / × 都在名字右边（× 最右）**；读只有排在**所选节点前面**的节点才有（自己与下游没有），点击只翻 `readsUpstream`、不改选中（`stopPropagation`，不触发选中）。**删除**只有 `normal` 能删（`time` / `output` 不渲染、数据层也拒 `E_CHAIN`）：先弹确认 `[data-node-remove-confirm]`（沿用 `[data-confirm]` 的 `[data-confirm-ok]` / `[data-confirm-cancel]`），确认后把该 id 从**每个节点**的 `readsUpstream` 里清掉，选中回退到前一个 `time` / `normal`（没有就 `time`，再没有就 `output`）；`reads` / `writable` 一个字不动。**新增**：id 取链上未用的最小编号 `node-1`…，字段逐字 `{ type:'normal', name:'新节点', reads:[], writable:[], readsUpstream:[], historyTurns:0, retryCount:0, prompt:'' }`，插在输出节点前一个位置并当场选中。**拖拽**只换 `chain` 数组顺序（节点字段一个不动）：时间 / 普通节点任意换序，落点按目标行中线判 `before` / `after`；**输出节点既不是拖源也不是落点**（非法落点没有插入线、`dropEffect='none'`、链不动）；合法性预判用 `canReorderChainNode`（与 `reorderChainNode` 同一份规则）。换序可能让「A 读的上游被甩到 A 后面」⇒ **自动清掉失效的 `readsUpstream`**、不拦拖拽，清掉的条数 >0 时页栏弹一条非阻塞提示 `[data-chain-note]`。存档编辑器结构锁死 ⇒ 细条不渲染 `+` / `×` / 拖拽。
+- **细条下半区 · 两个显示面板列表**（阶段 7 契约 §4.1；`PanelLists.vue`，住在 `[data-workflow-strip]` 里、节点列表下方）：两张独立的表，各一块 `[data-panel-list="left|right"]`，标题是 `左面板` / `右面板` + 该表数量 `[data-panel-count="left|right"]`（**标题不带 `data-panel-title`**，那个钩子仍只属于四个栏标题）+ 自己的 `[data-panel-add="left|right"]`（`+`；该表已有 5 块 ⇒ `disabled`，另一张表不受影响）；最下面一行 `[data-panel-count="total"]` 是两张表的合计。每块面板是一行大框 `[data-panel-id="<id>"]`（与工作流节点行同版式，选中 = 深底浅字 + `data-panel-selected="true"`），行内从左到右是 `[data-panel-index]`（**每表各自 1..n**，只显示、不写进 name）· 名字（空 name 显示「面板」，卡上的 name 原样不动）· `[data-panel-remove="<id>"]`（**每一行都有 ×**，不只所选行；点击先弹 `[data-panel-remove-confirm]`，取消 ⇒ 一块不少，确认 ⇒ 从所在表移除；删的是选中项 ⇒ 同表前一个，没有就后一个，再没有就清空选择）。没有 `←` / `→`；归属只由它在左表还是右表决定。**拖拽**：行带 `[data-panel-drag="<id>"]`，同表换序（落点按中线判 `before` / `after`，`[data-panel-drop-caret]` 2px，落下即清）与跨表换边（目标表满 5 块 ⇒ 没有插入线 / 没有落点、源表不动；目标表空 / 落在列表空白区 = 追加到末尾）；`id` / `name` / `items` 一个字不动。增删 / 换序 / 跨表都只改草稿，一次 `updateCard`（一次 `Ctrl+Z` 可回）。**存档编辑器结构锁死** ⇒ 不渲染 `[data-panel-add]` / `[data-panel-remove]` / `[data-panel-drag]`（行与选中照旧）。
+- **中栏 · 选中面板**（`PanelForm.vue`，`[data-panel-form]`）：`[data-panel-name]`（名字输入框，输入即改草稿）+ `[data-panel-show-names]`（「显示元素名」checkbox）+ `[data-panel-preview]`（实时预览，预览头是 `[data-panel-preview] [data-panel-title]`，空 name 回退「面板」）。**没有左右归属控件**（`[data-panel-form] select` / `[data-panel-side]` 恒为 0），也没有增删 / 改名控件（`[data-panel-add]` / `[data-panel-remove]` / `[data-panel-rename]` 在表单里恒为 0）。预览就是 §2.1 的面板渲染器真实输出，宽度跟着中栏走；值树：**卡编辑器 = `initialTreeOf(card)`，存档编辑器 = 当前 `save.tree`**。
+- **左栏 · 面板勾选模式**（选中面板时）：每行一颗三态按钮 `[data-panel-include="<code>"]`，带 `data-state="N|C|E"`（视觉沿用读写三态的填充：`data-perm-state` 同一档），读写眼睛**整块不渲染**（`[data-eyes]` 为 0）；行点击**只切勾选**（不换中栏表单），勾选按钮本身也 `stopPropagation`。没有选中面板 ⇒ 勾选按钮不存在、状态树照旧（S0 没有眼睛、S1 才有）。退出面板模式（选节点 / 元素 / 提示词）⇒ 勾选消失、眼睛按原来的 S0/S1 规则回来。勾选变化只改所选面板的 `items`（一次 `updateCard`）。
 - **保存警告（阶段 6 契约 §5）**：硬校验清单空之后才看 `saveWarnings(card)` —— **没人读写的状态元素**（覆盖语义与权限同一把尺：容器 code 覆盖全部后代含字典键 `<D>.0`、容器只要任一后代被用也算用到、`<code>.0` 只覆盖自身值、字段引用只覆盖那一列、字典字段引用不覆盖键列、标量父不因孩子被读而算用到）、**没有读的节点**（`reads` 与 `readsUpstream` 都空，`time` / `normal` / `output` 都报，无豁免）、**没有写的节点**（`writable` 空，只有 `output` 豁免）。非空 ⇒ 弹 `[data-save-warning]`（草稿不动、盘上不写），分段 `[data-warning-kind="unused-state|node-no-reads|node-no-writes"]`，条目 `[data-warning-code="<code>"]` / `[data-warning-node="<id>"]`；`[data-warning-cancel]` 只关层，`[data-warning-save]` 走**与原来完全相同**的写盘路径。零警告 ⇒ 直接保存。警告**永远不进** `cardIssues`、**永远不阻止保存**，也不持久化（下次保存重算）；卡模式与存档模式同一套。
 - 右栏 `[data-prompt-list]`：每块 `[data-prompt-block="<id>"]`（点击选中，带 `data-selected`）、`[data-prompt-name]`、`[data-delete-prompt]`（裸 `×`）；`[data-add-prompt]`（裸 `+`，新 id 由创建方生成并当场选中）；选中节点时每块有 `[data-prompt-read][data-prompt-id="<id>"]`（带 `data-on`，切换 `reads`）；没选节点时它不出现；右栏没有输入框。
 - **右栏拖拽换序（2026-11-29）**：可拖的块带 `[data-prompt-drag="<id>"]`；**`opening` 不是拖源**（没有钩子），别的块也**不能被插到它前面**。整个 `prompts` 数组换序、落点按**目标块中线**判 `before` / `after`，**id 与正文一字不动**。卡模式与存档模式都可拖（提示词顺序不是结构）。**被拒（拖 `opening` / 插到它前面 / 自己拖自己 / 目标不存在）⇒ 中文 `E_VALIDATION`、零写入**；合法性预判用 `canReorderPrompt`（与 `reorderPrompt` 同一份规则，供 UI 判 `dragover` / `dropEffect`）。
@@ -484,8 +495,9 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 存档模式 `#/edit-save/:saveId`（同一份 `EditorPage`）：编辑目标是这一份存档的 `cardSnapshot`（深拷贝）与 `save.nodeModels`，写回只替换 `tg2.saves` 那一行、`tg2.cards` 一个字节不动；**结构锁死** —— 没有 `[data-add-state]` / `[data-add-child]` / `[data-delete-state]`（不渲染，不是禁用）、没有节点增删排序（细条不渲染 `[data-node-add]` / `[data-node-remove]` / `[data-node-drag]`，`saveWarnings` 照常适用）、卡名不改，其余字段（名字 / 备注 / 提示词块 / 节点名字 / 节点提示词 / 历史轮数 / 眼睛 / 模型预设）照常可改；**初始值整块不渲染**（存档模式不显示也不判初始值，当前值住在 `save.tree`）。保存时校验**新的快照容得下这一份存档的当前树**（`saveTreeIssues`：每条值路径都还在、值仍合类型与上下限，**不判初始值**），再看 **ref 定义只许放宽**（2026-11-29 补充契约 §4，`refChangeIssues(save.cardSnapshot, draft, save)`）：改 `refSource` / `refFields` / ref 类型 / 子元素 schema ⇒ 拒绝；**移除 `refFilter` 永远允许**，新增或改筛选字段 / 值要当前每一条引用仍满足（ref 没有 `min` / `max`，所以没有「放宽 / 收紧数量」那一族）—— 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**，不写盘、草稿保留；卡模式（活卡）**不并入这份清单**（改活卡只影响新存档）。不兼容 ⇒ 不写盘、草稿保留、错误点名路径；卡模式仍按整卡（含初始值）校验。
 - 存档模式打开时 `save.nodeModels` 缺省先按卡级映射显示，玩家真改了某一格才把整片写进存档（不迁移、不补写）；模型映射不属于卡草稿，所以它**即时写**（卡模式写 `tg2.nodeModels`，存档模式只换 `save.nodeModels`、快照不动）。
 - 控件 / 行高：`--control-h: 28px` 用于 button / input / select / `.icon` / `.chip` / 工作流 `.node`；`--row-h: 36px` 用于 `[data-prompt-block]` / `[data-state-item]` / 首页卡行 / 存档行 / 设置页预设字段行；行内控件仍 28 且垂直居中；多行编辑器不在这一档（行动输入 44 / 节点提示词 120 / 提示词正文 160）。
+- **输入框聚焦样式统一（阶段 7 小项）**：所有单行文本 / 数字输入框共用一条全局规则 —— 默认 `border: 1px solid var(--line-strong)`，聚焦时 `border: 2px solid var(--accent)`（`outline: none`；勾选框不参与）。`box-sizing: border-box` + 单行控件固定 28 ⇒ 加粗的边框吃进去，**聚焦不引起布局跳动**；首页改名输入框 / 节点「调用重试次数」/ 面板名字输入框三处同一条（改名中的行本身不带选中深底，只留输入框的聚焦边框）。
 - 圆角只有 `--radius: 6px`（button 与 `.chip` 共用）；读 / 写 chip 三处（状态树、细条上游、右栏提示词）共用 `.chip`：关着也有底色（`--panel-2`）与边框，开着 = 深底浅字（浅色主题 `--active-bg` #927049 / `--active-ink` #fff、字重 600，深色主题反过来用 `--accent` / `--accent-ink`）、边框 `--accent`；悬停只换边框、不铺底色；高度 `--control-h`；文字「读 / 写」保留；按钮 / chip 里不再有 999px 或 3px 档。
-- 判据：`panel-chrome.spec.js` / `editor-panels.spec.js` / `node-models.spec.js` / `node-name.spec.js` / `controls.spec.js` / `save-editor.spec.js` / `editor-columns.spec.js` / `active-styles.spec.js`。
+- 判据：`panel-chrome.spec.js` / `editor-panels.spec.js` / `node-models.spec.js` / `node-name.spec.js` / `controls.spec.js` / `save-editor.spec.js` / `editor-columns.spec.js` / `active-styles.spec.js` / `panels.spec.js`。
 
 ### 8.3 对话页
 
@@ -493,6 +505,11 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 只按 id 校验目标存档：`#/play/:cardId/:saveId` 用 `loadSaveById()` 打开 —— 盘上别的坏存档不挡；目标自己坏了（或它的 `cardSnapshot` 坏了）照样中文 `E_VALIDATION`；回合结果写回时只替换这一份（`saveSavesLoose()`），盘上别的存档（含坏存档）原样保留。
 - **跑的一律是 `save.cardSnapshot`**（不是 `tg2.cards` 里那张现卡）：改卡只影响之后新建的存档，旧存档按它冻结时的那张卡跑。
 - 故事流：每条 `action` 一个 `[data-line="action"]`，每条 `narration` 一个 `[data-line="narration"]`；**只有 `output` 节点的文本进故事流**（`opening` 是卡上的静态正文，不是引擎事件）。
+- **三栏布局 · 左右显示面板**（阶段 7 契约 §5；`PlayPage.vue` + `PanelBlock` / `PanelNodeView`）：页面主体是 `[data-panel-side-col="left"]` · `[data-player-center]`（中栏，原来那一整列：故事流 / 输入 / 发送 / 停止 / 调试）· `[data-panel-side-col="right"]`，中间各一条 `[data-player-splitter="left|right"]`。左栏渲染 `cardSnapshot.panels.left`、右栏 `panels.right`，**各自按数组顺序从上到下**，每块一个 `[data-panel-block="<id>"]`（标题 `[data-panel-title]` = name，空 name 回退「面板」；内容在 `[data-panel-body]` 里滚）。**某一侧没有面板 ⇒ 那一侧与它的分隔条都不渲染**，中栏直接扩过去（两边都空 = 单栏）；面板是只读展示，不参与状态写入。值一律读 **`save.tree`**（玩家当前状态，不是 `initialTreeOf`），渲染模型与编辑器预览同一个（§2.1 的面板渲染模型）。
+- **左右栏可拖宽**（`usePlayerColumns`）：默认左 300 / 右 300；拖左分隔条往右 = 左栏变宽、拖右分隔条往左 = 右栏变宽，另一侧一个字不动，中栏恒为余量。夹取：左右各最小 **180**，**中栏 ≥480**（视口真的不够时先压侧栏到 180，中栏才可能低于 480）；宽度存 `tg2.settings.playerColumns`（本机设置，不进卡 / 不进存档），松手落盘、刷新保留。拖动过程中实时改宽度（扁平容器的宽 / 窄形态、面板高度夹取都跟着变，不等松手）。
+- **侧栏高度水填**（`[data-panel-body]` 为滚动区）：每侧按自然高从上到下排；总和 ≤ 可用高度 ⇒ 全部自然高；超了 ⇒ **从最高一块开始往下夹**：先把最高压到次高，仍超就把前两块一起压到「总和正好放得下」的高度，以此类推（例：`[300, 200, 100]`、可用 420 ⇒ 160 / 160 / 100）；被夹的块**在面板内部滚动、标题始终可见**；压到所有块等高仍放不下 ⇒ 每块 80px、侧栏整体滚动。窗口 resize / 拖栏宽 / 面板增删 / 内容变化都重算，左右各自独立。实现把水填结果换算成每块的 **flex-shrink 系数**（缩多少由浏览器排版执行，容器一长高就自动回到自然高）；脚本量到自然高之前，首帧由 CSS 默认的 `flex-shrink` 先挡住溢出。
+- **扁平容器的响应式**：宽态每条记录一列、列并排在同一行（列内键值 / 自身值 + 字段同排、`white-space: nowrap`）；整行放不下 ⇒ 每条记录一块、记录纵排，块内正常折行（`[data-panel-layout="columns|stacked"]`、`[data-panel-record]`、`[data-panel-field]` 给判据）；不截断、不横向滚动。切换在拖动过程中实时发生。
+- 判据：`play.spec.js` / `prompt-history.spec.js` / `stream-abort.spec.js` / `errors.spec.js` / `reasoning.spec.js` / `snapshot.spec.js` / `node-tools.spec.js` / `panel-display.spec.js`。
 - 版式：行动与叙事左对齐、同一字号、没有气泡底；每个块之间（含 trace 卡片）`border-top: 1px dashed`。
 - 顶部：`[data-turn]`（**测试钩子**：`textContent` 恰好是回合数，纯阿拉伯数字；**视觉隐藏**，不占页栏位置）、`[data-status]`（**唯一可见的回合显示**：存档 `turn > 0` 时可见，文字同时含 `已保存` 与 `第 N 回合`；`turn === 0` 可以为空）、`[data-back]`。页栏里不许再有第二处可见回合文字（可见的裸回合数字也算）。
 - 发送：`[data-send]` / 回车 ⇒ **立刻**把这一句行动当 `[data-line="action"][data-pending-action]` 挂到故事流末尾（乐观副本，排在本回合 trace 之前）；同一时刻清空输入框、禁用输入、显示 `[data-stop]`、清掉上一回合的流式正文。
@@ -507,7 +524,6 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 开关：右上角 `[data-debug-toggle]`（带 `data-on`），`?debug=1` 只是它的初始状态，点它随时开 / 关；开着 = 深底浅字（`--active-bg` / `--active-ink`）+ 字重 600、边框 `--accent`；加载旧存档后打开开关也要显示历史回合的 trace（读数来自 `save.events`，不是内存里那一回合）。
 - trace 卡片：`[data-trace][data-trace-node="<id>"][data-trace-turn="<n>"]`，内含 `[data-trace-name]` / `[data-trace-type]` / `[data-trace-prompt]`；有思考时 `[data-trace-thinking]`；有工具调用时 `[data-trace-tools]`（每条 `[data-trace-tool]`，带执行结果的那条还有 `[data-trace-tool-result]`）；有正文时 `[data-trace-output]`；脚注 `[data-trace-tokens]` / `[data-trace-tps]` / `[data-trace-ms]` / `[data-trace-preset]`；**空段不画空框**。
 - 合计行：`[data-turn-stats][data-turn-stats-turn="<n>"]`，内含 `[data-turn-stats-turn]` / `[data-turn-stats-tokens]` / `[data-turn-stats-ms]` / `[data-turn-stats-tps]`；没有用量 / 速率时写「没有用量 / 没有速率」，不拿 0 冒充。
-- 判据：`play.spec.js` / `prompt-history.spec.js` / `stream-abort.spec.js` / `errors.spec.js` / `reasoning.spec.js` / `snapshot.spec.js` / `node-tools.spec.js`。
 
 ### 8.4 设置
 
@@ -605,6 +621,11 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 | 非时间元素类型下拉六档（无 time / 无 object）· 键元素只列三档 · 时间行模式选择器                           | `v2/e2e/type-options.spec.js`                                                                                                        |
 | 撤销 / 重做：顶栏顺序 / 无历史禁用 / Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / 新改动清重做 / 保存不清洁 / 脏与提示 | `v2/e2e/undo-redo.spec.js`                                                                                                           |
 | 工作流节点：增删 / id 与默认字段 / 换序（输出固定最后）/ 失效上游自动清理 / 保存警告层                     | `v2/tests/chain-edit.test.js` + `v2/tests/save-warnings.test.js` + `v2/e2e/workflow-nodes.spec.js`                                   |
+| 显示面板数据：卡格式 / 上限 / id / 增删换序 / 跨表 / N·C·E 与祖先键链 / `remapPanels` / 样例卡种子         | `v2/tests/panels.test.js`                                                                                                            |
+| 显示面板渲染模型：标量 / 嵌套 / 扁平宽窄 / 祖先分组 / showNames / 空值 / 纯函数                            | `v2/tests/panel-render.test.js`                                                                                                      |
+| 编辑器面板：双列表 / 增删拖拽 / 表单与预览 / 面板勾选 / 状态联动 / 输入框聚焦统一                          | `v2/e2e/panels.spec.js`                                                                                                              |
+| 游戏页三栏：侧栏 / 拖宽与持久化 / 水填高度 / 扁平响应式 / 中栏回归                                         | `v2/e2e/panel-display.spec.js`                                                                                                       |
+| 引用候选含当前目标：同一条 no-op / 只在筛选后真空时提示                                                    | `v2/e2e/ref-picker.spec.js` + `v2/e2e/ref-value.spec.js`                                                                             |
 | 组件故事 / 像素基线（另两层，不属本文行为判据）                                                            | `npm run v2:stories` / `npm run v2:visual`                                                                                           |
 
 ### 9.5 历史决定
@@ -613,5 +634,5 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 
 ### 9.6 本契约不覆盖
 
-- 组件故事 / 像素基线（`v2:stories` / `v2:visual` 是另外两层）· 导入导出 · 节点类型切换 / 节点复制 / 每节点自定义工具 · **字典 / 键字段 / item 排序拖动 / 每项不同字段 / ref 的写穿与嵌套投影**（已做：数组容器值与整表 / 整列替换、编辑器增删 item 与字段、类型转换、**所有 item 的隐藏 id**、**`ref` 引用类型及其读写 / 删除 / 转换**）· **数组 ⇄ 时间 / 数组 → 结构体 / 数组子树里的对象字段换类型**· **未使用状态元素按语义判断（只看有没有读写覆盖）** · 存档编辑器的结构修改 · 重生成 · 连接测试 · token 费用 · 多语言 · 自定义主题色 · 显示面板。
+- 组件故事 / 像素基线（`v2:stories` / `v2:visual` 是另外两层）· 导入导出 · 节点类型切换 / 节点复制 / 每节点自定义工具 · **字典 / 键字段 / item 排序拖动 / 每项不同字段 / ref 的写穿与嵌套投影**（已做：数组容器值与整表 / 整列替换、编辑器增删 item 与字段、类型转换、**所有 item 的隐藏 id**、**`ref` 引用类型及其读写 / 删除 / 转换**）· **数组 ⇄ 时间 / 数组 → 结构体 / 数组子树里的对象字段换类型**· **未使用状态元素按语义判断（只看有没有读写覆盖）** · 存档编辑器的结构修改 · 重生成 · 连接测试 · token 费用 · 多语言 · 自定义主题色 · **显示面板的自定义模板 / 任意布局 DSL / 每面板 CSS · 面板内条目手工排序 / 筛选 / 搜索 · 图表 / 图片 / 富文本 · 首页与存档列表的面板展示 · 面板级权限**（已做：卡上的左右面板表、三态勾选、渲染模型、编辑器列表 / 表单 / 预览、游戏页三栏与高度水填）。
 - 线上 `/v2/` 可打开、旧站根路径仍可用：人工 + 发布流程，不属本文行为判据。

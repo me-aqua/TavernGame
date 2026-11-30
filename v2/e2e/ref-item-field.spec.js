@@ -65,17 +65,17 @@ test('item 里的 ref（2.6.1 来源）：投影成一页、恰好一个目标�
     '没有 min / max',
   ).toHaveCount(0)
 
-  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿 / 受伤），不是 2.4 背包；当前目标不列（换目标用）
+  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿 / 受伤），不是 2.4 背包；当前目标也在候选里
   await page.locator(`${scope} [data-ref-choose]`).click()
   await expect(page.locator('[data-ref-picker]')).toBeVisible()
   const ids = await page
     .locator('[data-ref-candidate]:not([disabled])')
     .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-ref-candidate')))
-  expect(ids, '候选来自 1.4（另外两条：潮湿 / 受伤）').toEqual(['id_2', 'id_3'])
+  expect(ids, '候选来自 1.4（当前目标微醺 + 潮湿 / 受伤）').toEqual(['id_1', 'id_2', 'id_3'])
   const pickerText = await page.locator('[data-ref-picker]').innerText()
   expect(pickerText, '候选显示 1.4 的投影字段').toContain('潮湿')
   expect(pickerText, '第三条也在').toContain('受伤')
-  expect(pickerText, '已选中的微醺不再列').not.toContain('微醺')
+  expect(pickerText, '当前目标微醺也在候选里').toContain('微醺')
   expect(pickerText, '不许把 2.4 背包的物品列进来').not.toContain('短剑')
 
   // ④ 选一条 ⇒ 写回这一格

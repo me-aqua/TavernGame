@@ -135,6 +135,21 @@ textarea {
   resize: vertical;
 }
 
+/*
+ * 输入控件的聚焦视觉只有一条：未聚焦 1px `--line-strong`，聚焦 2px `--accent` 边框。
+ * `box-sizing: border-box` + 单行控件固定 28 ⇒ 加粗的边框吃进去、外框尺寸不变（不抖布局）。
+ * 重命名 / 节点重试次数 / 面板名字三处共用这一条；勾选框不参与（它不是单行文本框）。
+ */
+input:not([type='checkbox']):not([type='radio']):focus,
+input:not([type='checkbox']):not([type='radio']):focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  outline: none;
+  border: 2px solid var(--accent);
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

@@ -128,19 +128,12 @@ export function passesFilter(item: Record<string, unknown>, filter: StateElement
   return item[filter.field] === filter.value
 }
 
-/** 源数组里能当候选的 item：有隐藏 id、满足筛选、不在 `taken` 里 */
-export function candidatesOf(
-  element: StateElement,
-  items: unknown,
-  taken: string[],
-): Record<string, unknown>[] {
+/** 源数组里能当候选的 item：有隐藏 id、满足筛选（**不排除当前目标**：它继续列在候选里） */
+export function candidatesOf(element: StateElement, items: unknown): Record<string, unknown>[] {
   if (!Array.isArray(items)) return []
   return items.filter(
     (item): item is Record<string, unknown> =>
-      isRecord(item) &&
-      isItemId(item.id) &&
-      !taken.includes(item.id) &&
-      passesFilter(item, element.refFilter),
+      isRecord(item) && isItemId(item.id) && passesFilter(item, element.refFilter),
   )
 }
 

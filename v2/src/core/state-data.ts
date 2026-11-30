@@ -190,6 +190,17 @@ export function addChild(card: Card, code: string): Card {
 }
 
 /**
+ * 删一个元素（连同子树）并返回**全量**映射（面板表要跟着重挂）：键 = 删之前的每个状态元素 code，
+ * 值 = 它的新 code（被删的给 `undefined`）。
+ */
+export function removeNodeWithMapping(
+  card: Card,
+  code: string,
+): { card: Card; mapping: Map<string, string | undefined> } {
+  return removeNodePlan(card, code)
+}
+
+/**
  * 删一个元素：自身值 + 整棵子树一起走；同层兄弟按顺序重排为 `1..n`（`.0` 自身值不动），
  * 链上的 `reads` / `writable` 跟着映射；**每个根元素的初始值表也按同一张映射表搬** ——
  * 被删子树的键整批消失、重排的兄弟（含 `<code>.0`）改名、删光孩子的标量把 `parent.0` 搬回 `parent`。
@@ -197,6 +208,11 @@ export function addChild(card: Card, code: string): Card {
  * 时间元素与字典的**键元素**删不得（`E_VALIDATION`）。
  */
 export function removeNode(card: Card, code: string): Card {
+  return removeNodePlan(card, code).card
+}
+
+/** `removeNode` 的实现：算完新卡之后顺手把「旧 code → 新 code」的全量映射交出去 */
+function removeNodePlan(card: Card, code: string): { card: Card; mapping: Map<string, string | undefined> } {
   const element = elementAt(card.state, code)
   if (element.type === 'time') throw invalid(t('error.timeNotRemovable'), { code })
   if (isDictionaryKeyElement(card.state, element)) {
@@ -341,7 +357,14 @@ export function removeNode(card: Card, code: string): Card {
     }
   })
 
-  return { ...card, state: remappedState, chain }
+  // 面板表要的不是「谁被改名」，而是**旧 code → 新 code 的全量映射**（没动的给恒等项）
+  const full = new Map<string, string | undefined>()
+  for (const old of card.state) {
+    const mapped = mapCode(old.code)
+    full.set(old.code, mapped === undefined ? undefined : mapped)
+  }
+
+  return { card: { ...card, state: remappedState, chain }, mapping: full }
 }
 
 /**

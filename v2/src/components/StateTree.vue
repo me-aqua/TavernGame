@@ -73,6 +73,8 @@ const props = defineProps<{
   structureLocked?: boolean
   /** `dragover` 的「这次能不能落」：与 drop 走同一份 core 规则；没有 ⇒ 一律 no-drop */
   canReorder?: (source: string, target: string, placement: 'before' | 'after') => boolean
+  /** 面板勾选模式：给了函数就画三态勾选、藏起读写眼睛；行点击只切换勾选 */
+  panelState?: ((code: string) => 'N' | 'C' | 'E') | null
 }>()
 
 const emit = defineEmits<{
@@ -82,6 +84,7 @@ const emit = defineEmits<{
   'add-child': [code: string]
   'toggle-read': [code: string, tri: 'all' | 'none']
   'toggle-write': [code: string, tri: 'all' | 'none']
+  'toggle-include': [code: string]
   reorder: [source: string, target: string, placement: 'before' | 'after']
 }>()
 
@@ -404,6 +407,39 @@ function toggleWrite(code: string): void {
   if (writeDerivedOnly(code)) return
   emit('toggle-write', code, triOf('write', code))
 }
+
+/** 现在是不是面板勾选模式（选中面板时左栏换成三态勾选） */
+const inPanelMode = computed(() => props.panelState != null)
+
+/** 这一格在面板里的三态（不在面板模式 ⇒ N） */
+function panelTriOf(code: string): 'N' | 'C' | 'E' {
+  return props.panelState?.(code) ?? 'N'
+}
+
+/** 面板勾选按钮的文字：三态各一个短标签（填充视觉沿用权限按钮那三档） */
+function includeLabel(code: string): string {
+  const state = panelTriOf(code)
+  if (state === 'E') return t('editor.panelIncludeE')
+  if (state === 'C') return t('editor.panelIncludeC')
+  return t('editor.panelIncludeN')
+}
+
+/** 面板勾选按钮的 title：点一下会怎样（E ⇒ 取消显式勾选；C ⇒ 改成显式；N ⇒ 勾上） */
+function includeTitle(code: string): string {
+  const state = panelTriOf(code)
+  if (state === 'E') return t('editor.panelIncludeOn')
+  if (state === 'C') return t('editor.panelIncludeCovered')
+  return t('editor.panelInclude')
+}
+
+/** 点一行：面板模式下只切勾选（不换中栏表单），否则选中这一格 */
+function onRowClick(code: string): void {
+  if (inPanelMode.value) {
+    emit('toggle-include', code)
+    return
+  }
+  emit('select', code)
+}
 </script>
 
 <template>
@@ -439,7 +475,7 @@ function toggleWrite(code: string): void {
         :data-drop-caret="caret !== null && caret.code === element.code ? caret.placement : undefined"
         :draggable="draggableOf(element.code) ? true : undefined"
         :style="{ marginLeft: `${(displayDepth(element.code) - 1) * 12}px` }"
-        @click="$emit('select', element.code)"
+        @click="onRowClick(element.code)"
         @dragstart="onDragStart(element.code, $event)"
         @dragover="onDragOver(element.code, $event)"
         @dragleave="onDragLeave(element.code, $event)"
@@ -449,7 +485,20 @@ function toggleWrite(code: string): void {
         <span v-if="inSelectedSubtree(element.code)" class="subtree-rail" aria-hidden="true" />
         <span class="state-code" data-state-code>{{ element.code }}</span>
         <span class="state-name ellipsis" data-state-name>{{ element.name }}</span>
-        <template v-if="node">
+        <!-- 面板勾选模式：三态按钮（N / C / E），填充沿用权限按钮那三档 -->
+        <button
+          v-if="inPanelMode"
+          type="button"
+          class="chip"
+          :data-panel-include="element.code"
+          :data-state="panelTriOf(element.code)"
+          :data-perm-state="panelTriOf(element.code)"
+          :title="includeTitle(element.code)"
+          @click.stop="emit('toggle-include', element.code)"
+        >
+          {{ includeLabel(element.code) }}
+        </button>
+        <template v-if="node && !inPanelMode">
           <button
             type="button"
             class="chip"

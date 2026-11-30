@@ -147,6 +147,26 @@ export interface PromptBlock {
   body: string
 }
 
+/** 面板归属：左表还是右表（由它在哪张列表面决定，没有 `side` 字段） */
+export type PanelList = 'left' | 'right'
+
+/**
+ * 一块显示面板（阶段 7 契约 §2.1）：`items` **只存显式 E** 的状态元素 code；
+ * C（被祖先带出 / 祖先键链）与 N 都是现算的，不落盘。
+ */
+export interface DisplayPanel {
+  id: string
+  name: string
+  showNames: boolean
+  items: string[]
+}
+
+/** 卡上的两张面板表：数组顺序 = 玩家页从上到下 */
+export interface PanelTables {
+  left: DisplayPanel[]
+  right: DisplayPanel[]
+}
+
 export interface Card {
   schemaVersion: 1
   id: string
@@ -154,6 +174,8 @@ export interface Card {
   state: StateElement[]
   chain: ChainNode[]
   prompts: PromptBlock[]
+  /** 可选：旧卡 / 手写卡缺失 ⇒ 读成两张空表（不迁移、不报错） */
+  panels?: PanelTables
 }
 
 /**
@@ -252,6 +274,8 @@ export interface Settings {
   schemaVersion: 1
   theme: 'light' | 'dark'
   editorColumns: { left: number; right: number }
+  /** 游戏页左右面板的栏宽（px，本机设置，不进卡 / 不进存档） */
+  playerColumns?: { left: number; right: number }
 }
 
 /** `tg2.nodeModels`：`{ [cardId]: { [nodeId]: presetId } }` */
