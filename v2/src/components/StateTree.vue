@@ -4,7 +4,7 @@
  *
  * 一条铁律：**隐式的 `.0` 不单独出行** —— 它是节点自身值的保留槽，属于父行那一行。
  * 唯一的例外是**字典的键元素** `<D>.0`：它是 `state[]` 里的一条真实元素（schema-only），
- * 在左栏按普通行显示（`data-dictionary-key`），只是**不能拖、不能删、不能加孩子**。
+ * 在左栏按普通行显示（`data-dictionary-key`），只是**不能拖、不能删、不能加孩子、也不是落点**。
  * 它画在容器**下一层**（`displayDepth`），与条目里其它模板字段的缩进一致。
  * 行里只有 **编号 / 名字 / 读 / 写 / 加子元素 / 删除**：初始值与当前值不在这里显示
  * （初始值在中栏下半部分改，当前值在存档编辑器里看）。
@@ -151,14 +151,31 @@ function placementOf(event: DragEvent): 'before' | 'after' {
 }
 
 /**
+ * 这一行是不是住在某个**字典**里（祖先链上有一个 `type === 'dictionary'` 的元素）。
+ * 字典的模板字段有可见后代时，落点只认「最后一条可见后代」的下半（见 `resolveDrop`）。
+ */
+function insideDictionary(code: string): boolean {
+  for (let ancestor = parentOfCode(code); ancestor !== undefined; ancestor = parentOfCode(ancestor)) {
+    if (props.elements.find((element) => element.code === ancestor)?.type === 'dictionary') return true
+  }
+  return false
+}
+
+/**
  * 把「鼠标悬停在哪一行」解析成**真正的落点**：
- *   · core 直接说 `(source, target, placement)` 合法 ⇒ 就用目标行自己；
+ *   · core 直接说 `(source, target, placement)` 合法 ⇒ 就用目标行自己 —— **键行 `<D>.0` 例外**
+ *     （它只是键 schema 的一行，不在模板字段的顺序里，永远不是落点）；
+ *   · **字典里的模板字段有可见后代时不认这一行自己的下半**（子树还往下伸，落在这里会把
+ *     「行之后」与「子树之后」混成同一件事）⇒ `after` 只走下面那条祖先上卷；
  *   · 否则只有 `after` 才有上卷：沿 target 的祖先找**最近的 A**，要求 `(source, A, 'after')` 合法
  *     **且 target 是 A 的最后一条可见后代**（挂 A 的 after = 落在整棵 A 子树之后）⇒ 落点换成 A，
  *     插入线仍画在 target 这一行；
  *   · 都没有 ⇒ `null`（no-drop）。
  * 例：根 `1` 悬停 `2.6.2`（`2` 的最后一条后代）下半 ⇒ 落点 `2` after、线在 `2.6.2`；
- * `2.3` 悬停 `2.4.2` 下半 ⇒ 落点 `2.4` after、线在 `2.4.2`；`2.1` 不是 `2` 的最后一条后代 ⇒ no-drop。
+ * `2.3` 悬停 `2.4.2` 下半 ⇒ 落点 `2.4` after、线在 `2.4.2`；`2.1` 不是 `2` 的最后一条后代 ⇒ no-drop；
+ * 字典 `1.1.1` 里的 `1.1.1.2` 悬停它自己的下半 ⇒ no-drop，悬停它最后一条后代 `1.1.1.2.1` 下半
+ * ⇒ 落点 `1.1.1.2` after、线在 `1.1.1.2.1`；键行 `<D>.0` 的上半 / 下半都不是落点 ——
+ * 要插到模板字段最前面，落在第一条模板字段（`<D>.1`）的**上半**。
  */
 function resolveDrop(
   source: string,
@@ -166,7 +183,9 @@ function resolveDrop(
   placement: 'before' | 'after',
 ): { target: string; placement: 'before' | 'after'; caret: string } | null {
   const can = props.canReorder
-  if (can?.(source, target, placement) === true) {
+  const wholeSubtreeOnly =
+    placement === 'after' && insideDictionary(target) && caretRowOf(target, 'after') !== target
+  if (!wholeSubtreeOnly && !isKeyElement(target) && can?.(source, target, placement) === true) {
     return { target, placement, caret: caretRowOf(target, placement) }
   }
   if (placement !== 'after') return null

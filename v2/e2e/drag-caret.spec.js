@@ -13,9 +13,10 @@
  * 免得「拖拽根本没动」也把「线没了」判成绿。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, MOCK_PRESET, route } from './support/app.js'
+import { boot, KEYS, MOCK_PRESET, readStorage, route } from './support/app.js'
 import { DRAG_CARD_ID, dragCard, dragContainerCard } from './support/drag-card.js'
 import { dropDrag, endDrag, hoverDrag, startDrag } from './support/drag-gestures.js'
+import { stage5Card } from '../tests/support/dict-fixtures.js'
 
 const CARD_ID = DRAG_CARD_ID
 
@@ -45,6 +46,21 @@ async function openContainerEditor(page) {
   return card
 }
 
+/**
+ * 开字典卡（样例卡 `1.1 区域` → `1.1.1 地点` → 两个模板字段
+ * `1.1.1.1 描述` / `1.1.1.2 场景`；`1.1.1.2` 自己是字典，带 `1.1.1.2.0` 键 + `1.1.1.2.1 描述`）。
+ */
+async function openDictEditor(page) {
+  const card = stage5Card()
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.edit(card.id),
+  })
+  await expect(page.locator('[data-page="editor"]')).toBeVisible()
+  await expect(page.locator('[data-state-tree]')).toBeVisible()
+  return card
+}
+
 /** 左栏当前行清单：`[code, name]` 按 DOM 顺序（名字是夹具里的 ASCII 记号） */
 async function stateRows(page) {
   return page
@@ -62,6 +78,24 @@ async function promptIds(page) {
   return page
     .locator('[data-prompt-block]')
     .evaluateAll((blocks) => blocks.map((item) => item.getAttribute('data-prompt-block')))
+}
+
+/** 某一棵子树的行（根行 + 全部后代，按 DOM 顺序） */
+function rowsUnder(rows, root) {
+  return rows.filter(([code]) => code === root || code.startsWith(`${root}.`))
+}
+
+/** 点保存并断言没有被拦下来（成功提示出现、错误清单为空） */
+async function saveCard(page) {
+  await page.locator('[data-save-card]').click()
+  await expect(page.locator('[data-save-ok]')).toBeVisible({ timeout: 5_000 })
+  await expect(page.locator('[data-save-error]')).toHaveCount(0)
+}
+
+/** 盘上这一张卡（保存后读） */
+async function storedCard(page, id) {
+  const cards = await readStorage(page, KEYS.cards)
+  return cards.find((item) => item.id === id)
 }
 
 /** 读落点光标：属性 + 目标那一行 / 块的两个伪元素（插入线画在 `::before` / `::after` 上） */
@@ -322,5 +356,87 @@ test.describe('落点插入线 · 容器之后与祖先边界（exact model）',
     await expectCaret(page, row('2.1'), 'after')
     await endDrag(page)
     await expectNoCaret(page, '收尾要收线')
+  })
+})
+
+test.describe('落点插入线 · 字典容器行（收紧：dictionary-scoped）', () => {
+  test('字典容器行 `1.1.1.2` 的下半不是落点：无线、落下不换序；键行 `1.1.1.0` 也不是落点，且没有 + / ×', async ({
+    page,
+  }) => {
+    await openDictEditor(page)
+    const rows = await stateRows(page)
+
+    // 拖 `1.1.1.1 描述`（`1.1.1` 的模板字段），悬停同层模板字段 `1.1.1.2 场景` 的下半：
+    // 它是字典、带后代 ⇒ 这一行自己不能当落点（必须先落到末子 `1.1.1.2.1`）
+    await startDrag(page, row('1.1.1.1'))
+    await hoverDrag(page, row('1.1.1.2'), 'after')
+    await expectNoCaret(page, '字典容器行的下半不能画线（容器行自己不是落点）')
+    await dropDrag(page, row('1.1.1.2'), 'after')
+    await expectNoCaret(page, '落下之后不能留着插入线')
+    await expect.poll(() => stateRows(page), '字典容器行下半落下不能换序').toEqual(rows)
+
+    // 键行 `<D>.0` 不是落点：这里用**与源同父**的键行 `1.1.1.0 地点名`
+    // （`1.1.1.2.0` 是内层字典 `1.1.1.2` 的键，跟源跨父，本身就不合法，测不到 key 规则）。
+    // 源换成 `1.1.1.2 场景`（字典、带后代）：落键行 after 若不被拒，会把它插到模板字段最前。
+    const keyRow = page.locator(row('1.1.1.0'))
+    await expect(keyRow.locator('[data-add-child]'), '键行不能有 +').toHaveCount(0)
+    await expect(keyRow.locator('[data-delete-state]'), '键行不能有 ×').toHaveCount(0)
+
+    await startDrag(page, row('1.1.1.2'))
+    for (const place of ['before', 'after']) {
+      await hoverDrag(page, row('1.1.1.0'), place)
+      await expectNoCaret(page, `键行 1.1.1.0 的 ${place} 不是落点`)
+    }
+    await dropDrag(page, row('1.1.1.0'), 'after')
+    await expect.poll(() => stateRows(page), '键行落下不能换序').toEqual(rows)
+  })
+
+  test('字典容器行的末子 `1.1.1.2.1` 下半：一条 after 线；落下后 `1.1.1.1` 移到整棵 `1.1.1.2` 之后（code / 值按映射）', async ({
+    page,
+  }) => {
+    const card = await openDictEditor(page)
+
+    await startDrag(page, row('1.1.1.1'))
+    await hoverDrag(page, row('1.1.1.2.1'), 'after')
+    await expectCaret(page, row('1.1.1.2.1'), 'after')
+    await dropDrag(page, row('1.1.1.2.1'), 'after')
+    await expectNoCaret(page, '落下之后不能留着插入线')
+
+    // 末子 `.2.1` 的 after = 整棵 `1.1.1.2` 子树之后：old `.2 场景` 拿 `.1`、它的两个字段拿 `.1.0 / .1.1`；
+    // old `.1 描述` 拿 `.2`
+    await expect
+      .poll(async () => rowsUnder(await stateRows(page), '1.1.1'), {
+        message: '被拖的 1.1.1.1 应该落到整棵 1.1.1.2 之后',
+      })
+      .toEqual([
+        ['1.1.1', '地点'],
+        ['1.1.1.0', '地点名'],
+        ['1.1.1.1', '场景'],
+        ['1.1.1.1.0', '场景名'],
+        ['1.1.1.1.1', '描述'],
+        ['1.1.1.2', '描述'],
+      ])
+
+    await saveCard(page)
+    const saved = await storedCard(page, card.id)
+    const table = saved.state.find((item) => item.code === '1').initial['1.1']
+    const chenfeng = table.find((entry) => entry['1.1.0'] === '晨风镇')
+    const first = chenfeng['1.1.1'][0]
+    expect(first['1.1.1.2'], '旧的 1.1.1.1 描述移到 1.1.1.2').toBe('壁炉一直烧着，木地板有点潮。')
+    expect(first['1.1.1.1'], '旧的 1.1.1.2 场景列表移到 1.1.1.1，条目里的字段键跟着改名').toEqual([
+      { id: 'id_1', '1.1.1.1.0': '旅店大堂', '1.1.1.1.1': '几张旧桌子，靠门那张空着。' },
+      { id: 'id_2', '1.1.1.1.0': '二楼客房', '1.1.1.1.1': '走廊尽头那间，窗子关不严。' },
+    ])
+    const second = chenfeng['1.1.1'][1]
+    expect(second['1.1.1.2']).toBe('炉火旺，墙上挂满旧铁器。')
+    expect(second['1.1.1.1']).toEqual([
+      { id: 'id_1', '1.1.1.1.0': '铺面', '1.1.1.1.1': '铁砧边堆着待修的犁头。' },
+    ])
+    const zhenjiao = table.find((entry) => entry['1.1.0'] === '镇郊')
+    const third = zhenjiao['1.1.1'][0]
+    expect(third['1.1.1.2']).toBe('树很密，下午也像傍晚。')
+    expect(third['1.1.1.1']).toEqual([
+      { id: 'id_1', '1.1.1.1.0': '林间空地', '1.1.1.1.1': '地上有旧火堆的痕迹。' },
+    ])
   })
 })
