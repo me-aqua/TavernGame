@@ -157,6 +157,40 @@ describe('字典 · 键元素（D2）', () => {
   })
 })
 
+describe('字典 · 删模板字段（重排：键元素 .0 不动）', () => {
+  it('删 <D>.1：键元素留在 .0，其余模板字段从 .1 起重排，卡仍合法', async () => {
+    const { removeNode, childrenOf, elementAt, cardIssues } = await loadState()
+    const next = removeNode(stage5Card(), '3.1')
+
+    expect(
+      childrenOf(next.state, '3').map((item) => item.code),
+      '键元素仍是 3.0，其余模板字段从 .1 起重排',
+    ).toEqual(['3.0', '3.1', '3.2', '3.3', '3.4'])
+    expect(elementAt(next.state, '3.0'), '键元素一个字节都不该动').toMatchObject({
+      code: '3.0',
+      name: '角色名',
+      type: 'text',
+    })
+    expect(elementAt(next.state, '3.1'), '原 3.2 年龄前移成 3.1').toMatchObject({ name: '年龄' })
+    expect(
+      next.state.some((item) => item.code === '3.5'),
+      '末位模板字段跟着重排（旧 3.5 不该还留着）',
+    ).toBe(false)
+
+    const entries = treeOf(next)['3']
+    // 键集合按字典序（`.sort()`）：`3.0` … `3.4` 排在 `id` 之前
+    const template = ['3.0', '3.1', '3.2', '3.3', '3.4', 'id']
+    for (const entry of entries) {
+      expect(Object.keys(entry).sort(), '条目键集合跟着模板一起重排').toEqual(template)
+    }
+    expect(
+      entries.map((entry) => entry['3.1']),
+      '原 3.2 的值挪到 3.1（值也跟着模板走）',
+    ).toEqual([26, 40])
+    expect(cardIssues(next), '删完之后必须仍是合法卡（字典不能没有键元素）').toEqual([])
+  })
+})
+
 /** 把 `1.1.0` 换成别的类型（`1.1.0` 上的旧类型字段要清掉，避免残留 `values` 干扰） */
 function withKeyType(card, type) {
   return {

@@ -13,7 +13,14 @@
  */
 import { describe, expect, it } from 'vitest'
 import { nodeOf, saveOf, treeOf } from './support/stage5-ref-fixtures.js'
-import { roles, stage5Card, stateLineOf, statePayloadOf } from './support/dict-fixtures.js'
+import {
+  regions,
+  roles,
+  stage5Card,
+  stateLineOf,
+  statePayloadOf,
+  withTableValue,
+} from './support/dict-fixtures.js'
 import { writeWith } from './support/dict-write-helpers.js'
 import { loadModule } from './support/load.js'
 
@@ -88,10 +95,31 @@ describe('D12.1 – D12.3 · 字典在状态段里的形状', () => {
     const regions = parseArray(payload, '1.1 区域')
     expect(regions.map((region) => region['区域名'])).toEqual(['晨风镇', '镇郊'])
     const [town] = regions
-    expect(town['地点'], '区域条目里是它自己的地点字典').toHaveLength(2)
-    expect(town['地点'].map((place) => place['地点名'])).toEqual(['醉猫旅店', '萨伦铁匠铺'])
-    expect(town['地点'][0]['场景'].map((scene) => scene['场景名'])).toEqual(['旅店大堂', '二楼客房'])
-    expect(town['地点'][0]['场景'][0].id, '嵌套条目也带 id').toBe('id_1')
+    const places = town['地点']
+    expect(places, '区域条目里是它自己的地点字典').toHaveLength(2)
+    expect(
+      places.map((place) => place['地点名']),
+      '投影按键升序（萨 U+8428 < 醉 U+9189）',
+    ).toEqual(['萨伦铁匠铺', '醉猫旅店'])
+    const tavern = places.find((place) => place['地点名'] === '醉猫旅店')
+    expect(
+      tavern['场景'].map((scene) => scene['场景名']),
+      '嵌套字典同样按键升序（二 U+4E8C < 旅 U+65C5）',
+    ).toEqual(['二楼客房', '旅店大堂'])
+    expect(tavern['场景'][0].id, '嵌套条目也带 id').toBe('id_2')
+  })
+
+  it('乱序存储的字典：投影仍按键升序（顺序不是存储顺序）', async () => {
+    const card = withTableValue(stage5Card(), '1.1', [...regions()].reverse())
+    expect(
+      treeOf(card)['1.1'].map((entry) => entry['1.1.0']),
+      '夹具前提：存储顺序是 [镇郊, 晨风镇]',
+    ).toEqual(['镇郊', '晨风镇'])
+    const { payload } = await payloadOf(card, '1.1')
+    expect(
+      parseArray(payload, '1.1 区域').map((region) => region['区域名']),
+      '读入的乱序存档照收（D8.3），投影按键升序（D12.1）',
+    ).toEqual(['晨风镇', '镇郊'])
   })
 })
 

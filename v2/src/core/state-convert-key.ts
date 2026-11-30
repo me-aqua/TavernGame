@@ -9,11 +9,8 @@
  * 这一份只认**键值本身**：谁在用它（数组 → 字典、四标量 → 字典、键元素换类型）都由
  * `state-convert.ts` 决定。`used` 的作用域是「一份字典」—— 单次转换里最外层的一格值。
  */
-import { integerRangeOf } from './state-values'
+import { KEY_MAX_LENGTH, hasControlChar, integerRangeOf, keyFingerprint } from './state-values'
 import type { StateElement } from './types'
-
-/** 键值长度上限（与 `state-values` 的键规则同一把尺；这里只在生成时用） */
-const KEY_MAX = 64
 
 /** 自动生成的文字键的前缀：源码里写成转义，运行时仍是 `条目` */
 const PREFIX = '\u6761\u76ee'
@@ -27,17 +24,8 @@ export function keyUsable(key: StateElement, value: unknown): boolean {
   }
   if (key.type === 'enum') return typeof value === 'string' && (key.values ?? []).includes(value)
   if (typeof value !== 'string') return false
-  if (value.trim() === '' || [...value].length > KEY_MAX) return false
-  for (const char of value) {
-    const code = char.codePointAt(0) as number
-    if (code <= 0x1f || code === 0x7f) return false
-  }
+  if (value.trim() === '' || [...value].length > KEY_MAX_LENGTH || hasControlChar(value)) return false
   return true
-}
-
-/** 键值的比较指纹：整数与文字分开看（`1` 与 `'1'` 不是同一个键） */
-function keyFingerprint(key: StateElement, value: string | number): string {
-  return key.type === 'integer' ? `n:${value}` : `s:${value}`
 }
 
 /** 一份字典的键生成器：先到先得，后来且冲突的那条改名 */

@@ -14,9 +14,10 @@
  *
  * 判据只用 `data-*` 钩子（钩子见 `DictionaryValue.vue` / `StateTree.vue` / `StateForm.vue`）；
  * 界面文案只钉**卡数据里的中文名**（区域名 / 描述 / 条目键值），不抄编辑器自己的措辞。
+ *
+ * ⚠️ 本文件是 `.js`：`v2/e2e/**` 的 `.js` 与其余 60 多个 spec 同一条路（不吃类型闸，也不假装吃）。
  */
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
 import {
   KEYS,
   MOCK_PRESET,
@@ -35,19 +36,19 @@ import { makeNode } from '../tests/support/fixtures.js'
 const CARD_ID = 'c-stage5-dict-e2e'
 const DICT = '1.1'
 const DICT_BLOCK = `[data-dictionary="${DICT}"]`
-const row = (code: string) => `[data-state-item="${code}"]`
+const row = (code) => `[data-state-item="${code}"]`
 
-const entryAt = (index: number) => `${DICT_BLOCK} [data-dictionary-entry][data-dictionary-index="${index}"]`
-const keyAt = (index: number) => `${entryAt(index)} [data-dictionary-key="${DICT}.0"]`
-const fieldAt = (index: number) => `${entryAt(index)} [data-dictionary-field="${DICT}.1"]`
+const entryAt = (index) => `${DICT_BLOCK} [data-dictionary-entry][data-dictionary-index="${index}"]`
+const keyAt = (index) => `${entryAt(index)} [data-dictionary-key="${DICT}.0"]`
+const fieldAt = (index) => `${entryAt(index)} [data-dictionary-field="${DICT}.1"]`
 
 /** 一条字典 entry（键值 + 模板字段 `描述`） */
-function entry(id: string, key: string, describe: string): Record<string, unknown> {
+function entry(id, key, describe) {
   return { id, [`${DICT}.0`]: key, [`${DICT}.1`]: describe }
 }
 
 /** 两条初始条目：`晨风镇` / `镇郊`（各带隐藏 id） */
-function twoEntries(): Array<Record<string, unknown>> {
+function twoEntries() {
   return [entry('id_1', '晨风镇', '壁炉一直烧着'), entry('id_2', '镇郊', '树很密')]
 }
 
@@ -64,15 +65,13 @@ function twoEntries(): Array<Record<string, unknown>> {
  *
  * `ref: null` 的变体去掉 `1.3`（空字典不能用一个指不到目标的 ref 陪跑）。
  */
-function dictCard(
-  options: { entries?: Array<Record<string, unknown>>; ref?: string | null } = {},
-): Record<string, unknown> {
+function dictCard(options = {}) {
   const entries = options.entries ?? twoEntries()
   const ref = options.ref === undefined ? 'id_2' : options.ref
   const withRef = ref !== null
-  const initial: Record<string, unknown> = { '1.0': '', [DICT]: entries, '1.2': '备注' }
+  const initial = { '1.0': '', [DICT]: entries, 1.2: '备注' }
   if (withRef) initial['1.3'] = ref
-  const state: Array<Record<string, unknown>> = [
+  const state = [
     timeElement(),
     element('1', 'text', { name: '世界', initial }),
     element(DICT, 'dictionary', { name: '区域' }),
@@ -102,7 +101,7 @@ function dictCard(
 }
 
 /** 开卡编辑器：种一张字典卡 + mock 预设，直接进 `#/edit/:cardId` */
-async function openEditor(page: Page, card = dictCard()): Promise<void> {
+async function openEditor(page, card = dictCard()) {
   await boot(page, {
     storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
     hash: route.edit(String(card.id)),
@@ -112,36 +111,34 @@ async function openEditor(page: Page, card = dictCard()): Promise<void> {
 }
 
 /** 选中一个状态元素 */
-async function select(page: Page, code: string): Promise<void> {
+async function select(page, code) {
   await page.locator(row(code)).click()
   await expect(page.locator(`${row(code)}[data-selected="true"]`)).toHaveCount(1)
 }
 
 /** 点保存并等结果出现；返回中文错误清单条数（0 = 成功） */
-async function save(page: Page): Promise<number> {
+async function save(page) {
   await page.locator('[data-save-card]').click()
   await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
   return page.locator('[data-save-error]').count()
 }
 
 /** 盘上那张卡的根 `1` 初始值表 */
-async function initialTableOf(page: Page): Promise<Record<string, unknown>> {
+async function initialTableOf(page) {
   const cards = await readStorage(page, KEYS.cards)
-  const card = cards.find((item: Record<string, unknown>) => item.id === CARD_ID)
-  const root = card.state.find((item: Record<string, unknown>) => item.code === '1')
+  const card = cards.find((item) => item.id === CARD_ID)
+  const root = card.state.find((item) => item.code === '1')
   return root.initial
 }
 
 /** 盘上字典 `1.1` 的条目列表 */
-async function storedEntries(page: Page): Promise<Array<Record<string, unknown>>> {
-  return (await initialTableOf(page))[DICT] as Array<Record<string, unknown>>
+async function storedEntries(page) {
+  return (await initialTableOf(page))[DICT]
 }
 
 /** 下拉此刻的每一档（value） */
-async function optionsOf(page: Page, selector: string): Promise<string[]> {
-  return page
-    .locator(`${selector} option`)
-    .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))
+async function optionsOf(page, selector) {
+  return page.locator(`${selector} option`).evaluateAll((options) => options.map((option) => option.value))
 }
 
 test.describe('字典类型与键元素行（草案 §7）', () => {
@@ -255,8 +252,8 @@ test.describe('编辑器里新建字典：类型下拉那一档（草案 §7 · 
 
     // 盘上：新根是 dictionary、键与模板字段是它的子元素，值是那一条 entry
     const cards = await readStorage(page, KEYS.cards)
-    const card = cards.find((item: Record<string, unknown>) => item.id === CARD_ID)
-    const elementOf = (code: string) => card.state.find((item: Record<string, unknown>) => item.code === code)
+    const card = cards.find((item) => item.id === CARD_ID)
+    const elementOf = (code) => card.state.find((item) => item.code === code)
     expect(elementOf(fresh), '新根的类型落成 dictionary').toMatchObject({ type: 'dictionary' })
     expect(elementOf(`${fresh}.0`), '键元素的类型是 text').toMatchObject({ type: 'text' })
     expect(elementOf(`${fresh}.1`)).toMatchObject({ type: 'text' })

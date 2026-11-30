@@ -54,7 +54,6 @@
   "editor.typeDictionary": "字典",
   "editor.arrayConvertConfirm": "换成别的类型只保留第一项，其余 {count} 项将被丢弃。确定吗？",
   "editor.convertConfirm": "这次转换会丢失信息：{items}。确定继续吗？",
-  "convert.order": "数组与字典之间转换会按键序重排条目（源 {count} 条）",
   "convert.drop": "只保留第一条记录，其余 {count} 条将被丢弃",
   "convert.autoKeys": "键值不可用或重复，自动生成键：{keys}",
   "convert.enumFallback": "键元素的白名单不够用，已改成文字并按「条目N」生成键",

@@ -235,8 +235,11 @@ export function removeNode(card: Card, code: string): Card {
   const mapping = new Map<string, string>()
   // 按编号（最后一段）排序：`state[]` 的顺序是显示顺序，重排依据是 code 的大小。
   // 坏 code 不参与重排；时间 `0` 永远不改名（否则会拼出 `-1` 或撞掉 `0`）。
+  // 字典的**键元素** `<D>.0` 也不参与：它的编号是键 schema 的固定位（模板字段从 `.1` 起），
+  // 让它跟着重排会把 `.0` 挪成 `.1`，字典当场没有键元素。
   const remaining = siblings
     .filter((sibling) => !removed.has(sibling.code) && CODE.test(sibling.code) && sibling.type !== 'time')
+    .filter((sibling) => !isDictionaryKeyElement(card.state, sibling))
     .sort((left, right) => Number(left.code.split('.').at(-1)) - Number(right.code.split('.').at(-1)))
   let ordinal = 0
   for (const sibling of remaining) {

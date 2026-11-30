@@ -35,7 +35,7 @@ import type { ArrayValue, ItemObject, ItemValue, StateElement } from './types'
 export const KEY_MAX_LENGTH = 64
 
 /** 键值里有没有控制字符（C0 与 DEL）；中文 / 空格 / 标点都合法 */
-function hasControlChar(text: string): boolean {
+export function hasControlChar(text: string): boolean {
   for (const char of text) {
     const code = char.codePointAt(0) as number
     if (code <= 0x1f || code === 0x7f) return true
@@ -168,11 +168,8 @@ export function arrayValueFits(state: StateElement[], code: string, value: unkno
   return Array.isArray(value) && value.every((item) => structFits(state, code, item, true))
 }
 
-/**
- * 键值本身的规则（类型 / 非空 / ≤ 64 字符 / 无控制字符；**不查同字典内唯一**）。
- * 每条报文都点名字典与键值，并含「键」字（DC10）。
- */
-function keyFingerprint(key: StateElement, value: string | number): string {
+/** 键值的比较指纹：整数与文字分开看（`1` 与 `'1'` 不是同一个键） */
+export function keyFingerprint(key: StateElement, value: string | number): string {
   return key.type === 'integer' ? `n:${value}` : `s:${value}`
 }
 
@@ -294,7 +291,7 @@ export function dictionaryValueFits(state: StateElement[], element: StateElement
 }
 
 /** 键的比较：整数键按数值升序，其余按 code-unit 升序（locale 不敏感，DC3） */
-function compareKeys(left: unknown, right: unknown): number {
+export function compareKeys(left: unknown, right: unknown): number {
   if (typeof left === 'number' && typeof right === 'number') return left - right
   const a = String(left)
   const b = String(right)
@@ -314,7 +311,7 @@ export function sortedEntriesOf(state: StateElement[], element: StateElement, va
 }
 
 /** 一个标量字段自己的默认值（text `''` / integer 夹进上下限的 0 / enum 白名单第一项） */
-function scalarDefaultOf(field: StateElement): ItemValue {
+export function scalarDefaultOf(field: StateElement): ItemValue {
   if (field.type === 'integer') {
     const { min, max } = integerRangeOf(field)
     return Math.min(Math.max(0, min), max)

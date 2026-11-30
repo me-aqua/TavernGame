@@ -31,7 +31,7 @@ export function refElementOf(state: StateElement[], ref: string): StateElement |
  * 一个引用覆盖的**权限路径**（可写段 / 工具可见性用）：
  *   · 容器字段 ⇒ 只有它自己那一列；
  *   · 标量元素（哪怕有孩子）⇒ 只有自己的值路径（`<code>.0`，叶子就是 `<code>`）；
- *   · object 元素 ⇒ 它的孩子值路径；array / dictionary 元素 ⇒ 容器那一条（整表）；
+ *   · array / dictionary 元素 ⇒ 容器那一条（整表）；
  *   · `<code>.0` ⇒ 那个值路径本身。
  */
 export function refPathsOf(state: StateElement[], ref: string): string[] {
@@ -55,9 +55,9 @@ function isContainer(state: StateElement[], code: string): boolean {
 }
 
 /**
- * **读**的覆盖（读投影 / 读眼睛用）：自己那条 ref 在清单里，或**object / array 祖先**的 ref 在。
+ * **读**的覆盖（读投影 / 读眼睛用）：自己那条 ref 在清单里，或**array / dictionary 祖先**的 ref 在。
  * 标量元素（哪怕有自己的值和子字段）只覆盖它自己 —— 读 `1.1` 不会把 `1.1.1` 也读出来；
- * 数组容器（`2.4`）覆盖 item 字段（`2.4.1`），object 容器（`2` / `2.4.2`）覆盖它的孩子。
+ * 数组容器（`2.4`）覆盖 item 字段（`2.4.1`），字典容器（`3`）覆盖键列与模板字段。
  */
 export function refCoveredBy(state: StateElement[], list: string[], ref: string): boolean {
   if (list.includes(ref)) return true

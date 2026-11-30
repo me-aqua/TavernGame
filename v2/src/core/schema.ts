@@ -293,7 +293,7 @@ export function validateSave(save: Save, card?: Card): void {
       detail: { cardId: save.cardId, card: card.id },
     })
   }
-  // 值路径 = 每个 code 覆盖到的路径；有孩子的节点自身值是 `<code>.0`，`object` 的自身 code 不是值路径
+  // 值路径 = 每个 code 覆盖到的路径；有孩子的节点自身值是 `<code>.0`，数组 / 字典的自身 code 不是值路径
   const paths = new Set(card.state.flatMap((element) => pathsOf(card.state, element.code)))
   for (const path of paths) {
     if (!(path in save.tree)) {

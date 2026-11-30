@@ -16,7 +16,7 @@ const props = defineProps<{
   element: StateElement
   /** 源数组现在的 item 列表（初始值模式来自卡，当前值模式来自 `save.tree`） */
   items: unknown
-  /** 已经选中的 id（多引用时不再出现在候选里，防重复） */
+  /** 已经选中的 id（一个引用恰好一个目标：选中的那一条不出现在候选里） */
   taken: string[]
 }>()
 const emit = defineEmits<{ pick: [id: string]; close: [] }>()

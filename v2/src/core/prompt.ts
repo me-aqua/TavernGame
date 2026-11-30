@@ -51,6 +51,7 @@ import {
   refPathsOf,
   refScopeLengthOf,
   refValueOf,
+  sortedEntriesOf,
 } from './statetree'
 import { holidaysOf } from './holidays'
 import { t } from '../i18n'
@@ -242,14 +243,15 @@ function arrayOf(state: Card['state'], code: string, value: unknown, selected?: 
 
 /**
  * 一个字典值按中文名投影成**条目列表**（D12.1 / DC7）：每条 = `{ id, "<键元素中文名>": 键值, "<模板字段名>": 值 }`。
- * 顺序照**存储顺序**（写入层落盘时已按键值升序排好，D8.1；读入的乱序存档按原顺序投影，D8.3 不重排）。
+ * 顺序 = **键升序**（D12.1；存储顺序不是语义 —— 读入的乱序存档也按同一口径投影，D8.3）。
  * id 对模型可见（ref 值写的是 id），键值用中文名承载（模型读的是人话）。
  */
 function dictionaryOf(state: Card['state'], code: string, value: unknown, selected?: string[]): unknown[] {
   if (!Array.isArray(value)) return []
   const element = state.find((item) => item.code === code)
   const key = element === undefined ? undefined : dictionaryKeyOf(state, element)
-  return value.map((entry) => {
+  const entries = element === undefined ? value : sortedEntriesOf(state, element, value)
+  return entries.map((entry) => {
     const projected = structOf(state, code, entry, selected) as Record<string, unknown>
     // 键值是条目的业务身份：即使只读某几个字段（`selected`），这一格也必须出现（D5.3 / D12.2）
     if (key !== undefined && isRecord(entry) && key.code in entry && !(key.name in projected)) {

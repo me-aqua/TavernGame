@@ -55,17 +55,24 @@ export function dictionaryTableWrite(
   return message === undefined ? { entries } : { message }
 }
 
-/** 字典**按 id 写**的落点：只换那一条（id 由地址给、嵌套数组的 id 接着这一条旧值生成），换完重排 */
+/**
+ * 字典**按 id 写**的落点：只换那一条（id 由地址给、嵌套数组的 id 接着这一条旧值生成）。
+ *
+ * 换完之后把**整份条目列表**排一遍并按值层规则再判一次 —— 与整表写 / 字段列写同一把尺：
+ * 只查替换的那一条永远看不出「和别的条目撞键」（D9.5：按 id 写与整表写落出逐字相同的树）。
+ */
 export function dictionaryByIdWrite(
   state: StateElement[],
   element: StateElement,
   value: ItemObject,
   id: string,
-  oldValue: unknown,
+  entries: ItemObject[],
+  at: number,
 ): DictionaryWrite {
   const item = entryWithId(value, id)
-  const [fixed] = assignIdsDeep(state, element, [item], [oldValue]) as ItemObject[]
-  const message = firstIssue(state, element, [fixed])
+  const [fixed] = assignIdsDeep(state, element, [item], [entries[at]]) as ItemObject[]
+  const next = entries.map((entry, index) => (index === at ? fixed : entry))
+  const message = firstIssue(state, element, sortedEntriesOf(state, element, next))
   return message === undefined ? { entry: fixed } : { message }
 }
 

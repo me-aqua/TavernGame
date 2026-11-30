@@ -1317,7 +1317,7 @@
   删被引用条目整笔拒绝并在块里点名引用者 `[data-dictionary-delete-error]`）；
   类型下拉：字典只有 `dictionary` 一档、键元素只列 `text / integer / enum`。判据：
   `v2/tests/dictionary-shape.test.js` + `v2/tests/stage5-dict-*.test.js`（7 个文件 / 73 条）+
-  `v2/e2e/stage5-dictionary.spec.ts`（6 条）。
+  `v2/e2e/stage5-dictionary.spec.js`（6 条）。
 - **修掉一条转换为 ref 的占位值形状 bug**（`setElementType`）：有孩子的元素换成 ref 时，自己的值那一格
   现在写**引用占位值本身**（顶层源 `''` / 嵌套源 `{ scope: [''], id: '' }`），不再写 `fieldDefaultOf`
   拼出来的整条结构对象。

@@ -191,6 +191,27 @@ describe('字典键元素：键 schema 约束（只有 text / integer / enum）'
     expect(keys, 'text→integer：两条都清成 0，重复的那条自动生成整数键').toEqual([0, 1])
     expect(load.cardIssues(next)).toEqual([])
   })
+
+  it('键元素换类型的探针是纯函数：conversionWarningsOf 不改草稿，setElementType 也不改入参', async () => {
+    const load = await loadState()
+    const card = fieldDictCard()
+    const before = JSON.stringify(card)
+
+    // 编辑器先拿这句算确认框文案（用户还可能点「取消」）⇒ 它必须只读：C8 / DC14
+    const warnings = load.conversionWarningsOf(card, '2.0', 'integer')
+    expect(Array.isArray(warnings), '探针返回的是警告清单').toBe(true)
+    expect(JSON.stringify(card), '探针只读：算完警告之后草稿必须逐字不变').toBe(before)
+
+    const next = load.setElementType(card, '2.0', 'integer')
+    expect(JSON.stringify(card), '成功转换不改入参（键元素这条路也一样）').toBe(before)
+    expect(next, '成功的转换返回新卡').not.toBe(card)
+    expect(elementOf(next, '2.0').type).toBe('integer')
+    expect(
+      tableOf(next, '2')['2'].map((entry) => entry['2.0']),
+      '键值按矩阵清空并整列去重',
+    ).toEqual([0, 1])
+    expect(load.cardIssues(next), '转换出来的卡仍然合法').toEqual([])
+  })
 })
 
 describe('容器字段：原子性（不拒绝 / 不改入参）', () => {

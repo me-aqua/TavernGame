@@ -52,6 +52,7 @@ import {
   refValueIssues,
   assignIdsDeep,
   itemIdsOf,
+  sortedEntriesOf,
 } from './statetree'
 import {
   patchFieldLayer,
@@ -323,7 +324,7 @@ export function applyWrite({
     }
     let fixed: ItemObject
     if (dictionary) {
-      const written = dictionaryByIdWrite(card.state, element, normalized, id, items[at])
+      const written = dictionaryByIdWrite(card.state, element, normalized, id, items, at)
       if ('message' in written) throw rejectWithMessage(written.message)
       if (!('entry' in written)) throw reject()
       fixed = written.entry
@@ -344,16 +345,20 @@ export function applyWrite({
   // 字段列（`2.4.1` / `3.0` / `3.1` 这类引用，没有值路径）：整列替换。
   // 值**按容器层嵌套**：最外层长度 = 容器当前条数；路上每穿过一个 array 字段就多一层数组，
   // 每层长度 = 那一层的当前条数；最内层按字段类型判。形状不对 ⇒ `E_VALIDATION`，tree 不动。
-  // 字典的字段列写完之后按键值重排（改键值会换顺序）。
+  // 字典的条目顺序不是语义（D8.3）：`value[i]` 对应**键升序后的第 i 条**（D9.2 / DC6），
+  // 所以先按 key 排一份再套补丁，落盘时再排一次（改键值会换顺序）。
   if (element === undefined) {
     const container = arrayRootOf(card.state, path) as string
+    const containerElement = card.state.find((item) => item.code === container)
+    const stored = tree[container]
+    const current =
+      containerElement?.type === 'dictionary' && Array.isArray(stored)
+        ? sortedEntriesOf(card.state, containerElement, stored)
+        : stored
     const incoming = normalize(value)
     const patched =
-      incoming === undefined
-        ? undefined
-        : patchFieldLayer(card.state, container, tree[container], path, incoming)
+      incoming === undefined ? undefined : patchFieldLayer(card.state, container, current, path, incoming)
     if (patched === undefined) throw reject()
-    const containerElement = card.state.find((item) => item.code === container)
     if (containerElement?.type === 'dictionary') {
       const written = dictionaryColumnWrite(card.state, containerElement, patched as ItemObject[])
       if ('message' in written) throw rejectWithMessage(written.message)

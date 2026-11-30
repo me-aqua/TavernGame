@@ -295,8 +295,15 @@ describe('提示词 · 示例卡的 JSON 键是中文名', () => {
       regions.map((entry) => entry.id),
       'entry id 对模型可见',
     ).toEqual(['id_1', 'id_2'])
-    expect(regions[0]['地点'].map((place) => place['地点名'])).toEqual(['醉猫旅店', '萨伦铁匠铺'])
-    expect(regions[0]['地点'][0]['场景'].map((scene) => scene['场景名'])).toEqual(['旅店大堂', '二楼客房'])
+    expect(
+      regions[0]['地点'].map((place) => place['地点名']),
+      '嵌套字典同样按键升序',
+    ).toEqual(['萨伦铁匠铺', '醉猫旅店'])
+    const tavern = regions[0]['地点'].find((place) => place['地点名'] === '醉猫旅店')
+    expect(
+      tavern['场景'].map((scene) => scene['场景名']),
+      '场景也按键升序',
+    ).toEqual(['二楼客房', '旅店大堂'])
     expect(JSON.stringify(regions), '字典条目里不许出现字段 code 键').not.toMatch(/"1\.1\.[0-9.]+"\s*:/)
 
     // 数组 2.4 是容器：整份 item 出来，键是字段的中文名（不是 2.4.1 这种 code，也不是数字键）
@@ -349,7 +356,11 @@ describe('提示词 · 示例卡真实节点的状态段（字典形状）', () 
     const regions = JSON.parse(regionRows[0].slice(regionRows[0].indexOf('：') + 1))
     expect(Array.isArray(regions), '1.1 是字典 ⇒ 条目列表').toBe(true)
     expect(regions.map((entry) => entry['区域名'])).toEqual(['晨风镇', '镇郊'])
-    expect(regions[0]['地点'][0]['场景'][1]['场景名']).toBe('二楼客房')
+    const tavern = regions[0]['地点'].find((place) => place['地点名'] === '醉猫旅店')
+    expect(
+      tavern['场景'].map((scene) => scene['场景名']),
+      '嵌套字典按键升序（二 U+4E8C < 旅 U+65C5）',
+    ).toEqual(['二楼客房', '旅店大堂'])
 
     // 模板字段没有自己的值路径 ⇒ 不许单独出行（「地点单独一行」是旧 enum 形状的读数）
     for (const code of ['1.1.1', '1.1.1.0', '1.1.1.2']) {

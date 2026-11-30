@@ -14,7 +14,7 @@
  * 四标量 → 字典       自身值 → 键元素 .0；孩子留成同 code 的模板字段；值 = 一条 entry
  * 数组 → 四标量       自身值恒空；字段原 code 留成孩子；只取第 1 项
  * 字典 → 四标量       自身值恒空；键 .0 → 孩子 .1、模板 .k → 孩子 .(k+1)；只取键序第 1 条
- * 数组 → 字典         .1 → 键 .0、.k (k≥2) → 模板 .(k-1)；id 原样；按键序落
+ * 数组 → 字典        原字段 code / 值一个字不动，另插新文本键 .0（条目N）；id 原样；按键序落
  * 字典 → 数组         .0 → 首字段 .1、模板 .k (k≥1) → .(k+1)；id 原样；按键序展开
  * ```
  *
@@ -42,7 +42,13 @@ import { arrayRootOf, cloneValue, structsAt } from './state-array'
 import { keyMakerOf } from './state-convert-key'
 import { initialTableOf, withInitialTable } from './state-data'
 import { isItemId, refScopeLengthOf, refSourceOf } from './state-ref-type'
-import { fieldDefaultOf, integerRangeOf, refPlaceholderOf, sortedEntriesOf } from './state-values'
+import {
+  compareKeys,
+  fieldDefaultOf,
+  refPlaceholderOf,
+  scalarDefaultOf,
+  sortedEntriesOf,
+} from './state-values'
 import type {
   Card,
   ChainNode,
@@ -68,20 +74,11 @@ function isList(type: StateType): boolean {
   return type === 'array' || type === 'dictionary'
 }
 
-/** 元素自己的默认标量值：文字 `''` / 整数夹进上下限的 0 / 下拉白名单第一项 / 其它 `''` */
-function defaultScalarOf(element: StateElement): StateValue {
-  if (element.type === 'integer') {
-    const { min, max } = integerRangeOf(element)
-    return Math.min(Math.max(0, min), max)
-  }
-  if (element.type === 'enum') return (element.values ?? [])[0] ?? ''
-  return ''
-}
-
 /** 换类型那一刻的「空自身值」：四种标量各自的目标空值（引用的空指针可能是 `{ scope, id }`） */
 function blankOf(state: StateElement[], element: StateElement): StateValue {
   if (element.type === 'ref') return refPlaceholderOf(state, element) as StateValue
-  return defaultScalarOf(element)
+  // 标量默认值只有三种：文字 / 整数 / 下拉 —— 都落在 `StateValue` 里
+  return scalarDefaultOf(element) as StateValue
 }
 
 /** 换类型后的元素：`type` 换掉，旧类型的专属格子整批退场（新类型要的那几格再补） */
@@ -238,8 +235,11 @@ function layoutOf(card: Card, code: string, type: StateType): Layout {
     // C3：键元素 .0 承接源声明（引用源 ⇒ 文字键），孩子留成同 code 的模板字段；一条 entry ⇒ 白名单够用
     created.push(declaredAs(element, `${code}.0`, KEY_TYPES.includes(from) ? from : 'text'))
   } else if (from === 'array' && type === 'dictionary') {
-    // C5：原字段 code / 声明 / 值一个字不动，只在最前面插一个新键元素 `.0`（文本）
-    created.push(declaredAs({ code, name: '', note: '', type: 'text' }, `${code}.0`, 'text'))
+    // C5：原字段 code / 声明 / 值一个字不动，只在最前面插一个新键元素 `.0`（文本）。
+    // 生成出来的键元素沿用作者看惯的那一格名字（与 addChild 给新孩子默认名同一个做法）
+    created.push(
+      declaredAs({ code, name: t('editor.dictionaryKey'), note: '', type: 'text' }, `${code}.0`, 'text'),
+    )
   } else if (from === 'dictionary' && (type === 'array' || isScalar(type))) {
     // C5（字典 → 数组）/ C4（字典 → 四标量）：键 .0 → 首字段 .1、模板 .k → .(k+1)
     mapping.set(`${code}.0`, `${code}.1`)
@@ -393,11 +393,18 @@ function convertValue(input: ValueInput): unknown {
  *
  * 两条落法：
  *   · 被移位的引用 ⇒ 改成新 code；
- *   · **旧 code 现在住着这次新长出来的那一列**（四标量 → 数组 / 字典的首字段 / 键元素沿用了旧编号）⇒
- *     旧引用**留着**：作者引用的「第 `.1` 列」在转换后仍然是一个存在的、可读的列。
+ *   · **读**里那个旧 code 现在住着这次新长出来的那一列（四标量 → 数组 / 字典的首字段 / 键元素
+ *     沿用了旧编号）⇒ 旧引用留着：作者读的「第 `.1` 列」在转换后仍然是一个存在的、可读的列
+ *     （判据钉着这一条：`stage5-conv-remap.test.js` / `stage5-conv-field.test.js`）。
+ *     **写**不这么办：同一个旧 code 在转换后指向的是元素自己的值，留着等于凭空多给一格写权限（C7 没有这一条）。
  * 两种情况合成之后按首次出现去重（同一个 code 不重复列）。
  */
-function remapCodes(codes: string[], mapping: Map<string, string>, createdCodes: Set<string>): string[] {
+function remapCodes(
+  codes: string[],
+  mapping: Map<string, string>,
+  createdCodes: Set<string>,
+  keepCreated: boolean,
+): string[] {
   const out: string[] = []
   const push = (code: string): void => {
     if (!out.includes(code)) out.push(code)
@@ -409,7 +416,7 @@ function remapCodes(codes: string[], mapping: Map<string, string>, createdCodes:
       continue
     }
     push(mapped)
-    if (createdCodes.has(code)) push(code)
+    if (keepCreated && createdCodes.has(code)) push(code)
   }
   return out
 }
@@ -419,8 +426,8 @@ function remapChain(chain: ChainNode[], mapping: Map<string, string>, created: S
   const createdCodes = new Set(created.map((element) => element.code))
   return chain.map((node) => ({
     ...node,
-    reads: remapCodes(node.reads, mapping, createdCodes),
-    writable: remapCodes(node.writable, mapping, createdCodes),
+    reads: remapCodes(node.reads, mapping, createdCodes, true),
+    writable: remapCodes(node.writable, mapping, createdCodes, false),
   }))
 }
 
@@ -513,7 +520,7 @@ function withClearedPointers(card: Card, codes: string[]): Card {
   return next
 }
 
-/** 一条引用的自身值路径（`pathsOf` 的公式只这一行，避免为它多引一次模块） */
+/** 一条引用的自身值路径：有孩子 ⇒ `<code>.0`，叶子 ⇒ `<code>`（与 `pathsOf` 的第一条同一口径） */
 function pathsOfOwn(state: StateElement[], code: string): string[] {
   return [childrenOf(state, code).length > 0 ? `${code}.0` : code]
 }
@@ -597,21 +604,28 @@ function refusalOf(state: StateElement[], element: StateElement, type: StateType
 /**
  * 字典**键元素**换类型（只有文字 / 整数 / 下拉）：schema 只改一次，键值逐条清成目标空值，
  * 再在**每个字典实例内部**去重（重复 / 不可用的自动生成，一条 entry 都不丢），最后按键序落。
+ *
+ * 条目列表先**深拷贝**再改：入参卡是编辑器草稿，探针（`conversionWarningsOf`）与确认框都跑在这条路上，
+ * 就地写会让「取消确认」留下改坏的草稿（C8：入参 `card` 一个字节不动）。
  */
 function convertKeyColumn(card: Card, code: string, type: StateType): Conversion {
   const element = elementAt(card.state, code)
   const dictCode = parentOfCode(code) as string
   const table = initialTableOf(card.state, code)
   const root = arrayRootOf(card.state, code)
-  /** 每个字典实例的条目列表（值引用，原地改） */
-  const lists: Record<string, unknown>[][] = []
-  if (root === undefined || root === dictCode) {
-    lists.push(entriesOf(table[dictCode]))
-  } else {
-    for (const holder of structsAt(card.state, root, table[root], dictCode)) {
-      lists.push(entriesOf(holder[dictCode]))
-    }
-  }
+  /**
+   * 逐条 entry 清键用的列表（**拷贝**，改动只落在拷贝上）。
+   * 顶层字典 = `table[dictCode]` 整份列表；嵌套字典 = **持有这个字典字段的对象**（数组 item / 外来条目 /
+   * 带孩子的标量字段值），`holder[dictCode]` 才是那一份条目列表 —— 不能直接拿 `structsAt(..., dictCode)`：
+   * 它命中的是**条目本身**（`structsOf` 对容器返回 item / entry），拿不到列表。
+   */
+  const outer = root === undefined || root === dictCode ? undefined : cloneValue(table[root])
+  const holders =
+    outer === undefined ? [] : structsAt(card.state, root as string, outer, parentOfCode(dictCode) as string)
+  const lists =
+    outer === undefined
+      ? [entriesOf(cloneValue(table[dictCode]))]
+      : holders.map((holder) => entriesOf(cloneValue(holder[dictCode])))
   // 白名单装不下这些条目 ⇒ 键元素退回文字（C6 的回落；空白的 enum 白名单也算装不下）
   const most = Math.max(0, ...lists.map((list) => list.length))
   const fellBack = type === 'enum' && (element.values ?? []).length < most
@@ -627,15 +641,13 @@ function convertKeyColumn(card: Card, code: string, type: StateType): Conversion
     for (const entry of list) entry[code] = maker.take(blank) as never
     list.sort((left, right) => compareKeys(left[code], right[code]))
   }
-  if (root === undefined || root === dictCode) {
-    nextTable[dictCode] = cloneValue(lists[0] ?? []) as TreeValue
+  if (outer === undefined) {
+    nextTable[dictCode] = lists[0] as TreeValue
   } else {
-    const outer = cloneValue(table[root])
-    const holders = structsAt(card.state, root, outer, dictCode)
     holders.forEach((holder, index) => {
       holder[dictCode] = lists[index] as never
     })
-    nextTable[root] = outer as TreeValue
+    nextTable[root as string] = outer as TreeValue
   }
   const warnings = warningsOf({
     from: element.type,
@@ -650,14 +662,6 @@ function convertKeyColumn(card: Card, code: string, type: StateType): Conversion
     card: withInitialTable({ ...card, state }, rootCodeOf(code), nextTable),
     warnings,
   }
-}
-
-/** 键值的排序（整数按数值、其余按 code-unit；与 `state-values` 的 `compareKeys` 同一口径） */
-function compareKeys(left: unknown, right: unknown): number {
-  if (typeof left === 'number' && typeof right === 'number') return left - right
-  const a = String(left)
-  const b = String(right)
-  return a < b ? -1 : a > b ? 1 : 0
 }
 
 /** 一份条目列表值（坏值 ⇒ `[]`） */

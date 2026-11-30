@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { saveOf, treeOf, withTreeValue } from './support/stage5-ref-fixtures.js'
-import { regions, stage5Card } from './support/dict-fixtures.js'
+import { regions, roles, stage5Card, withTableValue } from './support/dict-fixtures.js'
 import { writeErrorWith, writeWith } from './support/dict-write-helpers.js'
 import { loadModule } from './support/load.js'
 
@@ -128,6 +128,31 @@ describe('D9.2 · 字段列写', () => {
       value: ['一', '二', '三'],
     })
   })
+
+  it('乱序存储的字典：字段列写的下标仍按「键升序后的条目」落（不是存储顺序）', async () => {
+    // 存序 = [酒保, 萨伦]，键升序 = [萨伦, 酒保]（萨 U+8428 < 酒 U+9152）
+    const card = withTableValue(stage5Card(), '3', [...roles()].reverse())
+    expect(
+      treeOf(card)['3'].map((entry) => entry['3.0']),
+      '夹具前提：存储顺序与键升序相反',
+    ).toEqual(['酒保', '萨伦'])
+
+    const written = await writeWith(card, ['3'], { path: '3.2', value: [26, 40] })
+    expect(
+      written['3'].map((entry) => [entry['3.0'], entry['3.2']]),
+      'value[0] = 键升序第 1 条（萨伦 26），value[1] = 第 2 条（酒保 40）',
+    ).toEqual([
+      ['萨伦', 26],
+      ['酒保', 40],
+    ])
+    expect(
+      written['3'].map((entry) => [entry['3.0'], entry['3.1']]),
+      '别的字段跟着自己那一条走，不换条目',
+    ).toEqual([
+      ['萨伦', '女'],
+      ['酒保', '男'],
+    ])
+  })
 })
 
 describe('D9.3 – D9.5 · 按 id 写', () => {
@@ -214,6 +239,29 @@ describe('D9.3 – D9.5 · 按 id 写', () => {
       value: 'alpha',
     })
     expect(`${error.message} ${JSON.stringify(error.detail ?? {})}`, '报文要点到容器 1.1').toContain('1.1')
+  })
+
+  it('按 id 写撞上同字典另一条的键 ⇒ E_VALIDATION 且与整表写同一条报文，tree 不动', async () => {
+    const card = stage5Card()
+    const duplicated = { ...regions()[0], '1.1.0': '镇郊' } // 撞 id_2 已有的键
+    expect(
+      regions().map((entry) => entry['1.1.0']),
+      '夹具前提：写之前两条键互不相同',
+    ).toEqual(['晨风镇', '镇郊'])
+
+    const { error: byId } = await writeErrorWith(card, ['1.1'], {
+      path: '1.1',
+      id: 'id_1',
+      value: duplicated,
+    })
+    const { error: whole } = await writeErrorWith(card, ['1.1'], {
+      path: '1.1',
+      value: [duplicated, regions()[1]],
+    })
+
+    expect(byId.message, '报文要说清坏在键上').toMatch(/键/)
+    expect(byId.message, '报文要点名重复的那个键值').toContain('镇郊')
+    expect(byId.message, '两条写入口必须报同一句（D9.5 / D10：按 id 写与整表写等价）').toBe(whole.message)
   })
 })
 
