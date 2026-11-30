@@ -165,6 +165,8 @@
   "prompt.historyNarration": "第{turn}轮·故事输出",
   "prompt.upstreamBlock": "上游输出·{name}",
   "prompt.upstreamToolsBlock": "上游工具调用·{name}",
+  "prompt.toolBefore": "前：",
+  "prompt.toolAfter": "后：",
   "prompt.nodeBlock": "节点提示词",
   "prompt.retryBlock": "工具执行失败",
   "prompt.retryTool": "工具：{tool}",

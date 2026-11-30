@@ -92,6 +92,144 @@ test('存档重命名：落盘，且存档行仍显示卡名与回合', async ({
   expect((await readStorage(page, KEYS.saves))[0].name).toBe('SAVE_RENAMED')
 })
 
+/**
+ * 一行的 computed 外形：底色 / 边框 / 字色 / 字重。
+ * 只认这四格 —— 「撤掉选中态」= 这些值与**普通行**逐字相同。
+ */
+async function rowStyle(page, selector) {
+  return page.evaluate(
+    `(() => {
+      const element = document.querySelector(${JSON.stringify(selector)})
+      const style = getComputedStyle(element)
+      return {
+        background: style.backgroundColor,
+        borderColor: style.borderColor,
+        color: style.color,
+        fontWeight: style.fontWeight,
+      }
+    })()`,
+  )
+}
+
+/** 改名输入框的边框（验收后修：聚焦时 2px accent，行本身回普通底 / 边框） */
+async function renameInputBorder(page) {
+  return page.evaluate(
+    `(() => {
+      const element = document.querySelector('[data-rename-input]')
+      const style = getComputedStyle(element)
+      return {
+        widths: [
+          style.borderTopWidth,
+          style.borderRightWidth,
+          style.borderBottomWidth,
+          style.borderLeftWidth,
+        ].map((value) => parseFloat(value) || 0),
+        color: style.borderTopColor,
+        focused: document.activeElement === element,
+      }
+    })()`,
+  )
+}
+
+/**
+ * 种两张卡 + 两份存档：
+ *   · 卡 c1 被点中 ⇒ 选中态；卡 c2 是**普通行**的对照；
+ *   · 存档 s1 / s2 都没有选中态，s2 是普通行的对照。
+ */
+function styledSeed() {
+  const card = makeCard()
+  const secondCard = makeCard({ id: 'c2', name: 'card two' })
+  return {
+    [KEYS.cards]: [card, secondCard],
+    [KEYS.saves]: [makeSave(card), makeSave(card, { id: 's2', name: 'save two' })],
+    [KEYS.presets]: [MOCK_PRESET],
+  }
+}
+
+test('卡行改名：撤掉选中深底 / accent 边框，输入框 2px accent；提交与失焦都恢复选中态', async ({ page }) => {
+  await boot(page, { storage: styledSeed() })
+  const row = `[data-card-id="${CARD_ID}"]`
+  const normal = '[data-card-id="c2"]'
+
+  await page.locator(row).click()
+  const selected = await rowStyle(page, row)
+  const plain = await rowStyle(page, normal)
+  expect(selected.background, '正控：选中的卡行是深底').not.toBe(plain.background)
+  expect(selected.borderColor, '正控：选中的卡行是 accent 边框').not.toBe(plain.borderColor)
+
+  // ① 回车提交：改名中行 = 普通行；输入框 2px accent；提交后选中态回来
+  await page.locator(`${row} [data-card-rename]`).click()
+  const input = page.locator('[data-rename-input]')
+  await expect(input).toBeVisible()
+  await input.click()
+  await expect(input, '改名输入框要拿到焦点（2px 边框是 :focus 态）').toBeFocused()
+
+  const renaming = await rowStyle(page, row)
+  expect(renaming, '改名中的卡行必须与普通面板行同形（背景 / 边框 / 字色 / 字重）').toEqual(plain)
+  const border = await renameInputBorder(page)
+  expect(border.focused, '输入框焦点丢了').toBe(true)
+  expect(border.widths, '改名输入框的四条边都必须是 2px').toEqual([2, 2, 2, 2])
+  expect(border.color, '改名输入框边框必须是 accent 色').toBe(selected.borderColor)
+
+  await input.fill('CARD_RENAMED')
+  await input.press('Enter')
+  await expect(page.locator(`${row} [data-card-name]`)).toHaveText('CARD_RENAMED')
+  await expect(page.locator('[data-rename-input]')).toHaveCount(0)
+  expect(await rowStyle(page, row), '提交后选中态回来（深底 + accent 边框）').toEqual(selected)
+
+  // ② 失焦提交：同样先撤掉选中态，失焦后选中态回来
+  await page.locator(`${row} [data-card-rename]`).click()
+  await expect(input).toBeVisible()
+  await input.click()
+  expect(await rowStyle(page, row), '第二次改名中同样是普通行').toEqual(plain)
+  await input.fill('CARD_BLURRED')
+  await page.locator('[data-new-card]').focus()
+  await expect(page.locator('[data-rename-input]')).toHaveCount(0)
+  await expect(page.locator(`${row} [data-card-name]`)).toHaveText('CARD_BLURRED')
+  expect(await rowStyle(page, row), '失焦提交后选中态也要回来').toEqual(selected)
+})
+
+test('存档行改名：行回到普通面板底 / 边框，输入框 2px accent；提交与失焦都恢复普通行', async ({ page }) => {
+  await boot(page, { storage: styledSeed() })
+  const row = '[data-save-id="s1"]'
+  const normal = '[data-save-id="s2"]'
+  const plain = await rowStyle(page, normal)
+
+  // 卡行先选中，拿到 accent 色当输入框边框的对照（存档行本身没有选中态）
+  await page.locator(`[data-card-id="${CARD_ID}"]`).click()
+  const selectedCard = await rowStyle(page, `[data-card-id="${CARD_ID}"]`)
+
+  await page.locator(`${row} [data-save-rename]`).click()
+  const input = page.locator('[data-rename-input]')
+  await expect(input).toBeVisible()
+  await input.click()
+  await expect(input).toBeFocused()
+
+  expect(await rowStyle(page, row), '改名中的存档行 = 普通行').toEqual(plain)
+  const border = await renameInputBorder(page)
+  expect(border.widths, '存档行改名输入框的四条边都必须是 2px').toEqual([2, 2, 2, 2])
+  expect(border.color, '存档行改名输入框边框必须是 accent 色').toBe(selectedCard.borderColor)
+
+  await input.fill('SAVE_RENAMED')
+  await input.press('Enter')
+  await expect(page.locator(`${row} [data-save-name]`)).toHaveText('SAVE_RENAMED')
+  await expect(page.locator('[data-rename-input]')).toHaveCount(0)
+  // 鼠标还停在刚点过的按钮上 ⇒ 行处于 :hover（边框 line-strong）；挪开再与普通行比
+  await page.mouse.move(0, 0)
+  expect(await rowStyle(page, row), '提交后存档行回到普通行').toEqual(plain)
+
+  // 失焦提交
+  await page.locator(`${row} [data-save-rename]`).click()
+  await expect(input).toBeVisible()
+  await input.click()
+  await input.fill('SAVE_BLURRED')
+  await page.locator('[data-new-card]').focus()
+  await expect(page.locator('[data-rename-input]')).toHaveCount(0)
+  await expect(page.locator(`${row} [data-save-name]`)).toHaveText('SAVE_BLURRED')
+  await page.mouse.move(0, 0)
+  expect(await rowStyle(page, row), '失焦提交后存档行仍是普通行').toEqual(plain)
+})
+
 test('删除确认：取消就什么都不删，确认才删', async ({ page }) => {
   await boot(page, { storage: seed() })
   await page.locator(`[data-card-id="${CARD_ID}"] [data-card-delete]`).click()

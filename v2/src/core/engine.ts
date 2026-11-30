@@ -454,8 +454,11 @@ export function resolveNodePreset({
 }
 
 /**
- * 执行一个被允许的工具调用，返回新 tree、两条事件（`tool` + `write`）与一句执行结果。
- * `result` 只进 trace 的「工具调用」那一格（给人看），不参与任何状态。
+ * 执行一个被允许的工具调用，返回新 tree、两条事件（`tool` + `write`）、一句执行结果，
+ * 以及**被寻址那一格**的前后快照（`before` / `after`）。
+ * `result` 只进 trace 的「工具调用」那一格（给人看），不参与任何状态；
+ * `before` / `after` 是提示词 `<上游工具调用>` 段要展示的状态变化（`advance_time` = 时间串，
+ * `write_state` = 目标值 / 字段引用取整个容器列表）。
  *
  * 工具权限**只看 `toolsForNode`**（由 `writable` 的数据类型派生）—— 它同时也是喂给模型的工具表，
  * 所以「模型能叫什么」与「引擎许不许可」是同一份名单。
@@ -472,7 +475,7 @@ function runTool({
   tree: Tree
   name: string
   args: Record<string, unknown>
-}): { tree: Tree; events: SaveEvent[]; result: string } {
+}): { tree: Tree; events: SaveEvent[]; result: string; before: unknown; after: unknown } {
   if (!toolsForNode(card, node).includes(name)) {
     throw new AppError('E_CHAIN', {
       message: t('error.toolNotAllowed', { node: node.id, tool: name }),
@@ -488,7 +491,8 @@ function runTool({
     const element = timeElementOf(card)
     const path = timePathOf(card)
     const mode = element.timeMode as TimeMode
-    const next = advanceTime(timeAt(card, tree), amount as number, unit as TimeUnit, { mode })
+    const current = timeAt(card, tree)
+    const next = advanceTime(current, amount as number, unit as TimeUnit, { mode })
     return {
       tree: { ...tree, [path]: next },
       events: [
@@ -496,6 +500,8 @@ function runTool({
         { type: 'write', text: path, detail: { path, value: next }, at },
       ],
       result: formatTime(next, mode),
+      before: formatTime(current, mode),
+      after: formatTime(next, mode),
     }
   }
   // 实参名与 provider 声明的 schema 同一份（`tool-definitions.ts`）
@@ -508,6 +514,10 @@ function runTool({
     })
   }
   const next = applyWrite({ card, node, tree, path, value, id, delete: deleting })
+  // 字段引用（`2.4.1`）不是值路径：前 / 后取它所属的**整个容器列表**；直接路径取 tree[path]
+  const container = isFieldRef(card.state, path) ? arrayRootOf(card.state, path) : undefined
+  const before = container === undefined ? tree[path] : tree[container]
+  const after = container === undefined ? next[path] : next[container]
   // 事件记的是**真正落进 tree 的值**（数字字符串已被收成数字；数组整表 / 按 id 写删就是新列表；
   // 数组字段写的是那一列的值，tree 里没有一条独立路径可以取）
   const written = isFieldRef(card.state, path) ? value : next[path]
@@ -518,6 +528,8 @@ function runTool({
       { type: 'write', text: path, detail: { path, value: written }, at },
     ],
     result: typeof written === 'object' ? JSON.stringify(written) : String(written),
+    before,
+    after,
   }
 }
 
@@ -668,7 +680,13 @@ export async function runTurn({
         try {
           const executed = runTool({ card, node, tree: workingTree, name: call.name, args: call.args })
           workingTree = executed.tree
-          toolCalls.push({ name: call.name, args: call.args, result: executed.result })
+          toolCalls.push({
+            name: call.name,
+            args: call.args,
+            result: executed.result,
+            before: executed.before,
+            after: executed.after,
+          })
           attemptEvents.push(...executed.events)
         } catch (cause) {
           // 工具执行抛的都是 AppError；别的错误是产品 bug，照原样冒出去（不吞、不重试）

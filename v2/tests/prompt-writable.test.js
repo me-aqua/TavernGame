@@ -25,7 +25,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { v5Save } from './support/state-fixtures.js'
-import { elementV6, nodeV6, timeElementV6, v6Card, v6Save } from './support/v6-fixtures.js'
+import { elementV6, nodeV6, stateV6, timeElementV6, v6Card, v6Save } from './support/v6-fixtures.js'
 import { loadModule } from './support/load.js'
 
 const SAMPLE = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'sample-card.json')
@@ -521,6 +521,79 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
     const paths = parsedLines(prompt).map((item) => item.path)
     expect(paths, '键列引用不许把条目字段带进来').not.toContain('1.1.1')
     expect(paths, '键列引用不许把整个容器带进来').not.toContain('1.1')
+  })
+})
+
+describe('可写状态块：行序按 code 数字序（与 writable 的点击顺序无关）', () => {
+  it('writable 故意点成 3 / 2.2 / 2.0 / 2.1 ⇒ 行序 2.0 / 2.1 / 2.2 / 3，卡与节点一个字不动', async () => {
+    const card = sampleCard()
+    const save = await sampleSave(card)
+    const clicked = ['3', '2.2', '2.0', '2.1']
+    const node = { ...nodeOf(card, 'check'), reads: [], writable: [...clicked] }
+    const cardBefore = JSON.parse(JSON.stringify(card))
+    const nodeBefore = JSON.parse(JSON.stringify(node))
+
+    const prompt = await promptOf({ card, save, node })
+
+    expect(
+      parsedLines(prompt).map((item) => item.path),
+      '可写状态行必须按 code 数字序，不按 writable 的点击顺序',
+    ).toEqual(['2.0', '2.1', '2.2', '3'])
+    // 行内容跟着路径走：顺序变了，名字 / 约束不许串行
+    expect(parsedLines(prompt).map((item) => item.name)).toEqual(['玩家', '名字', '体力', '主要角色'])
+    expect(
+      parsedLines(prompt).map((item) => item.constraint),
+      '行内容与顺序一起搬：2.0 仍是文本、2.2 仍是整数 0..100、3 仍是字典',
+    ).toEqual([
+      expect.stringContaining('JSON 字符串'),
+      expect.stringContaining('JSON 字符串'),
+      expect.stringContaining('整数 0..100，步幅 1..10'),
+      expect.stringMatching(/^字典/),
+    ])
+
+    // 只换提示词里的次序，输入（卡 / 节点）一个字节都不许改
+    expect(node.writable, 'node.writable 必须保持调用方点出来的顺序').toEqual(clicked)
+    expect(node, '节点对象不许被提示词拼装改写').toEqual(nodeBefore)
+    expect(card, '卡对象不许被提示词拼装改写').toEqual(cardBefore)
+  })
+
+  it('数组字段引用 + 派生写权限也按数字序：1.4 / 2.4.1 / 3（3 已覆盖 3.5.1，不再派生）', async () => {
+    const card = sampleCard()
+    const save = await sampleSave(card)
+    // 1.4 是数组容器：写它会派生 2.6.1（同源字段引用）；2.4.1 是数组字段列；
+    // 3 已经显式可写 ⇒ 它里面的 3.5.1 不再单独派生（同一棵容器只出一行）。
+    const node = { ...nodeOf(card, 'check'), reads: [], writable: ['3', '1.4', '2.4.1'] }
+    const cardBefore = JSON.parse(JSON.stringify(card))
+
+    const prompt = await promptOf({ card, save, node })
+    const paths = parsedLines(prompt).map((item) => item.path)
+
+    expect(paths, '容器行 / 字段列行 / 派生行都按 code 数字段升序').toEqual(['1.4', '2.4.1', '2.6.1', '3'])
+    const field = parsedLines(prompt).find((item) => item.path === '2.4.1')
+    expect(field, '2.4.1 是数组字段列').toBeDefined()
+    expect(field.constraint, '字段列行内容不能因为排序换掉').toMatch(/^字段/)
+    expect(card, '卡对象不许被提示词拼装改写').toEqual(cardBefore)
+  })
+
+  it('数字序不是字典序：code 10 排在 2 后面（2 / 10）', async () => {
+    const card = v6Card({
+      state: [
+        ...stateV6(),
+        elementV6('10', 'text', { initial: { 10: 'TEN' } }),
+        elementV6('3', 'text', { initial: { 3: 'THREE' } }),
+      ],
+    })
+    const node = {
+      ...card.chain.find((item) => item.id === 'check'),
+      reads: [],
+      writable: ['10', '3', '2.0'],
+    }
+    const prompt = await promptOf({ card, save: v6Save(card), node })
+
+    expect(
+      parsedLines(prompt).map((item) => item.path),
+      '10 是十号，不是「1 开头」：字典序会把 10 排到 2 前面',
+    ).toEqual(['2.0', '3', '10'])
   })
 })
 

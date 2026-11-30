@@ -202,13 +202,13 @@ function onDragEnd(): void {
 
 <style scoped>
 /*
- * 细条宽度**固定** 168px：装得下「序号 + 名字 + 读 + ×」一整行，又不挤压中栏
- * （1280 宽下 左 280 + 右 320 + 细条 168 + 分隔条 12 = 780，中栏还剩 500）。
+ * 细条宽度**固定** 150px：装得下「序号 + 5 个汉字的节点名 + 读 / ×」一整行，又不挤压中栏
+ * （1280 宽下 左 280 + 右 320 + 细条 150 + 分隔条 12 = 762，中栏还剩 518）。
  * 它不参与左右栏拖拽（`editor-columns.spec.js` 只钉「拖左 / 右栏时宽度不变」）。
  */
 .strip {
   flex: 0 0 auto;
-  width: 168px;
+  width: 150px;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);

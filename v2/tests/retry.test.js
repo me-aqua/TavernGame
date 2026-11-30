@@ -218,7 +218,13 @@ describe('引擎重试：一次尝试是原子的', () => {
     const worker = traceOf(result, 'worker')
     expect(worker.attempts).toHaveLength(2)
     expect(worker.attempts[0].toolCalls, '失败尝试里成功执行的那一条只用于排障').toEqual([
-      { name: 'write_state', args: { path: '1', value: 'ATTEMPT1' }, result: 'ATTEMPT1' },
+      {
+        name: 'write_state',
+        args: { path: '1', value: 'ATTEMPT1' },
+        result: 'ATTEMPT1',
+        before: 'VAL_PLACE_A1',
+        after: 'ATTEMPT1',
+      },
     ])
     expect(worker.attempts[0].error).toMatchObject({
       tool: 'write_state',
@@ -226,7 +232,9 @@ describe('引擎重试：一次尝试是原子的', () => {
       code: 'E_VALIDATION',
     })
     expect(worker.attempts[1].error).toBeNull()
-    expect(worker.toolCalls).toEqual([{ name: 'write_state', args: { path: '3', value: 7 }, result: '7' }])
+    expect(worker.toolCalls).toEqual([
+      { name: 'write_state', args: { path: '3', value: 7 }, result: '7', before: 5, after: 7 },
+    ])
   })
 })
 
@@ -246,7 +254,13 @@ describe('引擎重试：trace 与错误块', () => {
     expect(worker.attempts.map((attempt) => attempt.error?.path ?? null)).toEqual(['1', '3', null])
     expect(worker.attempts.at(-1).toolCalls).toEqual(worker.toolCalls)
     expect(worker.toolCalls).toEqual([
-      { name: 'write_state', args: { path: '1', value: 'OK' }, result: 'OK' },
+      {
+        name: 'write_state',
+        args: { path: '1', value: 'OK' },
+        result: 'OK',
+        before: 'VAL_PLACE_A1',
+        after: 'OK',
+      },
     ])
 
     // 最后一次尝试的提示词里，只带**上一轮**（第二次）的错误

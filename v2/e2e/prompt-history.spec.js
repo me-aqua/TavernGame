@@ -109,6 +109,26 @@ test.describe('提示词标记：trace 里看得见，按固定顺序', () => {
 })
 
 /**
+ * 上游工具调用段：界面上的 trace 提示词里，每一行必须带「前 / 后」两个状态值 ——
+ * 只看 `result` 会把「旧值是什么」丢掉。这一条走真引擎 → 真提示词，是那一跳的端到端判据。
+ */
+test.describe('上游工具调用：trace 提示词里带前 / 后', () => {
+  test('跑一回合：check 写的文本带旧值 / 新值（前：VAL_PLACE_A1 后：mock-t1）', async ({ page }) => {
+    await boot(page, { storage: seeded() })
+    await openStory(page, CARD_ID, SAVE_ID, { debug: true })
+    await playTurn(page, 'act one', 1)
+
+    const text = await tracePromptText(page)
+    expect(text, '上游工具调用段没出现').toContain('<上游工具调用·check>')
+    expect(text, '调用行缺旧值（前：）').toContain(
+      '- write_state({"path":"1","value":"mock-t1"}) 前：VAL_PLACE_A1',
+    )
+    expect(text, '调用行缺新值（后：）').toContain('后：mock-t1')
+    expect(text, '前 / 后不能都写成执行结果').not.toContain('前：mock-t1')
+  })
+})
+
+/**
  * 开场白作为历史的第一条：新存档第一次跑回合时，历史块应当是「开场白 → 本回合行动」。
  * 这条只能在界面上看（提示词住 trace），所以放在 e2e：种一张开场白有正文的卡、跑一回合，读 trace。
  */

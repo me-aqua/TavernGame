@@ -109,12 +109,14 @@ test.describe('眼睛：状态元素（左栏）', () => {
 
     const prompt = page.locator(OUTPUT_PROMPT)
     // 元素 1 这一回合已被判定节点写成 mock-t1（同一回合内可见，P2）⇒ 关掉眼睛后状态树里不许有它。
-    // ⚠️ `<上游工具调用·check>` 这一段合法地带着 write_state 的入参（契约 §5）⇒ 只判状态树那一段。
+    // ⚠️ `<上游工具调用·check>` 这一段合法地带着 write_state 的前 / 后（契约 §5）⇒ 只判状态树那一段；
+    // 旧值只允许出现在「前：」里，那不是状态投影。
     const text = await prompt.innerText()
     const stateTree = text.split('<世界状态树>')[1]?.split('<游戏历史记录>')[0] ?? ''
     expect(stateTree, '提示词里要有世界状态树这一段').toContain('VAL_MOOD_B2')
-    expect(stateTree, '关掉读眼睛 ⇒ 世界状态树里不许出现元素 1 的值').not.toContain('mock-t1')
-    await expect(prompt).not.toContainText('VAL_PLACE_A1')
+    expect(stateTree, '关掉读眼睛 ⇒ 世界状态树里不许出现元素 1 的新值').not.toContain('mock-t1')
+    expect(stateTree, '关掉读眼睛 ⇒ 世界状态树里也不许出现元素 1 的旧值').not.toContain('VAL_PLACE_A1')
+    expect(text, '旧值只允许出现在上游工具调用段的「前：」里').toContain('前：VAL_PLACE_A1')
     await expect(prompt).toContainText('VAL_MOOD_B2')
   })
 
@@ -126,7 +128,11 @@ test.describe('眼睛：状态元素（左栏）', () => {
 
     const prompt = page.locator(OUTPUT_PROMPT)
     await expect(prompt, '判定节点这一回合写的值要立刻进输出节点的提示词').toContainText('mock-t1')
-    await expect(prompt).not.toContainText('VAL_PLACE_A1')
+    const text = await prompt.innerText()
+    const stateTree = text.split('<世界状态树>')[1]?.split('<游戏历史记录>')[0] ?? ''
+    expect(stateTree, '眼睛开着 ⇒ 状态树里是刚写进去的值').toContain('mock-t1')
+    expect(stateTree, '眼睛开着 ⇒ 状态树里不是初值').not.toContain('VAL_PLACE_A1')
+    expect(text, '旧值只允许出现在上游工具调用段的「前：」里').toContain('前：VAL_PLACE_A1')
   })
 })
 

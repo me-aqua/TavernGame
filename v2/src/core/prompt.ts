@@ -8,6 +8,7 @@
  *   3. `<可写状态>` + `node.writable` 按 `pathsOf` 展开的**真实值路径**一行一条：编号、中文名与
  *      **合法 JSON 值形状**（文本 = JSON 字符串 / 下拉 = JSON 字符串且只能是白名单 /
  *      整数 = JSON 整数、范围与步幅）；时间只写 `advance_time`，空写权限明说没有。
+ *      **全部行按 code 数字序排**（含数组字段行与派生行），与 `writable` 的点击顺序无关。
  *      末尾恒有一句「未列出的状态只读」。**非 `output` 节点永远出现**（空也要出现）；
  *      `output` 节点整段不出现（它什么也不写）。
  *   4. `<游戏历史记录>` + 历史条目：开场白（非空时）带 `<开场·故事输出>`；之后每个已完成的回合
@@ -15,7 +16,8 @@
  *      本回合行动恒在最后，带 `<第{save.turn + 1}轮·玩家输入>`。取最近 `historyTurns` 条叙事 +
  *      `historyTurns - 1` 条历史行动，轮号取整条事件流里的实际次序。
  *   5. `<上游输出·{nodeName}>` + 正文（`node.readsUpstream` 点名的那些节点，按**链顺序**取输出，逐字）；
- *      紧跟一段 `<上游工具调用·{nodeName}>`（同一上游本回合**最终成功**的调用，一行一条，没有就不出段）
+ *      紧跟一段 `<上游工具调用·{nodeName}>`（同一上游本回合**最终成功**的调用，一行一条，没有就不出段）：
+ *      `- 工具(参数) 前：<快照> 后：<快照>`；旧 trace 缺 `before` / `after` 时退回 `args` / `result`
  *   6. `<节点提示词>` + 正文（逐字）
  *
  * 空段连标记一起省略：那一段没有正文，就不留一行光秃秃的标题（`<可写状态>` 例外：非 `output` 节点
@@ -605,6 +607,16 @@ export function fieldWriteRuleOf(state: Card['state'], ref: string): string {
   return t('prompt.writableArrayFieldNested', { levels, rule })
 }
 
+/** code 的数字段比较：`2` < `2.1` < `2.1.1` < `2.2` < `3`（与 `reorder.ts` 同一把尺，各自留一份） */
+function compareCodeOrder(left: string, right: string): number {
+  const a = left.split('.').map(Number)
+  const b = right.split('.').map(Number)
+  for (let at = 0; at < Math.min(a.length, b.length); at += 1) {
+    if (a[at] !== b[at]) return a[at] - b[at]
+  }
+  return a.length - b.length
+}
+
 /**
  * `<可写状态>` 的几行：`node.writable` 的每个引用一行（`- <code>「<name>」：<约束>`）。
  *   · 元素 / `.0` 引用 ⇒ 按 `pathsOf` 展开成真实值路径；
@@ -612,18 +624,23 @@ export function fieldWriteRuleOf(state: Card['state'], ref: string): string {
  *   · **数组字段** `2.4.1` ⇒ 一个按数组层嵌套、每层长度 = 那一层当前项目数的数组，只改这一格；
  *   · 时间路径 ⇒ 只写「只能 `advance_time` 推进，不能 `write_state`」；一条都没有 ⇒ `无可写状态`。
  * 容器与字段引用同时开 ⇒ **两行都在**（整表替换与整列替换是两种不同的写操作，增补 §四）。
+ * 全部行按 **code 数字序**排（`2.0` / `2.1` / `2.2` / `2.4` / `2.4.1` / `3`）：与 `writable` 的
+ * 点击顺序、派生顺位都无关；行内容一个字不动，只换次序。
  * 末尾恒有一句「未列出的状态只读」——这是写权限的权威说明，节点提示词里的说法不作数。
  * `output` 节点整段不出现（见 `buildPrompt`）。
  */
 function writableLinesOf(card: Card, node: ChainNode): string[] {
   const refs = [...new Set(node.writable)]
-  const lines: string[] = []
+  const entries: { code: string; line: string }[] = []
   const emitted = new Set<string>()
   for (const ref of refs) {
     const field = isFieldRef(card.state, ref) ? refElementOf(card.state, ref) : undefined
     if (field) {
       const name = field.name
-      lines.push(`${t('prompt.stateLine', { code: ref, name })}${fieldWriteRuleOf(card.state, ref)}`)
+      entries.push({
+        code: ref,
+        line: `${t('prompt.stateLine', { code: ref, name })}${fieldWriteRuleOf(card.state, ref)}`,
+      })
       continue
     }
     for (const path of refPathsOf(card.state, ref)) {
@@ -632,7 +649,10 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
       // `pathsOf` 产出的路径一定属于某个元素（`chainIssues` 已把悬空引用拦在保存之前）
       const element = elementOfPath(card.state, path) as Card['state'][number]
       const rule = element.type === 'time' ? t('prompt.writableTime') : writeRuleOf(card.state, element)
-      lines.push(`${t('prompt.stateLine', { code: path, name: element.name })}${rule}`)
+      entries.push({
+        code: path,
+        line: `${t('prompt.stateLine', { code: path, name: element.name })}${rule}`,
+      })
     }
   }
   // 派生写权限：写源数组容器 ⇒ 直接引用者的**自身值**也可写（与引擎 applyWrite 同一口径，只一跳）
@@ -646,21 +666,39 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
       const root = arrayRootOf(card.state, element.code)
       if (root === undefined || coveredRefs.has(root) || emitted.has(element.code)) continue
       emitted.add(element.code)
-      lines.push(
-        `${t('prompt.stateLine', { code: element.code, name: element.name })}${fieldWriteRuleOf(card.state, element.code)}`,
-      )
+      entries.push({
+        code: element.code,
+        line: `${t('prompt.stateLine', { code: element.code, name: element.name })}${fieldWriteRuleOf(card.state, element.code)}`,
+      })
       continue
     }
     const [ownPath] = pathsOf(card.state, element.code)
     if (ownPath === undefined || emitted.has(ownPath)) continue
     emitted.add(ownPath)
-    lines.push(
-      `${t('prompt.stateLine', { code: ownPath, name: element.name })}${writeRuleOf(card.state, element)}`,
-    )
+    entries.push({
+      code: ownPath,
+      line: `${t('prompt.stateLine', { code: ownPath, name: element.name })}${writeRuleOf(card.state, element)}`,
+    })
   }
+  entries.sort((left, right) => compareCodeOrder(left.code, right.code))
+  const lines = entries.map((entry) => entry.line)
   if (lines.length === 0) lines.push(t('prompt.writableEmpty'))
   lines.push(t('prompt.writableReadOnly'))
   return lines
+}
+
+/**
+ * 一次上游工具调用写成一行：`- <工具名>(<紧凑 JSON 参数>) 前：<快照> 后：<快照>`。
+ * 快照是引擎落进 `TraceToolCall.before` / `after` 的**状态值**（时间 = 格式化后的时间串）；
+ * 字符串原样、其余按 JSON 写（与老的 `result` 同一口径，不重复套一层引号）。
+ * 旧存档 / 旧调用没有前 / 后两格时退回 `args` / `result`；`result` 也缺就只留「前」。
+ */
+function toolCallLineOf(call: TraceToolCall): string {
+  const before = call.before === undefined ? call.args : call.before
+  const after = call.after === undefined ? call.result : call.after
+  const snapshot = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value))
+  const line = `- ${call.name}(${JSON.stringify(call.args)}) ${t('prompt.toolBefore')}${snapshot(before)}`
+  return after === undefined ? line : `${line} ${t('prompt.toolAfter')}${snapshot(after)}`
 }
 
 // 拼一个节点的提示词：六段按契约顺序接起来，眼睛没打开的段一个字都不放
@@ -707,10 +745,7 @@ export function buildPrompt({ card, save, node, action, outputs, toolCalls = {} 
     }
     const calls = toolCalls[other.id] ?? []
     if (calls.length > 0) {
-      const lines = calls.map(
-        (call) =>
-          `- ${call.name}(${JSON.stringify(call.args)})${call.result === undefined ? '' : ` \u2192 ${call.result}`}`,
-      )
+      const lines = calls.map((call) => toolCallLineOf(call))
       blocks.push(`<${t('prompt.upstreamToolsBlock', { name: other.name })}>\n${lines.join('\n')}`)
     }
   }

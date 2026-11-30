@@ -59,6 +59,15 @@ function flowCard() {
   }
 }
 
+/** 细条几何判据的基线：节点名恰好 5 个汉字（最长的合法名字宽度） */
+function fiveCharNameCard() {
+  const base = flowCard()
+  return {
+    ...base,
+    chain: base.chain.map((item) => (item.id === 'check' ? { ...item, name: '五字节点名' } : item)),
+  }
+}
+
 /** 去掉 extra 的三节点基线（警告用例从它出发；仍然零警告） */
 function threeNodeCard() {
   const base = flowCard()
@@ -159,10 +168,15 @@ async function measureWorkflowRows(page) {
         indexRight: indexRect.right,
         nameLeft: nameRect.left,
         nameRight: nameRect.right,
+        nameScrollWidth: name.scrollWidth,
+        nameClientWidth: name.clientWidth,
         rowLeft: rowRect.left,
         rowRight: rowRect.right,
         rowWidth: rowRect.width,
         rowHeight: rowRect.height,
+        rowScrollWidth: row.scrollWidth,
+        rowClientWidth: row.clientWidth,
+        textOverflow: style.textOverflow,
         border: [
           style.borderTopWidth,
           style.borderRightWidth,
@@ -646,13 +660,58 @@ test('序号自动重算：改名 / 拖拽后仍是 n + 名字；落盘 name 不
   ).toBe(true)
 })
 
-test('细条宽度固定：拖左栏 / 右栏分隔条都不改变细条宽度', async ({ page }) => {
+test('细条宽度固定且 ≤152：拖左栏 / 右栏分隔条都不改变细条宽度', async ({ page }) => {
   await openEditor(page)
   const before = await widthOf(page, STRIP)
   expect(before).toBeGreaterThan(0)
+  expect(before, '细条必须收窄到 152px 以内（验收后修：168 → 150）').toBeLessThanOrEqual(152)
 
   await dragSplitter(page, 'left', 60)
   expect(await widthOf(page, STRIP), '拖左栏不动细条').toBe(before)
   await dragSplitter(page, 'right', -60)
   expect(await widthOf(page, STRIP), '拖右栏不动细条').toBe(before)
+})
+
+test('细条 ≤152px 仍装得下 5 个汉字的节点名 + 读 / ×（不截断、不溢出）', async ({ page }) => {
+  await openEditor(page, fiveCharNameCard())
+  expect(await widthOf(page, STRIP), '细条宽度上界').toBeLessThanOrEqual(152)
+
+  // 选中 extra：check（5 个汉字的行）显示「读」，extra 行显示「×」——两种控件各在一条行上
+  await page.locator(node('extra')).click()
+  const rows = await measureWorkflowRows(page)
+  const named = rows.find((row) => row.order === 1)
+  expect(named, 'check 节点行').toBeDefined()
+  expect(named.nameText, '5 个汉字的节点名逐字显示').toBe('五字节点名')
+
+  // 名字没有触发省略号：内容宽度装得进元素；行也没有横向溢出
+  expect(
+    named.nameScrollWidth,
+    `5 个汉字被截断：scrollWidth=${named.nameScrollWidth} / clientWidth=${named.nameClientWidth}`,
+  ).toBeLessThanOrEqual(named.nameClientWidth + 1)
+  for (const row of rows) {
+    expect(
+      row.rowScrollWidth,
+      `第 ${row.order + 1} 行横向溢出：scrollWidth=${row.rowScrollWidth} / clientWidth=${row.rowClientWidth}`,
+    ).toBeLessThanOrEqual(row.rowClientWidth + 1)
+  }
+
+  // 读 / × 都真的排在这一行里（不伸出细条右缘），也不压住名字
+  const strip = await page.locator(STRIP).boundingBox()
+  const checkRow = named
+  const extraRow = rows.find((row) => row.order === 2)
+  expect(checkRow.readLeft, 'check 是 extra 的上游 ⇒ 有读按钮').not.toBeNull()
+  expect(extraRow.removeLeft, '所选 normal（extra）⇒ 有 ×').not.toBeNull()
+  for (const [row, control] of [
+    [checkRow, 'read'],
+    [extraRow, 'remove'],
+  ]) {
+    const left = control === 'read' ? row.readLeft : row.removeLeft
+    const right = control === 'read' ? row.readRight : row.removeRight
+    expect(left, `第 ${row.order + 1} 行 ${control} 左缘`).not.toBeNull()
+    expect(left, `第 ${row.order + 1} 行 ${control} 伸出细条左缘`).toBeGreaterThanOrEqual(strip.x - 1)
+    expect(right, `第 ${row.order + 1} 行 ${control} 伸出细条右缘`).toBeLessThanOrEqual(
+      strip.x + strip.width + 1,
+    )
+    expect(left, `第 ${row.order + 1} 行 ${control} 压住名字`).toBeGreaterThanOrEqual(row.nameRight - 1)
+  }
 })

@@ -267,6 +267,13 @@ export interface ProviderToolCall {
 export interface TraceToolCall extends ProviderToolCall {
   /** 执行结果的可读文本（推进后的时间 / 写入的值）；没执行成功就不会有这条 trace */
   result?: string
+  /**
+   * 执行**前**被寻址的那一格状态快照：`advance_time` = 格式化后的时间串；
+   * `write_state` = 目标值（字段引用 `2.4.1` 取整个容器列表）。旧存档没有这一格。
+   */
+  before?: unknown
+  /** 执行**后**同一格的快照（与 `before` 同一把尺）；旧存档没有这一格 */
+  after?: unknown
 }
 
 /** token 用量（各家字段名不同，这里统一成三个数） */

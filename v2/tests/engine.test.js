@@ -289,9 +289,23 @@ describe('引擎：调试读数落盘（trace / turnStats）', () => {
         name: 'advance_time',
         args: { amount: 1, unit: 'day' },
         result: '2024-01-02 08:05（周二）',
+        before: '2024-01-01 08:05（周一）',
+        after: '2024-01-02 08:05（周二）',
       },
     ])
     expect(time.output).toBe('')
+
+    // 判定节点：写文本根 1 ⇒ before / after 是那一格的前后值（不是只留执行结果）
+    const check = traceOf(result, 'check')
+    expect(check.toolCalls).toEqual([
+      {
+        name: 'write_state',
+        args: { path: '1', value: 'mock-t1' },
+        result: 'mock-t1',
+        before: 'VAL_PLACE_A1',
+        after: 'mock-t1',
+      },
+    ])
     expect(time.usage).toBeNull()
     expect(time.tps).toBeNull()
     expect(typeof time.durationMs).toBe('number')
@@ -382,7 +396,11 @@ describe('引擎：同一回合内的写入立刻可见（P2）', () => {
     expect(prompt, '时间节点推进后的钟要进输出节点的提示词').toContain('2024-01-02 08:05（周二）')
     // 判定节点先跑：元素 1 被写成 mock-t1，输出节点读到的必须是新值
     expect(prompt, '判定节点这一回合写的值要立刻可见').toContain('mock-t1')
-    expect(prompt, '旧值不该还留在提示词里').not.toContain('VAL_PLACE_A1')
+    const stateSection = prompt.split('\n\n').find((block) => block.startsWith('<世界状态树>'))
+    expect(stateSection, '旧值不该还留在状态树里').not.toContain('VAL_PLACE_A1')
+    expect(prompt, '旧值只允许出现在上游工具调用段的「前：」里（那是状态变化读数，不是状态投影）').toContain(
+      '前：VAL_PLACE_A1',
+    )
     // 没被写过的元素照旧
     expect(prompt).toContain('VAL_MOOD_B2')
 

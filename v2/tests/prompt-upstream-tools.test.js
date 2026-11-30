@@ -3,7 +3,8 @@
  *
  * 契约一句话：节点 `readsUpstream` 点名了某个上游 ⇒ 除 `<上游输出·{name}>` 外，再拼一段
  * `<上游工具调用·{name}>`，内容是该上游**本回合最终成功执行**的调用（按执行顺序、紧凑 JSON 参数、
- * 有 `result` 就拼 ` → result`）；没有调用就不出这一段；**只认 `readsUpstream`**。
+ * 前 / 后 = 引擎落进 trace 的状态快照；旧 trace 缺前 / 后 ⇒ 分别退回 args / result）；没有调用就不出这一段；
+ * **只认 `readsUpstream`**。
  *
  * 🔴 **API 假设（契约没点名入口）**：`buildPrompt` 多收一个
  * `toolCalls: Record<string, TraceToolCall[]>` —— 键与 `outputs` 同构（上游节点 id），
@@ -84,7 +85,7 @@ function upstreamMarkers(prompt) {
 }
 
 describe('上游工具调用 · 段的形状（§5）', () => {
-  it('契约例子的两行逐字：紧凑 JSON 参数 + ` → result`', async () => {
+  it('契约例子的两行逐字：紧凑 JSON 参数 + 前 / 后（旧调用缺前 / 后 ⇒ 退回 args / result）', async () => {
     const text = await promptOf({
       toolCalls: {
         check: [
@@ -95,8 +96,56 @@ describe('上游工具调用 · 段的形状（§5）', () => {
       },
     })
     expect(callsBlockOf(text, 'check'), 'check 的调用段正文').toEqual([
-      '- write_state({"path":"2.2","value":65}) → 65',
-      '- advance_time({"amount":30,"unit":"minute"}) → 2024-02-10 09:30',
+      '- write_state({"path":"2.2","value":65}) 前：{"path":"2.2","value":65} 后：65',
+      '- advance_time({"amount":30,"unit":"minute"}) 前：{"amount":30,"unit":"minute"} 后：2024-02-10 09:30',
+    ])
+  })
+
+  it('引擎给了前 / 后 ⇒ 逐字用状态值，不再退回参数 / 结果', async () => {
+    const text = await promptOf({
+      toolCalls: {
+        check: [
+          {
+            name: 'write_state',
+            args: { path: '2.2', value: 65 },
+            result: '65',
+            before: 60,
+            after: 65,
+          },
+          {
+            name: 'advance_time',
+            args: { amount: 30, unit: 'minute' },
+            result: '2024-02-10 09:30',
+            before: '2024-02-10 09:00',
+            after: '2024-02-10 09:30',
+          },
+        ],
+      },
+    })
+    expect(callsBlockOf(text, 'check')).toEqual([
+      '- write_state({"path":"2.2","value":65}) 前：60 后：65',
+      '- advance_time({"amount":30,"unit":"minute"}) 前：2024-02-10 09:00 后：2024-02-10 09:30',
+    ])
+    const line = callsBlockOf(text, 'check')[0]
+    expect(line, '前 / 后是旧值 / 新值，不是只重复执行结果').not.toContain('前：65 后：65')
+  })
+
+  it('对象快照按 JSON 写（字段引用的前后是整个容器列表）', async () => {
+    const text = await promptOf({
+      toolCalls: {
+        check: [
+          {
+            name: 'write_state',
+            args: { path: '2.4.1', value: ['A'] },
+            result: '["A"]',
+            before: [{ id: 'id_1', '2.4.1': 'OLD' }],
+            after: [{ id: 'id_1', '2.4.1': 'A' }],
+          },
+        ],
+      },
+    })
+    expect(callsBlockOf(text, 'check')).toEqual([
+      '- write_state({"path":"2.4.1","value":["A"]}) 前：[{"id":"id_1","2.4.1":"OLD"}] 后：[{"id":"id_1","2.4.1":"A"}]',
     ])
   })
 
@@ -140,10 +189,12 @@ describe('上游工具调用 · 段的形状（§5）', () => {
     ])
   })
 
-  it('没有 result 的调用：不拼 ` → `，只留 `工具(参数)`', async () => {
+  it('没有 result 的调用：只留「前」，不拼「后」', async () => {
     const text = await promptOf({ toolCalls: { check: [write('2.2', 65)] } })
-    expect(callsBlockOf(text, 'check')).toEqual(['- write_state({"path":"2.2","value":65})'])
-    expect(callsBlockOf(text, 'check').join('\n'), '没有结果就不许凭空补一个箭头').not.toContain('→')
+    expect(callsBlockOf(text, 'check')).toEqual([
+      '- write_state({"path":"2.2","value":65}) 前：{"path":"2.2","value":65}',
+    ])
+    expect(callsBlockOf(text, 'check').join('\n'), '没有结果就不许凭空补一个「后」').not.toContain('后：')
   })
 
   it('上游输出是空串（普通节点本来就不产正文）：调用段仍然出现', async () => {
@@ -153,7 +204,7 @@ describe('上游工具调用 · 段的形状（§5）', () => {
     })
     expect(text, '输出段没有正文 ⇒ 不出这一块').not.toContain('<上游输出·check>')
     expect(callsBlockOf(text, 'check'), '没有正文时调用段是这一段唯一的内容').toEqual([
-      '- write_state({"path":"2.2","value":65})',
+      '- write_state({"path":"2.2","value":65}) 前：{"path":"2.2","value":65}',
     ])
   })
 })
@@ -250,12 +301,18 @@ describe('上游工具调用 · 引擎到提示词那一跳', () => {
     expect(worker, 'worker 要有 trace').toBeTruthy()
     expect(worker.detail.attempts, '正控：这一回合真的失败过一次').toHaveLength(2)
     expect(worker.detail.attempts[0].toolCalls, '失败尝试里成功的那一条只用于排障').toEqual([
-      { name: 'write_state', args: { path: '1', value: 'ATTEMPT1' }, result: 'ATTEMPT1' },
+      {
+        name: 'write_state',
+        args: { path: '1', value: 'ATTEMPT1' },
+        result: 'ATTEMPT1',
+        before: 'VAL_PLACE_A1',
+        after: 'ATTEMPT1',
+      },
     ])
 
     const text = downstreamPrompt()
     expect(callsBlockOf(text, 'worker'), '只留最终成功那一条调用').toEqual([
-      '- write_state({"path":"1","value":"FINAL"}) → FINAL',
+      '- write_state({"path":"1","value":"FINAL"}) 前：VAL_PLACE_A1 后：FINAL',
     ])
     expect(text, '失败尝试的调用（ATTEMPT1）不许进提示词').not.toContain('ATTEMPT1')
     expect(text, '失败尝试的正文也不许进提示词').not.toContain('UP_ATTEMPT1')

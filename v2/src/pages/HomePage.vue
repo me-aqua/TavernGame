@@ -97,6 +97,11 @@ function isSelected(entry: CardEntry): boolean {
   return entry.card !== undefined && entry.card.id === selectedCardId.value
 }
 
+/** 这一行是不是正在改名（卡行 / 存档行共用；改名中要撤掉选中态，见 `<style>`） */
+function isRenaming(kind: 'card' | 'save', id: string | undefined): boolean {
+  return renaming.value !== null && renaming.value.kind === kind && renaming.value.id === id
+}
+
 function countOf(cardId: string): number {
   return saves.value.filter((save) => save.cardId === cardId).length
 }
@@ -259,7 +264,11 @@ function go(hash: string): void {
             v-for="(entry, index) in cardEntries"
             :key="`card-${index}`"
             class="item"
-            :class="{ selected: isSelected(entry), invalid: entry.error !== undefined }"
+            :class="{
+              selected: isSelected(entry),
+              invalid: entry.error !== undefined,
+              renaming: isRenaming('card', entry.card?.id),
+            }"
             :data-card-id="rawId(entry.raw)"
             :data-invalid-card="entry.error ? '' : undefined"
             @click="selectCard(entry)"
@@ -341,7 +350,7 @@ function go(hash: string): void {
             v-for="(entry, index) in saveEntries"
             :key="`save-${index}`"
             class="item"
-            :class="{ invalid: entry.error !== undefined }"
+            :class="{ invalid: entry.error !== undefined, renaming: isRenaming('save', entry.save?.id) }"
             :data-save-id="rawId(entry.raw)"
             :data-invalid-save="entry.error ? '' : undefined"
             @click="openSave(entry)"
@@ -480,6 +489,27 @@ function go(hash: string): void {
 /* 深底上的次要文字（存档数 / 卡名与回合）跟着换浅色，否则那一行看不清 */
 .item.selected .muted {
   color: var(--active-ink);
+}
+
+/*
+ * 改名中的行：撤掉选中态（深底 / accent 边框 / 浅字 / 600），只让输入框自己说话 ——
+ * 焦点在 `.rename` 上时留 2px accent 边框；提交、Esc 或失焦后 `renaming` 摘掉，选中态自然回来。
+ * 这一条必须排在 `.item.selected` 之后：两者特异性相同，靠次序覆盖。
+ */
+.item.renaming {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.item.renaming .muted {
+  color: var(--ink-soft);
+}
+
+.item.renaming .rename:focus {
+  border: 2px solid var(--accent);
+  outline: none;
 }
 
 /* 坏项：虚线危险边框 + 手型取消（它没有任何入口），原因那一行与徽标同色 */
