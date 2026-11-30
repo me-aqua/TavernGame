@@ -2,7 +2,7 @@
  * 阶段 5 · 字典转换（第二批）的**编辑器 e2e**（最终拍板版）。
  *
  * 这一份量的是作者在界面上点得到的那几件事（`object` 已删除）：
- *   · 有孩子的文本行显示「文本 · 结构体」（底层仍是 text）；没有孩子的不显示；
+ *   · 文本行一律显示「文字」（**不再带「结构体」后缀**，底层仍是 text）；有孩子 / 没孩子都一样；
  *   · 数组 → 字典 / 字典 → 数组：键序、id、保存刷新后还在；
  *   · 字典 → 文本 / 数组 → 文本：自身值恒空，键（首字段）→ 孩子 `.1`、其余 → `.2...`；
  *   · 没有孩子的文本 → 字典 = **一条只有键的 entry**；→ 数组 = **一项只有 `.1`**；
@@ -11,7 +11,7 @@
  *   · 整个转换是**一次可撤销动作**：Ctrl+Z 把树退回转换前；
  *   · 存档编辑器里类型下拉全部 disabled。
  *
- * 判据只用 `data-*` 钩子；界面文案只钉「是中文 / 含结构体」，不抄编辑器自己的措辞。
+ * 判据只用 `data-*` 钩子；界面文案只钉「文字 / 不再含结构体」，不抄编辑器自己的措辞。
  */
 import { expect, test } from '@playwright/test'
 import { CJK, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
@@ -83,19 +83,23 @@ async function optionsOf(page, selector) {
   return page.locator(`${selector} option`).evaluateAll((options) => options.map((option) => option.value))
 }
 
-test.describe('类型标签：有孩子的文本 = 「… · 结构体」（规则 11）', () => {
-  test('有孩子的文本行：下拉显示含「结构体」，底层 value 仍是 text', async ({ page }) => {
+test.describe('类型标签：文本一律 = 「文字」（不再显示结构体）', () => {
+  test('有孩子的文本行：下拉正好显示「文字」，没有「结构体」后缀，底层 value 仍是 text', async ({ page }) => {
     await openEditor(page, matrixCard('text'))
     await select(page, '2')
     expect(await page.locator(typeSelect).inputValue(), '底层类型仍是 text').toBe('text')
-    expect(await selectedLabel(page), '有孩子的文本要显示结构体').toContain('结构体')
+    const label = await selectedLabel(page)
+    expect(label, '有孩子的文本显示「文字」').toBe('文字')
+    expect(label, '不再显示「结构体」后缀').not.toContain('结构体')
   })
 
-  test('没有孩子的文本行：下拉不显示「结构体」', async ({ page }) => {
+  test('没有孩子的文本行：也正好显示「文字」，没有「结构体」', async ({ page }) => {
     await openEditor(page, leafCard('text'))
     await select(page, '2')
     expect(await page.locator(typeSelect).inputValue()).toBe('text')
-    expect(await selectedLabel(page), '没有孩子就不显示结构体').not.toContain('结构体')
+    const label = await selectedLabel(page)
+    expect(label, '没有孩子的文本也显示「文字」').toBe('文字')
+    expect(label, '没有「结构体」').not.toContain('结构体')
   })
 })
 

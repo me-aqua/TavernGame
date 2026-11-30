@@ -3,7 +3,7 @@
  * 中栏 · 选中状态元素时的那张表（CONTRACT §8.2）：类型、名字、备注、类型自己的格子、初始值。
  *
  * 作者能选的类型是**文字 / 数字 / 下拉 / 数组 / 字典 / 引用**（挑哪几档住在 `state-types.ts`）；
- * **有孩子的文字**在下拉里显示成「文字 · 结构体」，底层 `type` 仍是 `text`。
+ * **有孩子的文字**仍显示成「文字」（底层 `type` 也是 `text`，结构体不是一档类型）。
  *
  * **第一行「类型」对时间元素就是模式选择器**（CONTRACT §2.6）：选中的是时间元素时它显示
  * 年-分钟 / 年-日期 / 天数-分钟，底层 `type` 永远是 `time`；作者能选哪几个模式只由 `TIME_MODES` 决定。
@@ -42,7 +42,6 @@ import { HOLIDAY_GROUPS, NO_HOLIDAYS } from '../core/holidays'
 import {
   TIME_MODES,
   cellsOfMode,
-  childrenOf,
   elementOfPath,
   formatTime,
   integerRangeOf,
@@ -86,11 +85,9 @@ const emit = defineEmits<{
   current: [path: string, value: TreeValue]
 }>()
 
-/** 类型标签住文案表：`editor.typeText` / `editor.typeInteger` / …；有孩子的文字多一个「· 结构体」 */
+/** 类型标签住文案表：`editor.typeText` / `editor.typeInteger` / …（有孩子的文字也只显示「文字」） */
 function typeLabel(type: StateType): string {
-  const label = t(`editor.type${type.charAt(0).toUpperCase()}${type.slice(1)}`)
-  const struct = type === 'text' && childrenOf(props.state, props.element.code).length > 0
-  return struct ? `${label} \u00b7 ${t('editor.typeObject')}` : label
+  return t(`editor.type${type.charAt(0).toUpperCase()}${type.slice(1)}`)
 }
 
 /** 类型下拉的每一档（规则住在 `state-types.ts`：引用可以住在任何标量位置） */

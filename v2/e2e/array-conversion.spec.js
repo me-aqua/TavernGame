@@ -102,20 +102,13 @@ test.describe('数组行的类型下拉（增补 §四.1）', () => {
       options.map((option) => option.value),
       '数组行六档，顺序就是这六档',
     ).toEqual(['text', 'integer', 'enum', 'array', 'dictionary', 'ref'])
-    expect(options.map((option) => option.text)).toEqual([
-      '文字 · 结构体',
-      '数字',
-      '下拉',
-      '数组',
-      '字典',
-      '引用',
-    ])
+    expect(options.map((option) => option.text)).toEqual(['文字', '数字', '下拉', '数组', '字典', '引用'])
     expect(options.map((option) => option.value)).not.toContain('object')
     expect(options.map((option) => option.value)).not.toContain('time')
     expect(
       options.map((option) => option.text),
-      '没有孩子才不显示结构体',
-    ).toContain('文字 · 结构体')
+      '有孩子的数组行也不再给「文字」加结构体后缀',
+    ).not.toContain('文字 · 结构体')
     expect(options.map((option) => option.text)).not.toContain('时间')
     await expect(page.locator(typeSelect)).toHaveValue('array')
   })

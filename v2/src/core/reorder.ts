@@ -4,6 +4,7 @@
  * 左栏状态树只允许**同父同级**换序：按新顺序重编号 `1..n`，被拖子树的整段 code 一起改；
  * 初始值键、`reads` / `writable`、ref 的源 / 投影 / 筛选字段走同一张映射表。
  * `readsUpstream` 存的是节点 id，不是状态 code，不参与映射。时间 `0` 固定第一位。
+ * 字典只有**模板字段** `<D>.1..n` 互相换序：键元素 `<D>.0` 钉在第一位（不能拖、也不能把字段插到它前面）。
  *
  * 右栏提示词只换 `prompts` 数组顺序：`opening` 固定第一位，id 与正文一字不动。
  *
@@ -11,7 +12,14 @@
  */
 import { t } from '../i18n'
 import { AppError } from './errors'
-import { childrenOf, elementAt, isRecord, parentOfCode, subtreeCodes } from './state-codes'
+import {
+  childrenOf,
+  elementAt,
+  isDictionaryKeyElement,
+  isRecord,
+  parentOfCode,
+  subtreeCodes,
+} from './state-codes'
 import { cloneValue, remapArrayValue } from './state-array'
 import { OPENING_PROMPT_ID } from './schema'
 import type { ArrayValue, Card, InitialTable, StateElement, TreeValue } from './types'
@@ -59,6 +67,7 @@ export function reorderState(card: Card, sourceCode: string, targetCode: string,
  * 左栏：把 `sourceCode` 拖到同父兄弟 `targetCode` 的前 / 后，并返回**旧 code → 新 code** 的映射。
  *
  * 只许同父同级；时间 `0` 不能动、也不能被别的行插到前面；目标不能在自己的子树里。
+ * 字典里键元素 `<D>.0` 不动、模板字段 `<D>.1..n` 重编号（落到键元素后面 = 插到模板字段最前）。
  * 换序后同层兄弟重编号 `1..n`（根层是 `1..n`、时间仍是 `0`），整棵子树的 code 一起改；
  * 初始值表（含数组 item 的字段键）、链的 `reads` / `writable`、ref 的三个 code 格跟着映射。
  * 映射覆盖**全部**状态元素（未动的 code 是恒等项，被重编号的含整棵子树与 `<code>.0`），
@@ -81,10 +90,16 @@ export function reorderStateWithMapping(
   if (parentOfCode(targetCode) !== parent) {
     throw invalid(t('error.reorderLevel', { source: sourceCode, target: targetCode }))
   }
-  // 字典的字段顺序是「键元素 0 + 模板字段 1..n」的结构，不是作者可排的显示顺序：不参与拖拽
+  // 字典：键元素 `<D>.0` 是键 schema 的固定位（模板字段从 `.1` 起），只有模板字段 `<D>.1..n` 互相换序
   const parentElement = parent === undefined ? undefined : card.state.find((item) => item.code === parent)
   if (parentElement?.type === 'dictionary') {
-    throw invalid(t('error.reorderDictionaryKey', { parent: String(parent) }))
+    if (isDictionaryKeyElement(card.state, source)) {
+      throw invalid(t('error.reorderDictionaryKey', { code: sourceCode }))
+    }
+    // 插到键元素前面 = 模板字段跑到第一位：键元素必须打头
+    if (targetCode === `${parentElement.code}.0` && placement === 'before') {
+      throw invalid(t('error.reorderDictionaryKey', { code: targetCode }))
+    }
   }
   // 时间 0 占根层第一位：其它根可以落在它后面，不能落到它前面
   if (targetCode === '0' && placement === 'before') throw invalid(t('error.reorderPinned'))
@@ -111,6 +126,18 @@ export function reorderStateWithMapping(
         : orderedSiblings(others, sourceCode, targetCode, placement)
     mapping.set('0', '0')
     ordered.forEach((item, index) => mapSubtree(item.code, String(index + 1)))
+  } else if (parentElement?.type === 'dictionary') {
+    // 键元素不参加重编号（`<D>.0` 恒等）：模板字段按新顺序拿 `<D>.1..n`；
+    // 落到键元素后面（`after`）就是「插到模板字段最前面」
+    const fields = childrenOf(card.state, parentElement.code).filter(
+      (item) => !isDictionaryKeyElement(card.state, item),
+    )
+    const ordered =
+      targetCode === `${parentElement.code}.0`
+        ? [source, ...fields.filter((item) => item.code !== sourceCode)]
+        : orderedSiblings(fields, sourceCode, targetCode, placement)
+    mapping.set(`${parentElement.code}.0`, `${parentElement.code}.0`)
+    ordered.forEach((item, index) => mapSubtree(item.code, `${parentElement.code}.${index + 1}`))
   } else {
     const ordered = orderedSiblings(childrenOf(card.state, parent), sourceCode, targetCode, placement)
     ordered.forEach((item, index) => mapSubtree(item.code, `${parent}.${index + 1}`))

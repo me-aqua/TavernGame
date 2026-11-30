@@ -10,7 +10,9 @@
  *   · 删被引用条目要被拒绝并**点名那个引用**；删没人引用的条目直接成功；
  *   · 空字典（0 条）合法，保存刷新后还是 0 条；
  *   · **编辑器里能新建字典**：非时间元素的类型下拉给全六档（文本 / 整数 / 下拉 / 数组 / 字典 / 引用），
- *     选「字典」当场补出键元素 `<D>.0`（键行不能删 / 不能加孩子 / 不能拖），加模板字段与条目后能保存。
+ *     选「字典」当场补出键元素 `<D>.0`（键行不能删 / 不能加孩子 / 不能拖），加模板字段与条目后能保存；
+ *   · **字典模板字段能互相拖拽换序**：键元素 `<D>.0` 固定第一（不是拖源），模板字段 `<D>.1..n` 之间可拖；
+ *     条目仍是值（不是状态行）⇒ 不可拖、按键升序；行顺序 / code / 字段值一起换，保存刷新仍保持。
  *
  * 判据只用 `data-*` 钩子（钩子见 `DictionaryValue.vue` / `StateTree.vue` / `StateForm.vue`）；
  * 界面文案只钉**卡数据里的中文名**（区域名 / 描述 / 条目键值），不抄编辑器自己的措辞。
@@ -30,6 +32,7 @@ import {
   route,
   tracePrompt,
 } from './support/app.js'
+import { dragRow } from './support/drag-gestures.js'
 import { element, timeElement } from '../tests/support/array-fixtures.js'
 import { stage5Card } from '../tests/support/dict-fixtures.js'
 import { makeNode } from '../tests/support/fixtures.js'
@@ -124,10 +127,28 @@ async function save(page) {
   return page.locator('[data-save-error]').count()
 }
 
+/** 左栏当前行清单：`[code, name]` 按 DOM 顺序 */
+async function treeRows(page) {
+  return page
+    .locator('[data-state-item]')
+    .evaluateAll((rows) =>
+      rows.map((item) => [
+        item.getAttribute('data-state-item'),
+        item.querySelector('[data-state-name]').textContent.trim(),
+      ]),
+    )
+}
+
+/** 某根子树的行清单（根行 + 全部后代，按 DOM 顺序） */
+async function treeRowsUnder(page, root) {
+  const rows = await treeRows(page)
+  return rows.filter(([code]) => code === root || code.startsWith(`${root}.`))
+}
+
 /** 盘上那张卡的根 `1` 初始值表 */
-async function initialTableOf(page) {
+async function initialTableOf(page, cardId = CARD_ID) {
   const cards = await readStorage(page, KEYS.cards)
-  const card = cards.find((item) => item.id === CARD_ID)
+  const card = cards.find((item) => item.id === cardId)
   const root = card.state.find((item) => item.code === '1')
   return root.initial
 }
@@ -457,5 +478,94 @@ test.describe('字典键行的缩进与行高（样例卡 3 主要角色）', ()
 
     expect(key.addChild, '键行不能有 +').toBe(false)
     expect(key.deleteState, '键行不能有 ×').toBe(false)
+  })
+})
+
+test.describe('字典模板字段拖拽换序（键元素 .0 固定第一）', () => {
+  /** 拖 `3.1` 到 `3.2` 后面之后，`3` 子树的行顺序（old 3.2 = 年龄 拿 3.1，old 3.1 = 性别 拿 3.2） */
+  const ROWS_UNDER_3_AFTER = [
+    ['3', '主要角色'],
+    ['3.0', '角色名'],
+    ['3.1', '年龄'],
+    ['3.2', '性别'],
+    ['3.3', '简介'],
+    ['3.4', '当前地点'],
+    ['3.5', '角色状态'],
+    ['3.5.1', '状态'],
+  ]
+
+  test('3.1 拖到 3.2 后面：模板字段换位、键 3.0 仍第一、条目按键序不变、无崩溃；保存刷新仍保持', async ({
+    page,
+  }) => {
+    const card = stage5Card()
+    const pageErrors = []
+    page.on('pageerror', (error) => pageErrors.push(String(error)))
+    await openEditor(page, card)
+
+    // 结构判据：键行不是拖源，模板字段才是（「不可拖」不靠拖了没反应反推）
+    await expect(page.locator(`${row('3.0')}[data-state-drag]`), '键行不是拖源').toHaveCount(0)
+    await expect(page.locator(`${row('3.0')}[draggable="true"]`), '键行不能拖').toHaveCount(0)
+    for (const code of ['3.1', '3.2', '3.3']) {
+      await expect(
+        page.locator(`${row(code)}[data-state-drag="${code}"][draggable="true"]`),
+        `${code} 应该是拖源`,
+      ).toHaveCount(1)
+    }
+
+    // 条目本身在值编辑器里，不是状态行：不带拖源钩子、也不能 draggable
+    await select(page, '3')
+    const dict = page.locator('[data-dictionary="3"]')
+    await expect(dict.locator('[data-dictionary-entry][draggable="true"]')).toHaveCount(0)
+    await expect(dict.locator('[data-state-drag]'), '条目不是状态拖源').toHaveCount(0)
+
+    // 起拖之前：键 3.0 是 3 的第一个孩子
+    const before = await treeRowsUnder(page, '3')
+    expect(before[1][0], '键行 3.0 必须紧跟在容器 3 后面').toBe('3.0')
+
+    await dragRow(page, row('3.1'), row('3.2'), 'after')
+
+    // 等草稿态：行清单（code + name）按新顺序出现，键 3.0 仍是第一个孩子
+    await expect
+      .poll(() => treeRowsUnder(page, '3'), { message: '3.1 应该拖到 3.2 后面，模板字段重编号' })
+      .toEqual(ROWS_UNDER_3_AFTER)
+    expect((await treeRowsUnder(page, '3'))[1][0], '键 3.0 仍第一').toBe('3.0')
+
+    // 条目值跟着换位：键值 / id 不动，3.1 / 3.2 两格互换；条目仍按键升序
+    await select(page, '3')
+    const keyValues = await dict
+      .locator('[data-dictionary-key="3.0"]')
+      .evaluateAll((inputs) => inputs.map((input) => input.value))
+    expect(keyValues, '条目仍按键升序（键值不动）').toEqual(['萨伦', '酒保'])
+
+    expect(await save(page), '换序后的卡应当能保存').toBe(0)
+    const cards = await readStorage(page, KEYS.cards)
+    const saved = cards.find((item) => item.id === card.id)
+    const entries = saved.state.find((item) => item.code === '3').initial[3]
+    expect(
+      entries.map((entry) => entry['3.0']),
+      '保存后条目仍按键序',
+    ).toEqual(['萨伦', '酒保'])
+    expect(
+      entries.map((entry) => [entry['3.1'], entry['3.2']]),
+      '字段值跟着元素走：old 3.1 女 / 男 → 3.2，old 3.2 26 / 40 → 3.1',
+    ).toEqual([
+      [26, '女'],
+      [40, '男'],
+    ])
+    expect(
+      entries.map((entry) => entry.id),
+      '隐藏 id 不动',
+    ).toEqual(['id_1', 'id_2'])
+    expect(
+      saved.state.filter((item) => item.code === '3' || item.code.startsWith('3.')).map((item) => item.code),
+      'state[] 顺序与 code 跟着屏幕走',
+    ).toEqual(ROWS_UNDER_3_AFTER.map(([code]) => code))
+
+    await page.reload()
+    await expect
+      .poll(() => treeRowsUnder(page, '3'), { message: '刷新后顺序仍保持' })
+      .toEqual(ROWS_UNDER_3_AFTER)
+    await expect(page.locator('[data-error]'), '拖拽不能把编辑器弄崩').toHaveCount(0)
+    expect(pageErrors, '拖拽不能抛未捕获异常').toEqual([])
   })
 })

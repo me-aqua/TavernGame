@@ -12,14 +12,23 @@
  *      `refSource` / `refFields` / `refFilter.field`；`readsUpstream` 是节点 id，**不跟着改**；
  *   3. **拒绝**：跨父 / 跨根 / 自己拖自己 / 目标不存在 / 目标是自己的子孙 / 动时间或开场、
  *      或把别的行塞到固定第一位的前面 —— 一律中文 `E_VALIDATION`；
- *   4. **零写入**：失败时入参逐字不变，成功时也不许就地改入参。
+ *   4. **零写入**：失败时入参逐字不变，成功时也不许就地改入参；
+ *   5. **字典模板字段**：键元素 `<D>.0` 固定第一（不是拖源、也不能被插到前面），
+ *      模板字段 `<D>.1..n` 互相换序；条目值 / `reads` / `writable` / `refFields` / `refFilter.field` 跟着映射。
  */
 import { describe, expect, it } from 'vitest'
-import { dragCard, promptCard, rootsCard, textSiblingsCard } from './support/reorder-fixtures.js'
+import {
+  dictionaryReorderCard,
+  dragCard,
+  promptCard,
+  rootsCard,
+  textSiblingsCard,
+} from './support/reorder-fixtures.js'
 import { loadModule } from './support/load.js'
 
 const loadReorder = () => loadModule('core/reorder.ts', () => import('../src/core/reorder.ts'))
 const loadSchema = () => loadModule('core/schema.ts', () => import('../src/core/schema.ts'))
+const loadStateIssues = () => loadModule('core/state-issues.ts', () => import('../src/core/state-issues.ts'))
 
 const CJK = /[\u4e00-\u9fff]/
 
@@ -166,6 +175,93 @@ describe('reorderState：同父兄弟换序（契约 · 左栏）', () => {
     expect(initialOf(next, '2')).toEqual({ 2: 'ONE' })
     expect(initialOf(next, '3')).toEqual({ 3: 'THREE' })
     expect(next.chain[1].reads).toEqual(['2', '1', '3'])
+  })
+})
+
+describe('reorderState：字典模板字段换序（键元素 .0 固定第一）', () => {
+  it('1.1 拖到 1.2 后面：1.0 仍第一，old 1.2 → 1.1 / old 1.1 → 1.2，条目值跟着换', async () => {
+    const { reorderState } = await loadReorder()
+    const { cardIssues } = await loadStateIssues()
+    const card = dictionaryReorderCard()
+    const before = clone(card)
+
+    const next = reorderState(card, '1.1', '1.2', 'after')
+
+    expect(next, '成功必须返回一张新卡').not.toBe(card)
+    expect(codeAndName(next), '键 1.0 仍第一；old 1.2 拿 1.1、old 1.1 拿 1.2、old 1.3 不动').toEqual([
+      '0:time',
+      '1:role',
+      '1.0:roleName',
+      '1.1:age',
+      '1.2:gender',
+      '1.3:note',
+      '2:world',
+      '2.1:picked',
+    ])
+    expect(initialOf(next, '1'), '每条 entry 的字段值按同一张映射表换位（键值与 id 不动）').toEqual({
+      1: [
+        { id: 'id_1', '1.0': 'ALPHA', 1.1: 26, 1.2: 'F', 1.3: 'X' },
+        { id: 'id_2', '1.0': 'BETA', 1.1: 40, 1.2: 'M', 1.3: 'Y' },
+      ],
+    })
+    expect(elementNamed(next, 'roleName'), '键元素自己的 code / 类型 / 名字都不动').toMatchObject({
+      code: '1.0',
+      type: 'text',
+      name: 'roleName',
+    })
+    expect(next.chain[1].reads, 'reads 里的模板字段跟着映射').toEqual(['1.2', '1.1', '1.3', '2.1'])
+    expect(next.chain[1].writable).toEqual(['1.2'])
+
+    const ref = elementNamed(next, 'picked')
+    expect(ref.refSource, 'refSource 指向字典容器本身，不参与重编号').toBe('1')
+    expect(ref.refFields, 'refFields 跟着映射').toEqual(['1.2'])
+    expect(ref.refFilter, 'refFilter.field 跟着映射、value 不动').toEqual({ field: '1.1', value: 26 })
+
+    expect(cardIssues(next), '换序后的卡必须仍然合法（键序 / 条目形状 / 引用都对得上）').toEqual([])
+    expect(card, '入参卡一个字都不许改').toEqual(before)
+  })
+
+  it('键元素 1.0 不能当拖源、也不能被插到前面：中文 E_VALIDATION 且零写入', async () => {
+    const { reorderState } = await loadReorder()
+    const card = dictionaryReorderCard()
+    const before = clone(card)
+
+    for (const [source, target, placement, note] of [
+      ['1.0', '1.1', 'after', '键元素当拖源（后）'],
+      ['1.0', '1.1', 'before', '键元素当拖源（前）'],
+      ['1.1', '1.0', 'before', '把模板字段插到键元素前面'],
+      ['1.3', '1.0', 'before', '把最后一个模板字段插到键元素前面'],
+    ]) {
+      expectInvalid(() => reorderState(card, source, target, placement), note)
+    }
+    expect(card, '被拒时一个字节都不写').toEqual(before)
+  })
+
+  it('落到键元素 1.0 后面：插到模板字段最前（1.0 仍第一），条目值跟着换', async () => {
+    const { reorderState } = await loadReorder()
+    const { cardIssues } = await loadStateIssues()
+    const card = dictionaryReorderCard()
+
+    const next = reorderState(card, '1.3', '1.0', 'after')
+
+    expect(codeAndName(next), 'old 1.3 拿 1.1，old 1.1 / 1.2 顺次后移').toEqual([
+      '0:time',
+      '1:role',
+      '1.0:roleName',
+      '1.1:note',
+      '1.2:gender',
+      '1.3:age',
+      '2:world',
+      '2.1:picked',
+    ])
+    expect(initialOf(next, '1')).toEqual({
+      1: [
+        { id: 'id_1', '1.0': 'ALPHA', 1.1: 'X', 1.2: 'F', 1.3: 26 },
+        { id: 'id_2', '1.0': 'BETA', 1.1: 'Y', 1.2: 'M', 1.3: 40 },
+      ],
+    })
+    expect(elementNamed(next, 'picked').refFilter).toEqual({ field: '1.3', value: 26 })
+    expect(cardIssues(next), '插到模板字段最前之后仍是合法卡').toEqual([])
   })
 })
 

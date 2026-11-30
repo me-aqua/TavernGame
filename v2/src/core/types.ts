@@ -49,7 +49,7 @@ export interface Holidays {
 
 /**
  * 合法的状态类型：**六种**（`text` / `integer` / `enum` / `array` / `dictionary` / `ref`），外加只住根 `0` 的 `time`。
- * 「结构体」不是一种类型 —— 它是**有孩子的 `text`**（编辑器里显示成「文字 · 结构体」）。
+ * 「结构体」不是一种类型 —— 它是**有孩子的 `text`**（编辑器里也只显示成「文字」）。
  */
 export type StateType = 'time' | 'text' | 'integer' | 'enum' | 'array' | 'dictionary' | 'ref'
 
