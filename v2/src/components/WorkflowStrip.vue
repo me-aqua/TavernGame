@@ -159,18 +159,20 @@ function onDragEnd(): void {
         @drop="onDrop(node, $event)"
         @dragend="onDragEnd"
       >
-        <button
-          v-if="isUpstream(index)"
-          type="button"
-          class="chip"
-          data-read-upstream
-          :data-upstream-id="node.id"
-          :data-on="readsUpstream.includes(node.id) ? 'true' : 'false'"
-          :title="t('editor.upstreamEye')"
-          @click.stop="$emit('toggle-read', node.id)"
-        >
-          {{ t('editor.eyeRead') }}
-        </button>
+        <span class="slot read-slot">
+          <button
+            v-if="isUpstream(index)"
+            type="button"
+            class="chip"
+            data-read-upstream
+            :data-upstream-id="node.id"
+            :data-on="readsUpstream.includes(node.id) ? 'true' : 'false'"
+            :title="t('editor.upstreamEye')"
+            @click.stop="$emit('toggle-read', node.id)"
+          >
+            {{ t('editor.eyeRead') }}
+          </button>
+        </span>
         <button
           type="button"
           class="node"
@@ -181,16 +183,18 @@ function onDragEnd(): void {
         >
           {{ node.name }}
         </button>
-        <button
-          v-if="removableOf(node)"
-          type="button"
-          class="icon"
-          :data-node-remove="node.id"
-          :title="t('editor.deleteNode')"
-          @click.stop="$emit('remove', node.id)"
-        >
-          {{ t('common.remove') }}
-        </button>
+        <span class="slot remove-slot">
+          <button
+            v-if="removableOf(node)"
+            type="button"
+            class="icon"
+            :data-node-remove="node.id"
+            :title="t('editor.deleteNode')"
+            @click.stop="$emit('remove', node.id)"
+          >
+            {{ t('common.remove') }}
+          </button>
+        </span>
       </div>
     </div>
   </div>
@@ -200,8 +204,12 @@ function onDragEnd(): void {
 /*
  * 细条宽度固定 132px：比原来的 96 宽出来的一截是给「读 / 节点名 / ×」三件套留的。
  * 它不参与左右栏拖拽（判据只钉「拖左 / 右栏时宽度不变」）。
+ *
+ * `--slot-w` 是两侧**固定槽**的宽：读 chip 正好 30px（`.chip` 的 min-width），删除按钮是 24px 的
+ * `.icon`，居中放进同一个 30px 槽。槽宽写在这一处，行模板只引用。
  */
 .strip {
+  --slot-w: 30px;
   flex: 0 0 auto;
   width: 132px;
   display: flex;
@@ -224,16 +232,30 @@ function onDragEnd(): void {
 }
 
 /*
- * 一行 = 读 chip（可选）+ 节点 + ×（可选）。`position: relative` 给插入线做定位父级；
- * 可拖的行给抓取手势（输出节点不带 `draggable`）。
+ * 一行 = **固定三格**：`[读槽][节点][删除槽]`。
+ *
+ * 为什么是 grid 而不是 flex：两侧按钮是**条件渲染**的（只有所选节点前面的节点才有读 chip、只有所选
+ * 普通节点才有 ×）。用 flex 时缺失的按钮会把宽度让给节点，于是「选中判定」那一行的节点比别的行宽、
+ * 文字左缘也跟着挪 —— 同一列节点看上去在抖。三格写死（两侧各 `--slot-w`、中间 `minmax(0, 1fr)`）之后：
+ * 缺按钮的槽**照样占位**、节点宽度与左缘在**所有行、所有选中态**下逐像素一致。
+ * `position: relative` 给插入线做定位父级；可拖的行给抓取手势（输出节点不带 `draggable`）。
  */
 .row {
   position: relative;
-  display: flex;
-  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: var(--slot-w) minmax(0, 1fr) var(--slot-w);
   gap: 4px;
+  flex: 0 0 auto;
   align-items: center;
   min-width: 0;
+}
+
+/* 两侧固定槽：宽度恒定、内容居中；没有按钮时是一块空占位（不是 0 宽） */
+.slot {
+  width: var(--slot-w);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .row[draggable='true'] {
@@ -263,8 +285,9 @@ function onDragEnd(): void {
   bottom: -1px;
 }
 
+/* 节点格：占满中间那一格（宽度不由内容决定），文字超长省略号 —— 不许把行撑宽 */
 .node {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   height: var(--control-h);
   font-size: var(--fs3);

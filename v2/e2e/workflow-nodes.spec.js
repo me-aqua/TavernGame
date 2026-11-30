@@ -124,6 +124,72 @@ async function storedCard(page) {
   return (await readStorage(page, KEYS.cards)).find((card) => card.id === CARD_ID)
 }
 
+/**
+ * 每一行的三段几何：行内容区左 / 右到节点按钮的距离（= 槽宽 + gap）、节点框、行宽。
+ * 不要求实现给空槽挂钩子：空槽是否保留，用「节点离行内容区左右边距」量。
+ */
+async function measureWorkflowRows(page) {
+  return page.evaluate(`(() => {
+    const rows = [...document.querySelectorAll('[data-workflow-strip] [data-node-order]')]
+    return rows.map((row) => {
+      const node = row.querySelector('[data-node-id]')
+      const read = row.querySelector('[data-read-upstream]')
+      const remove = row.querySelector('[data-node-remove]')
+      const style = getComputedStyle(row)
+      const rowRect = row.getBoundingClientRect()
+      const nodeRect = node.getBoundingClientRect()
+      const contentLeft = rowRect.left + (parseFloat(style.paddingLeft) || 0)
+      const contentRight = rowRect.right - (parseFloat(style.paddingRight) || 0)
+      return {
+        id: node.getAttribute('data-node-id'),
+        selected: node.getAttribute('data-selected') === 'true',
+        gap: parseFloat(style.columnGap) || 0,
+        leftOffset: nodeRect.left - contentLeft,
+        rightOffset: contentRight - nodeRect.right,
+        nodeLeft: nodeRect.left,
+        nodeWidth: nodeRect.width,
+        readWidth: read === null ? null : read.getBoundingClientRect().width,
+        removeWidth: remove === null ? null : remove.getBoundingClientRect().width,
+        rowWidth: contentRight - contentLeft,
+      }
+    })
+  })()`)
+}
+
+/** 小于 1px 的几何误差（浏览器亚像素） */
+const closeEnough = (actual, expected, label) =>
+  expect(Math.abs(actual - expected), `${label}：${actual} vs ${expected}`).toBeLessThanOrEqual(1)
+
+/** 固定三槽：每行 = [读 A][节点 B][× A]；空槽仍占 A；B 与节点左缘不随选中变 */
+async function expectFixedThreeSlots(page, label) {
+  const rows = await measureWorkflowRows(page)
+  expect(rows, `${label}：细条上四个节点行`).toHaveLength(4)
+
+  const { gap } = rows[0]
+  const slotSpan = rows[0].leftOffset // A + gap
+  const nodeWidth = rows[0].nodeWidth
+  const nodeLeft = rows[0].nodeLeft
+  const slotWidth = slotSpan - gap // A
+
+  expect(slotWidth, `${label}：读 / 删槽宽 A > 0`).toBeGreaterThan(0)
+  for (const row of rows) {
+    expect(row.leftOffset, `${label} ${row.id}：左槽宽 = A + gap`).toBeGreaterThan(0)
+    closeEnough(row.leftOffset, slotSpan, `${label} ${row.id}：左槽宽`)
+    closeEnough(row.rightOffset, slotSpan, `${label} ${row.id}：右槽宽`)
+    closeEnough(row.nodeWidth, nodeWidth, `${label} ${row.id}：节点宽 B`)
+    closeEnough(row.nodeLeft, nodeLeft, `${label} ${row.id}：节点左缘`)
+    closeEnough(row.rowWidth, slotSpan * 2 + nodeWidth, `${label} ${row.id}：行宽 = A+gap+B+gap+A`)
+    // 按钮在槽里（槽宽由左右偏移量出；× 是 24px 的 icon，读 chip 30px，都可以小于等于 A）
+    if (row.readWidth !== null) {
+      expect(row.readWidth, `${label} ${row.id}：读按钮要装进左槽`).toBeLessThanOrEqual(slotWidth + 1)
+    }
+    if (row.removeWidth !== null) {
+      expect(row.removeWidth, `${label} ${row.id}：× 要装进右槽`).toBeLessThanOrEqual(slotWidth + 1)
+    }
+  }
+  return rows
+}
+
 test('标题行：＋ 在「工作流」右边；点一下在 output 前加普通节点并自动选中', async ({ page }) => {
   await openEditor(page)
   const title = page.locator(`${STRIP} [data-panel-title]`)
@@ -439,6 +505,37 @@ test('硬校验失败：只出错误清单，不弹警告层（§8.3.6）', asyn
   await expect(page.locator('[data-save-errors]'), '越界是硬错误').toBeVisible()
   await expect(page.locator('[data-save-warning]'), '硬校验失败时警告层不许出现').toHaveCount(0)
   await expect(page.locator('[data-save-ok]')).toHaveCount(0)
+})
+
+test('固定三槽：[读][节点][×] 的槽宽 / 节点框不随选中变化（§4）', async ({ page }) => {
+  await openEditor(page)
+  const unselected = await expectFixedThreeSlots(page, '未选中的链')
+
+  for (const [selectedId, removable] of [
+    ['time', false],
+    ['check', true],
+    ['output', false],
+  ]) {
+    await page.locator(node(selectedId)).click()
+    const rows = await expectFixedThreeSlots(page, `选中 ${selectedId}`)
+    const selected = rows.find((row) => row.id === selectedId)
+    expect(selected.selected, `${selectedId}：选中的那一行`).toBe(true)
+
+    // 选中普通节点：× 出现且宽度 = A；time / output 没有 ×（空槽仍占 A）
+    if (removable) {
+      expect(selected.removeWidth, '选中 normal ⇒ × 出现').not.toBeNull()
+      await expect(page.locator(`[data-node-remove="${selectedId}"]`)).toHaveCount(1)
+    } else {
+      expect(selected.removeWidth, `${selectedId} 不可删 ⇒ × 不渲染`).toBeNull()
+    }
+
+    // 与未选中那一跑逐行对照：节点框宽 / 左缘都不许因为选中而变
+    for (const row of rows) {
+      const baseline = unselected.find((item) => item.id === row.id)
+      closeEnough(row.nodeWidth, baseline.nodeWidth, `选中 ${selectedId} 后 ${row.id} 节点宽`)
+      closeEnough(row.nodeLeft, baseline.nodeLeft, `选中 ${selectedId} 后 ${row.id} 节点左缘`)
+    }
+  }
 })
 
 test('细条宽度固定：拖左栏 / 右栏分隔条都不改变细条宽度', async ({ page }) => {
