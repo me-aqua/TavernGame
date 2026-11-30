@@ -7,7 +7,7 @@
  *   · 目标类型的自己的默认值写 `<字段>.0`；第 2 个内层 item 起丢弃；
  *   · 没有内层 item ⇒ 孩子默认值 + 自己的默认值；外层数组为空 ⇒ 没有实例可改；
  *   · 值仍住在每个外层 item 里，不写回根元素的初始值表；
- *   · 对象字段 / `array → object` / 任何 `time` 方向仍拒（守卫）。
+ *   · 容器字段能转（C10）；任何 `time` 方向仍拒（守卫）。
  *
  * DOM（四档下拉 / 确认层）在 `v2/e2e/array-field-conversion.spec.js`。
  */
@@ -17,8 +17,6 @@ import { loadModule } from './support/load.js'
 
 const loadState = () => loadModule('core/statetree.ts', () => import('../src/core/statetree.ts'))
 const loadSchema = () => loadModule('core/schema.ts', () => import('../src/core/schema.ts'))
-
-const CJK = /[\u4e00-\u9fff]/
 
 /** 抓一个同步调用抛出的错误（没抛就是 null） */
 function errorOf(run) {
@@ -196,7 +194,7 @@ describe('数组字段（有字段）→ text：每个外层实例取第一个�
 })
 
 describe('数组字段换标量 · 嵌套 / 空外层 / 丢弃数', () => {
-  it('嵌套：object 字段里的数组字段（2.4.2.2）也按每个外层实例取第一个内层 item', async () => {
+  it('嵌套：有孩子的文本字段里的数组字段（2.4.2.2）也按每个外层实例取第一个内层 item', async () => {
     const { setElementType, cardIssues } = await loadState()
     const { validateCard } = await loadSchema()
     const { nestedCard } = await import('./support/array-fixtures.js')
@@ -229,30 +227,29 @@ describe('数组字段换标量 · 嵌套 / 空外层 / 丢弃数', () => {
 })
 
 describe('守卫 · 不该放开的仍拒 / 引用逐字保留', () => {
-  it('对象字段不变：2.4.2 → text / integer / enum 仍 E_VALIDATION', async () => {
+  it('有孩子的文本字段能转（C10）：2.4.2 → integer，每个 item 的 own 清成 0、孩子保留', async () => {
     const { setElementType } = await loadState()
     const { nestedCard } = await import('./support/array-fixtures.js')
     const card = nestedCard()
     const before = copy(card)
-    for (const type of ['text', 'integer', 'enum']) {
-      const error = errorOf(() => setElementType(card, '2.4.2', type))
-      expect(error, `对象字段 → ${type} 应当被拒`).not.toBeNull()
-      expect(error.code).toBe('E_VALIDATION')
-      expect(error.message).toMatch(CJK)
-      expect(card).toEqual(before)
-    }
+    const next = setElementType(card, '2.4.2', 'integer')
+    expect(next.state.find((item) => item.code === '2.4.2').type).toBe('integer')
+    expect(itemsOf(next)[0]['2.4.2']).toEqual({
+      '2.4.2.0': 0,
+      '2.4.2.1': '普通',
+      '2.4.2.2': [{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }],
+    })
+    expect(card, '入参卡一个字都不许改').toEqual(before)
   })
 
-  it('array → object / array → time 仍拒，卡一个字不动', async () => {
+  it('array → time 仍拒，卡一个字不动', async () => {
     const { setElementType } = await loadState()
-    for (const type of ['object', 'time']) {
-      const card = fieldArrayCard()
-      const before = copy(card)
-      const error = errorOf(() => setElementType(card, '2.4.3', type))
-      expect(error, `2.4.3 → ${type} 应当被拒`).not.toBeNull()
-      expect(error.code).toBe('E_VALIDATION')
-      expect(card).toEqual(before)
-    }
+    const card = fieldArrayCard()
+    const before = copy(card)
+    const error = errorOf(() => setElementType(card, '2.4.3', 'time'))
+    expect(error, '2.4.3 → time 应当被拒').not.toBeNull()
+    expect(error.code).toBe('E_VALIDATION')
+    expect(card).toEqual(before)
   })
 
   it('引用逐字保留：reads / writable 里的 2.4.3 / 2.4.3.1 转换后仍合法', async () => {

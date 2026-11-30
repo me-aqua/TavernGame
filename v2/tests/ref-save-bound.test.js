@@ -9,12 +9,13 @@
  *
  * 🔴 **这一份里哪些是护栏、哪些红**：
  *   · §一–§三 那一半（`cardIssues` + `saveTreeIssues`）钉的是「实现不许把放行的一侧收得比契约更死」：
- *     移除筛选 / 放宽上下限 / 收紧但当前值仍满足 ⇒ 必须放行；收紧到当前值不满足 ⇒ 必须拒绝。
+ *     移除筛选 / 改筛选而当前值仍满足 ⇒ 必须放行；改到当前值不满足 ⇒ 必须拒绝。
  *   · **冻结那一半**由 `refChangeIssues(prevCard, nextCard, save)` 承担（§四–§六）：
- *     改 `refSource` / `refFields` / 类型 / 子元素 schema / 单↔多 ⇒ 一律拒绝；拒绝要点名存档 id / 元素 / 当前值 / 新约束。
+ *     改 `refSource` / `refFields` / 类型 / 子元素 schema ⇒ 一律拒绝；拒绝要点名存档 id / 元素 / 当前值 / 新约束。
  *     ⚠️ **item 级引用（样例卡的 `2.6.1`）的「当前值」住在 item 里**，`save.tree[路径]` 那一条不存在 ——
  *     判据要求报文用的是**每个 item 的真实值**，不许退化成「空（null）」或因此误放行 / 误拦。
- *   · ⚠️ 跨界：`max` 从 1 调到 >1 会**改值形状**（单 id → id 列表），所以它归「冻结」那一格，不归「放宽」。
+ *   · ⚠️ **ref 没有 `min` / `max`**（阶段 5，恰好一个目标）：卡上带这两个格子 ⇒ 定义层直接拒，
+ *     所以「放宽 / 收紧上下限」「单↔多」这几族判据**退役**（没有主语了）。
  *   · ⚠️ **活卡（卡模式）不受这些限制**：同一批改动在 `cardIssues` 上照过（下面 §七）。
  */
 import { describe, expect, it } from 'vitest'
@@ -24,9 +25,7 @@ import {
   patchElement,
   refCard,
   refChildCard,
-  refElement,
   saveOf,
-  withElement,
   withInitialValue,
 } from './support/ref-fixtures.js'
 import { loadModule } from './support/load.js'
@@ -60,11 +59,6 @@ function saveOfCard(card = refCard()) {
   return saveOf(card)
 }
 
-/** 三个人的队伍（`3.2` 是 2..4 的多引用，候选池 `1.5` 有 id_1..id_3） */
-function threeInParty() {
-  return withInitialValue(refCard(), '3.2', ['id_1', 'id_2', 'id_3'])
-}
-
 describe('存档快照编辑 · 放宽永远允许（§4）', () => {
   it('移除 refFilter：当前值指向「可手持 = 否」的银币也放行', async () => {
     const base = refCard()
@@ -81,13 +75,15 @@ describe('存档快照编辑 · 放宽永远允许（§4）', () => {
     expect((await canWrite(restricted, save)).ok, '把筛选取回来 ⇒ 当前引用不满足，拒绝').toBe(false)
   })
 
-  it('min 调小 / max 调大：永远放行', async () => {
-    const card = threeInParty()
-    const save = saveOfCard(card)
-    const loosened = patchElement(card, '3.2', { min: 0, max: 9 })
-    expect((await canWrite(loosened, save)).ok, 'min↓ / max↑ 是放宽').toBe(true)
-    const halfLoosened = patchElement(card, '3.2', { min: 1 })
-    expect((await canWrite(halfLoosened, save)).ok, '只把 min 调小也是放宽').toBe(true)
+  it('ref 没有 min / max 可改：带 min/max 的旧卡在定义层先被拒（这一族判据退役）', async () => {
+    const { cardIssues } = await loadState()
+    for (const change of [{ min: 0 }, { max: 9 }, { min: 1, max: 3 }]) {
+      const issues = cardIssues(patchElement(refCard(), '2.5', change), { initial: false })
+      expect(
+        issues.some((issue) => issue.code === '2.5'),
+        `${JSON.stringify(change)} 不再属于 ref 的格子`,
+      ).toBe(true)
+    }
   })
 
   it('改筛选字段值，但当前引用仍满足新筛选 ⇒ 放行', async () => {
@@ -100,34 +96,6 @@ describe('存档快照编辑 · 放宽永远允许（§4）', () => {
 })
 
 describe('存档快照编辑 · 收紧只在当前值仍满足时允许（§4）', () => {
-  it('收紧但仍满足：min 2→3 / max 4→3（队伍正好三条）⇒ 放行', async () => {
-    const card = threeInParty()
-    const save = saveOfCard(card)
-    const tightened = patchElement(card, '3.2', { min: 3, max: 3 })
-    expect((await canWrite(tightened, save)).ok, '三条队伍正好满足 3..3').toBe(true)
-  })
-
-  it('收紧到当前值不满足：队伍两条却把 min 提到 3 ⇒ 拒绝，并点名元素与数量', async () => {
-    const card = refCard()
-    const save = saveOfCard(card)
-    const result = await canWrite(patchElement(card, '3.2', { min: 3 }), save)
-    expect(result.ok, '当前只有两条 ⇒ 必须拒绝').toBe(false)
-    const text = JSON.stringify(result.issues)
-    expect(text, '报文必须点名元素 3.2').toContain('3.2')
-    expect(
-      result.issues.every((issue) => CJK.test(issue.message)),
-      '报文必须是中文',
-    ).toBe(true)
-    expect(text, '报文要点名当前数量或新下限').toMatch(/2|3/)
-  })
-
-  it('收紧到当前值不满足：max 从 4 降到 1（队伍两条）⇒ 拒绝', async () => {
-    const card = refCard()
-    const save = saveOfCard(card)
-    const result = await canWrite(patchElement(card, '3.2', { max: 1 }), save)
-    expect(result.ok, 'max = 1 已不再是多引用：两条 id 塞不进单个 id').toBe(false)
-  })
-
   it('收紧筛选：当前主手指银币（筛选改成「可手持 = 否」前先去掉旧筛选）⇒ 受筛选字段限制', async () => {
     const unfiltered = withInitialValue(
       patchElement(refCard(), '2.5', { refFilter: undefined }),
@@ -210,43 +178,23 @@ async function expectFree(prev, next, note) {
   expect(issues, `${note}：不许拦（实际：${JSON.stringify(issues)}）`).toEqual([])
 }
 
-/** item 级单引用 `2.6.3`（→ `1.4`，投影 `1.4.1`，0..1）：每个 item 一个指针 */
-function itemSingleCard(values) {
-  const items = activeBuffs().map((item, index) => ({ ...item, '2.6.3': values[index] }))
-  return withInitialValue(
-    withElement(
-      refCard(),
-      refElement('2.6.3', '来源三', { refSource: '1.4', refFields: ['1.4.1'], min: 0, max: 1 }),
-    ),
-    '2.6',
-    items,
-  )
-}
-
 /**
  * item 级引用的「当前值」住在每个 item 里（`save.tree` 没有 `2.6.1` 这一格）。
  *
- * 🔴 这一组里**有能翻面的**：在「只按顶层路径取当前值」的实现上（2026-11-29 12:15 之前）实测过三种坏样子 ——
- *   · `min` 收紧但每个 item 都满足 ⇒ 被误拦，报文还写成「空（null）」；
+ * 🔴 这一组里**有能翻面的**：在「只按顶层路径取当前值」的实现上（2026-11-29 12:15 之前）实测过两种坏样子 ——
  *   · 加筛选而某个 item 不满足 ⇒ **一条都不报**（该拦的没拦）；
- *   · item 级单↔多的「当前值」写成「空（null）」而不是 item 里的真实指针。
- * 其余两条（item 是 null 时要报 / 全都满足时放行）是**护栏**：它们两头都绿，防的是反向改坏。
+ *   · item 级引用的「当前值」写成「空（null）」而不是 item 里的真实指针。
+ * `min/max` / 单↔多那几族随阶段 5 一起退役（ref 恰好一个目标）。
  */
 describe('refChangeIssues · item 级引用的当前值（§4）', () => {
-  it('min 收紧但每个 item 都满足 ⇒ 放行（不许因为「顶层没有这一格」误拦）', async () => {
-    const prev = itemSingleCard(['id_1', 'id_2'])
-    await expectFree(prev, patchElement(prev, '2.6.3', { min: 1 }), '每个 item 都有 1 个指针')
-  })
-
-  it('min 收紧而某个 item 是 null ⇒ 拒绝并点名元素 / 存档 / 新下限', async () => {
-    const prev = itemSingleCard(['id_1', null])
-    const issues = await changeIssues(prev, patchElement(prev, '2.6.3', { min: 1 }))
-    expect(issues.length, '有一条 item 是 null ⇒ 必须拒').toBeGreaterThan(0)
-    const text = textOf(issues)
-    expect(text, '要点名元素 2.6.3').toContain('2.6.3')
-    expect(text, '要点名存档 id').toContain(saveOf(prev).id)
-    expect(text, '要点名新下限').toMatch(/至少|下限|min/)
-    for (const issue of issues) expect(issue.message).toMatch(CJK)
+  it('item 级引用的当前值来自每个 item 的真实指针（不是顶层空）', async () => {
+    const prev = refCard()
+    await expectFree(prev, JSON.parse(JSON.stringify(prev)), '什么都没改 ⇒ 放行（正控）')
+    const text = textOf(
+      await changeIssues(prev, patchElement(prev, '2.6.1', { refFilter: { field: '1.4.1', value: '微醺' } })),
+    )
+    expect(text, '当前值要点名 item 里的真实指针 id_2').toContain('id_2')
+    expect(text, '不许说成空').not.toContain(t('issue.refBoundEmpty'))
   })
 
   it('加筛选而某个 item 的指针不满足 ⇒ 拒绝并点名那个真实 id（不是「空」）', async () => {
@@ -272,36 +220,9 @@ describe('refChangeIssues · item 级引用的当前值（§4）', () => {
       '两条 item 都指 id_1（微醺）',
     )
   })
-
-  it('item 级引用把单引用换成多引用 ⇒ 冻结，当前值取的是 item 里的真实指针', async () => {
-    const prev = refCard()
-    await expectFrozen(prev, patchElement(prev, '2.6.1', { max: 2 }), {
-      note: 'item 级单引用 → 多引用',
-      contains: ['2.6.1'],
-      current: 'id_1',
-    })
-  })
 })
 
 describe('refChangeIssues · 冻结（§4 第一行）', () => {
-  it('单引用 → 多引用：顶层 2.5 的 max 1 → 3 被拒，点名当前 id 与新上限', async () => {
-    const prev = refCard()
-    await expectFrozen(prev, patchElement(prev, '2.5', { max: 3 }), {
-      note: '顶层单 → 多',
-      contains: ['2.5', '3'],
-      current: 'id_1',
-    })
-  })
-
-  it('多引用 → 单引用：3.2 的 max 4 → 1 被拒，点名当前条数与 id', async () => {
-    const prev = refCard()
-    await expectFrozen(prev, patchElement(prev, '3.2', { max: 1 }), {
-      note: '多 → 单',
-      contains: ['3.2', 'id_1'],
-      current: 'id_1',
-    })
-  })
-
   it('改 refSource / refFields ⇒ 拒绝（新源里同样有 id_1 也照拒）', async () => {
     const prev = refCard()
     await expectFrozen(prev, patchElement(prev, '2.5', { refSource: '1.5', refFields: ['1.5.1'] }), {

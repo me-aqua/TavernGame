@@ -249,34 +249,28 @@ test.describe('数组字段 · 编辑器眼睛', () => {
     expect([...(await storedRefs(page)).writable].sort()).toEqual(['2.4', '2.4.2'])
   })
 
-  test('更上层引用（2）也照同一条：点被覆盖的字段 ⇒ 钉成显式（2 仍 all）', async ({ page }) => {
+  test('更上层引用（2）只到自己：字段 2.4.1 灭，点它 ⇒ 钉成显式（2 仍 all）', async ({ page }) => {
     const card = cardWithRefs(holdCard({ id: 'c-split-ancestor' }), { reads: ['2'], writable: [] })
     await openEditor(page, card)
 
-    await expect(page.locator(readEye('2.4.1'))).toHaveAttribute('data-on', 'true')
+    await expect(page.locator(readEye('2.4.1')), '标量父不覆盖字段').toHaveAttribute('data-on', 'false')
     await page.locator(readEye('2.4.1')).click()
-    await expect(page.locator(readEye('2.4.1')), 'C→E：权限仍开').toHaveAttribute('data-on', 'true')
+    await expect(page.locator(readEye('2.4.1')), '点它之后才亮').toHaveAttribute('data-on', 'true')
     await expect(page.locator(readEye('2.4.1'))).not.toHaveAttribute('data-covered-by')
     expect(await save(page)).toBe(0)
     expect([...(await storedRefs(page)).reads].sort(), '祖先 2 留着，只补显式 2.4.1').toEqual(['2', '2.4.1'])
   })
 
-  test('对象祖先 2 的写授权整棵子树：2.4.1 写眼睛 on（读 / 写同一套容器口径）', async ({ page }) => {
+  test('有孩子的文本根 2 的写授权只到自己：2.4 / 2.4.1 写眼睛灭', async ({ page }) => {
     const card = cardWithRefs(holdCard({ id: 'c-object-ancestor-write' }), { writable: ['2'] })
     await openEditor(page, card)
 
-    await expect(page.locator(writeEye('2')), '对象 code 自己是 all').toHaveAttribute('data-tri', 'all')
-    await expect(page.locator(writeEye('2.4.1')), 'object 祖先 2 覆盖字段写').toHaveAttribute(
-      'data-on',
-      'true',
-    )
-    await expect(page.locator(writeEye('2.4')), '2.4 被 object 祖先 2 覆盖 ⇒ 满').toHaveAttribute(
-      'data-tri',
-      'all',
-    )
+    await expect(page.locator(writeEye('2')), '自己的 code 是 all').toHaveAttribute('data-tri', 'all')
+    await expect(page.locator(writeEye('2.4')), '标量父不覆盖数组孩子').toHaveAttribute('data-on', 'false')
+    await expect(page.locator(writeEye('2.4.1')), '标量父不覆盖字段').toHaveAttribute('data-on', 'false')
   })
 
-  test('object 字段里的嵌套字段 2.4.2.1：两只眼睛都在、保存成功', async ({ page }) => {
+  test('有孩子的文本字段里的嵌套字段 2.4.2.1：两只眼睛都在、保存成功', async ({ page }) => {
     const card = cardWithRefs(nestedCard(), {})
     await openEditor(page, card)
 

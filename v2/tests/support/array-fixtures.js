@@ -9,7 +9,7 @@
  *
  * 三张卡：
  *   · `holdCard()`    —— 最简背包：`2.4 背包`（物品 text / 数量 integer 0..999），三项初始值；
- *   · `nestedCard()`  —— 嵌套：`2.4.2 属性`（object）里再放 `2.4.2.2 附魔`（array），深度 5；
+ *   · `nestedCard()`  —— 嵌套：`2.4.2 属性`（有孩子的文本）里再放 `2.4.2.2 附魔`（array），深度 5；
  *   · `deepCard()` / `tooDeepCard()` —— 深度 5 合法 / 深度 6 超界。
  *
  * ⚠️ 这是同一份形状的一份可执行副本，不是第二份真源：判据与契约冲突时先怀疑它。
@@ -89,9 +89,9 @@ export function holdChain() {
  *
  * ```text
  * 0 时间（time）
- * 1 世界（object）        initial: 1.1 = A1
+ * 1 世界（text，自身值 + 孩子）  initial: 1.0 / 1.1 = A1
  *   1.1 区域（text）
- * 2 玩家（object）        initial: 2.1 / 2.2 / 2.3 / 2.4
+ * 2 玩家（text，自身值 + 孩子）  initial: 2.0 / 2.1 / 2.2 / 2.3 / 2.4
  *   2.1 名字（text）
  *   2.2 体力（integer 0..100，步幅 1..10）
  *   2.3 状态（enum：正常 / 受伤）
@@ -107,11 +107,11 @@ export function holdCard(over = {}) {
     name: 'array card',
     state: [
       timeElement(),
-      element('1', 'object', { name: '世界', initial: { 1.1: 'A1' } }),
+      element('1', 'text', { name: '世界', initial: { '1.0': '', 1.1: 'A1' } }),
       element('1.1', 'text', { name: '区域' }),
-      element('2', 'object', {
+      element('2', 'text', {
         name: '玩家',
-        initial: { 2.1: '旅人', 2.2: 80, 2.3: '正常', 2.4: holdItems() },
+        initial: { '2.0': '', 2.1: '旅人', 2.2: 80, 2.3: '正常', 2.4: holdItems() },
       }),
       element('2.1', 'text', { name: '名字' }),
       element('2.2', 'integer', { name: '体力', min: 0, max: 100, stepMin: 1, stepMax: 10 }),
@@ -129,13 +129,14 @@ export function holdCard(over = {}) {
   }
 }
 
-/** 嵌套背包的初始值：object 字段里再套一个 array 字段（深度 5；两层数组的 item 各自从 id_1 起） */
+/** 嵌套背包的初始值：有孩子的文本字段里再套一个 array 字段（深度 5；两层数组的 item 各自从 id_1 起） */
 export function nestedItems() {
   return [
     {
       id: 'id_1',
       '2.4.1': '短剑',
       '2.4.2': {
+        '2.4.2.0': '',
         '2.4.2.1': '普通',
         '2.4.2.2': [{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }],
       },
@@ -173,7 +174,7 @@ function arrayFieldCard({ id, name, initial, fields }) {
  * ```text
  * 2.4 背包（array）
  *   2.4.1 物品（text）
- *   2.4.2 属性（object）
+ *   2.4.2 属性（text，自身值 + 孩子）
  *     2.4.2.1 品质（enum：普通 / 稀有）
  *     2.4.2.2 附魔（array）
  *       2.4.2.2.1 名称（text）
@@ -188,7 +189,7 @@ export function nestedCard(over = {}) {
       initial: nestedItems(),
       fields: [
         element('2.4.1', 'text', { name: '物品' }),
-        element('2.4.2', 'object', { name: '属性' }),
+        element('2.4.2', 'text', { name: '属性' }),
         element('2.4.2.1', 'enum', { name: '品质', values: ['普通', '稀有'] }),
         element('2.4.2.2', 'array', { name: '附魔' }),
         element('2.4.2.2.1', 'text', { name: '名称' }),
@@ -199,9 +200,14 @@ export function nestedCard(over = {}) {
   }
 }
 
-/** 深度 5 的初始值：2.4.1(object) → 2.4.1.1(object) → 2.4.1.1.1(text) */
+/** 深度 5 的初始值：2.4.1(text) → 2.4.1.1(text) → 2.4.1.1.1(text)，每层都有自身值 */
 export function deepItems() {
-  return [{ id: 'id_1', '2.4.1': { '2.4.1.1': { '2.4.1.1.1': 'L5' } } }]
+  return [
+    {
+      id: 'id_1',
+      '2.4.1': { '2.4.1.0': '', '2.4.1.1': { '2.4.1.1.0': '', '2.4.1.1.1': 'L5' } },
+    },
+  ]
 }
 
 /** 深度 5（`2.4.1.1.1`）合法 */
@@ -212,8 +218,8 @@ export function deepCard(over = {}) {
       name: 'deep array card',
       initial: deepItems(),
       fields: [
-        element('2.4.1', 'object', { name: '层一' }),
-        element('2.4.1.1', 'object', { name: '层二' }),
+        element('2.4.1', 'text', { name: '层一' }),
+        element('2.4.1.1', 'text', { name: '层二' }),
         element('2.4.1.1.1', 'text', { name: '层三' }),
       ],
     }),
@@ -226,11 +232,19 @@ export function tooDeepCard() {
   return arrayFieldCard({
     id: 'c-too-deep-array',
     name: 'too deep array card',
-    initial: [{ id: 'id_1', '2.4.1': { '2.4.1.1': { '2.4.1.1.1': { '2.4.1.1.1.1': 'L6' } } } }],
+    initial: [
+      {
+        id: 'id_1',
+        '2.4.1': {
+          '2.4.1.0': '',
+          '2.4.1.1': { '2.4.1.1.0': '', '2.4.1.1.1': { '2.4.1.1.1.0': '', '2.4.1.1.1.1': 'L6' } },
+        },
+      },
+    ],
     fields: [
-      element('2.4.1', 'object', { name: '层一' }),
-      element('2.4.1.1', 'object', { name: '层二' }),
-      element('2.4.1.1.1', 'object', { name: '层三' }),
+      element('2.4.1', 'text', { name: '层一' }),
+      element('2.4.1.1', 'text', { name: '层二' }),
+      element('2.4.1.1.1', 'text', { name: '层三' }),
       element('2.4.1.1.1.1', 'text', { name: '层四' }),
     ],
   })

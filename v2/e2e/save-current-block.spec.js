@@ -90,8 +90,8 @@ test('S3 根元素 2：当前值只在那块树里，值读 save.tree，数组�
   await expect(tree, '选中根元素必须有一块当前值树').toHaveCount(1)
   await expect(tree).toBeVisible()
 
-  // 行 = pathsOf(2)：2.1 名字 / 2.2 体力 / 2.3 状态 / 2.4 背包（object 没有自身值）
-  await expect(tree.locator('[data-current-tree-row]')).toHaveCount(4)
+  // 行 = pathsOf(2)：2.0 自己的值 / 2.1 名字 / 2.2 体力 / 2.3 状态 / 2.4 背包
+  await expect(tree.locator('[data-current-tree-row]')).toHaveCount(5)
   await expect(tree.locator('[data-current-tree-value="2.1"]')).toHaveText('CUR_HERO_ONLY')
   await expect(tree.locator('[data-current-tree-value="2.2"]')).toHaveText('73')
   await expect(tree.locator('[data-current-tree-value="2.3"]')).toHaveText('受伤')

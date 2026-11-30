@@ -54,7 +54,7 @@ async function storedItems(page) {
   return card.state.find((element) => element.code === '2').initial['2.4']
 }
 
-test('2.4.1 类型下拉五档（含引用）、+ 可见；加孩子后 item 渲染自身输入 + 子行，保存出对象形状', async ({
+test('2.4.1 类型下拉六档（含引用 / 字典）、+ 可见；加孩子后 item 渲染自身输入 + 子行，保存出对象形状', async ({
   page,
 }) => {
   await openEditor(page, holdCard())
@@ -63,7 +63,14 @@ test('2.4.1 类型下拉五档（含引用）、+ 可见；加孩子后 item 渲
   const types = await page
     .locator('[data-state-type] option')
     .evaluateAll((options) => options.map((option) => option.getAttribute('value')))
-  expect([...types].sort(), '数组字段的类型选项').toEqual(['array', 'enum', 'integer', 'ref', 'text'])
+  expect([...types].sort(), '数组字段的类型选项').toEqual([
+    'array',
+    'dictionary',
+    'enum',
+    'integer',
+    'ref',
+    'text',
+  ])
   expect(types, '不许出现时间').not.toContain('time')
   expect(types, '不许出现结构体').not.toContain('object')
 

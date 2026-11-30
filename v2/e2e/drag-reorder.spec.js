@@ -69,6 +69,7 @@ const ROWS_BEFORE = [
 ]
 
 const INITIAL_BEFORE = {
+  '1.0': '',
   '1.1.0': 'A1',
   '1.1.1': 'WIND',
   '1.1.2.0': 'SITE_X',
@@ -103,6 +104,7 @@ const ROWS_AFTER = [
 ]
 
 const INITIAL_AFTER = {
+  '1.0': '',
   '1.1.0': 'A1',
   '1.1.1': 'RUMOR',
   '1.1.2': 'WIND',
@@ -138,6 +140,7 @@ const ROWS_ROOT = [
 
 /** 根 1（原来的玩家）：数组 `2.6` 跟着根走成 `1.6`，item 里的字段键也一起改 */
 const INITIAL_ROOT_PLAYER = {
+  '1.0': '',
   '1.1.0': 'HERO',
   '1.1.1': 'NICK',
   1.2: 80,
@@ -146,6 +149,7 @@ const INITIAL_ROOT_PLAYER = {
 
 /** 根 2（原来的世界）：数组 `1.4` 成 `2.4`，值原样跟着走 */
 const INITIAL_ROOT_WORLD = {
+  '2.0': '',
   '2.1.0': 'A1',
   '2.1.1.0': 'SITE_X',
   '2.1.1.1': 'SIGN',

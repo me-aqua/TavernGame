@@ -3,7 +3,8 @@
  *
  *   1. `<公共提示词·{title}>` + 正文（`prompts[].id ∈ node.reads` 的那些，`body` 逐字，**一块一个标记**）
  *   2. `<世界状态树>` + 读到的每个状态元素一行 `- <code>「<name>」：<JSON>`（`state[].code ∈ node.reads`）；
- *      JSON 的键是**中文名**：自身值 `"自身"`、子字段是元素 `name`（没有 `"0"` / `"1"` 这种 code 键）
+ *      JSON 的键是**中文名**：自身值 `"自身"`、子字段是元素 `name`（没有 `"0"` / `"1"` 这种 code 键）；
+ *      数组 = item 列表、**字典 = 条目列表**（每条带 `id` + 键值中文名 + 模板字段中文名）；
  *   3. `<可写状态>` + `node.writable` 按 `pathsOf` 展开的**真实值路径**一行一条：编号、中文名与
  *      **合法 JSON 值形状**（文本 = JSON 字符串 / 下拉 = JSON 字符串且只能是白名单 /
  *      整数 = JSON 整数、范围与步幅）；时间只写 `advance_time`，空写权限明说没有。
@@ -34,20 +35,21 @@ import type {
 } from './types'
 import { OPENING_PROMPT_ID } from './schema'
 import {
+  arrayRootOf,
   childrenOf,
+  dictionaryKeyOf,
   elementAt,
   elementOfPath,
   formatTime,
   integerRangeOf,
   isFieldRef,
-  isInsideArray,
+  isInsideContainer,
+  isRecord,
   parentOfCode,
   pathsOf,
   refElementOf,
   refPathsOf,
-  arrayRootOf,
-  isRecord,
-  refBoundsOf,
+  refScopeLengthOf,
   refValueOf,
 } from './statetree'
 import { holidaysOf } from './holidays'
@@ -71,19 +73,23 @@ function resolveRefTree(card: Card, tree: Tree): Tree {
     if (element.type === 'ref') {
       const [path] = pathsOf(card.state, element.code)
       if (path === undefined) continue
-      const sourceItems = element.refSource === undefined ? undefined : tree[element.refSource]
-      out[path] = refValueOf(card.state, element, tree[path], sourceItems) as Tree[string]
+      out[path] = refValueOf(card.state, element, tree[path], tree) as Tree[string]
     }
     if (element.type === 'array' && Array.isArray(tree[element.code])) {
       out[element.code] = (tree[element.code] as unknown[]).map((item) =>
         isRecord(item) ? resolveRefItem(card, element.code, item, tree) : item,
       ) as Tree[string]
     }
+    if (element.type === 'dictionary' && Array.isArray(tree[element.code])) {
+      out[element.code] = (tree[element.code] as unknown[]).map((entry) =>
+        isRecord(entry) ? resolveRefItem(card, element.code, entry, tree) : entry,
+      ) as Tree[string]
+    }
   }
   return out
 }
 
-/** 一个数组 item 里的引用字段（含嵌套数组 / 对象字段）递归解析成投影对象 */
+/** 一个容器条目（数组 item / 字典 entry）里的引用字段（含嵌套数组 / 对象 / 字典）递归解析成投影对象 */
 function resolveRefItem(
   card: Card,
   container: string,
@@ -98,13 +104,12 @@ function resolveRefItem(
   return out
 }
 
-/** 一个字段值按定义递归解析：ref 投影成对象（孩子继续递归）、数组逐项、对象 / 标量+孩子再下钻 */
+/** 一个字段值按定义递归解析：ref 投影成对象（孩子继续递归）、数组 / 字典逐项、对象 / 标量+孩子再下钻 */
 function resolveFieldValue(card: Card, field: Card['state'][number], value: unknown, tree: Tree): unknown {
   if (field.type === 'ref') {
-    const sourceItems = field.refSource === undefined ? undefined : tree[field.refSource]
     const children = childrenOf(card.state, field.code)
     const pointer = children.length === 0 ? value : isRecord(value) ? value[`${field.code}.0`] : value
-    const projected = refValueOf(card.state, field, pointer, sourceItems)
+    const projected = refValueOf(card.state, field, pointer, tree)
     if (children.length === 0 || projected === null) return projected
     const merged = { ...(projected as Record<string, unknown>) }
     for (const child of children) {
@@ -119,6 +124,9 @@ function resolveFieldValue(card: Card, field: Card['state'][number], value: unkn
   }
   if (field.type === 'array' && Array.isArray(value)) {
     return value.map((nested) => (isRecord(nested) ? resolveRefItem(card, field.code, nested, tree) : nested))
+  }
+  if (field.type === 'dictionary' && Array.isArray(value)) {
+    return value.map((entry) => (isRecord(entry) ? resolveRefItem(card, field.code, entry, tree) : entry))
   }
   if (isRecord(value)) return resolveRefItem(card, field.code, value, tree)
   return value
@@ -139,8 +147,8 @@ function selectionOf(fieldCode: string, selected?: string[]): 'full' | 'partial'
 }
 
 /**
- * 一个结构体容器（数组元素 / 数组字段 / object 字段）**按中文名**投影成一个普通值：
- * 键是字段的 `name`（不是 code），值按字段类型递归（数组字段 ⇒ 数组，object 字段 ⇒ 对象）。
+ * 一个结构体容器（数组元素 / 数组字段 / 字典）**按中文名**投影成一个普通值：
+ * 键是字段的 `name`（不是 code），值按字段类型递归（数组 / 字典字段 ⇒ 列表）。
  * 给了 `selected`（字段引用清单）就只投影选中的那些字段，顺序仍是 item 顺序、字段编号顺序。
  */
 function structOf(state: Card['state'], containerCode: string, value: unknown, selected?: string[]): unknown {
@@ -149,7 +157,7 @@ function structOf(state: Card['state'], containerCode: string, value: unknown, s
   for (const field of childrenOf(state, containerCode)) {
     const level = selectionOf(field.code, selected)
     if (level === 'none') continue
-    const scalar = field.type !== 'object' && field.type !== 'array'
+    const scalar = field.type !== 'array'
     // 直接读标量字段时只把「它下面的」选中引用传下去（不能把字段自身的 ref 当成孩子的选择）
     const below = selected?.filter((ref) => ref.startsWith(`${field.code}.`)) ?? []
     const lower =
@@ -164,7 +172,7 @@ function structOf(state: Card['state'], containerCode: string, value: unknown, s
 
 /**
  * 一个 **item 里字段**的投影：
- *   · 数组字段 ⇒ item 列表；对象字段 ⇒ 孩子对象（这两类「直接读」也是整段）；
+ *   · 数组 / 字典字段 ⇒ 列表（这两类「直接读」也是整段）；
  *   · 标量字段没有孩子 ⇒ 值本身；
  *   · 标量字段**有孩子**：`selected === undefined`（整表 / 容器读）⇒ 自己的值 + 孩子；
  *     `selected` 有值且这一格是**直接读**（`full` 且没有选中后代）⇒ **只投影 `<code>.0` 自己的值**；
@@ -181,7 +189,7 @@ function projectField(
 ): unknown {
   if (field.type === 'ref') return value
   if (field.type === 'array') return arrayOf(state, field.code, value, selected)
-  if (field.type === 'object') return structOf(state, field.code, value, selected)
+  if (field.type === 'dictionary') return dictionaryOf(state, field.code, value, selected)
   const children = childrenOf(state, field.code)
   if (children.length === 0) return value
   const source = (value ?? {}) as Record<string, unknown>
@@ -233,8 +241,28 @@ function arrayOf(state: Card['state'], code: string, value: unknown, selected?: 
 }
 
 /**
+ * 一个字典值按中文名投影成**条目列表**（D12.1 / DC7）：每条 = `{ id, "<键元素中文名>": 键值, "<模板字段名>": 值 }`。
+ * 顺序照**存储顺序**（写入层落盘时已按键值升序排好，D8.1；读入的乱序存档按原顺序投影，D8.3 不重排）。
+ * id 对模型可见（ref 值写的是 id），键值用中文名承载（模型读的是人话）。
+ */
+function dictionaryOf(state: Card['state'], code: string, value: unknown, selected?: string[]): unknown[] {
+  if (!Array.isArray(value)) return []
+  const element = state.find((item) => item.code === code)
+  const key = element === undefined ? undefined : dictionaryKeyOf(state, element)
+  return value.map((entry) => {
+    const projected = structOf(state, code, entry, selected) as Record<string, unknown>
+    // 键值是条目的业务身份：即使只读某几个字段（`selected`），这一格也必须出现（D5.3 / D12.2）
+    if (key !== undefined && isRecord(entry) && key.code in entry && !(key.name in projected)) {
+      projected[key.name] = entry[key.code]
+    }
+    const id = isRecord(entry) && typeof entry.id === 'string' ? entry.id : undefined
+    return id !== undefined ? { id, ...projected } : projected
+  })
+}
+
+/**
  * 一个节点读出来是什么（**按中文名**拼）：
- *   · `array` ⇒ item 列表（每个 item 的字段）；`object` ⇒ 孩子对象（它没有自身值）；
+ *   · `array` ⇒ item 列表；`dictionary` ⇒ 条目列表；
  *   · **标量元素（有孩子也一样）只输出它自己的值** —— 读 `1.1` 不会把 `1.1.1` 也带出来；
  *     要读孩子就得单独给孩子的 ref。
  *
@@ -257,12 +285,10 @@ function subtreeOf(
     }
   }
   if (element.type === 'array') return arrayOf(state, element.code, tree[element.code])
+  if (element.type === 'dictionary') return dictionaryOf(state, element.code, tree[element.code])
   const children = childrenOf(state, element.code)
-  if (element.type === 'object') {
-    return Object.fromEntries(children.map((child) => [child.name, subtreeOf(state, tree, child, true)]))
-  }
   const own = tree[children.length > 0 ? `${element.code}.0` : element.code]
-  // 直接读标量元素只给自己的值；只有作为 object 容器的孩子出现时才带整棵子树
+  // 直接读标量元素只给自己的值；只有作为容器子树里的孩子出现时才带整棵子树
   if (children.length === 0 || !insideContainer) return own
   const subtree: Record<string, unknown> = { [t('prompt.ownKey')]: own }
   for (const child of children) subtree[child.name] = subtreeOf(state, tree, child, true)
@@ -271,8 +297,8 @@ function subtreeOf(
 
 /**
  * 一个元素投影成提示词里的那一段：时间是按模式格式化的那一行（`2024-02-10 08:30（周六）` /
- * `2024-02-10（周六）` / `第 5 天 08:30`）；**object / array 容器**输出孩子 / item 的 JSON，
- * **标量元素只输出自己的值**（哪怕有孩子）；叶子就是自己的值（JSON 形态）。
+ * `2024-02-10（周六）` / `第 5 天 08:30`）；**array / dictionary 容器**输出 item / 条目
+ * 的 JSON，**标量元素只输出自己的值**（哪怕有孩子）；叶子就是自己的值（JSON 形态）。
  * 数组给了 `selected`（字段引用）就只投影那些字段。
  */
 function projectOf(card: Card, tree: Tree, element: Card['state'][number], selected?: string[]): string {
@@ -282,6 +308,9 @@ function projectOf(card: Card, tree: Tree, element: Card['state'][number], selec
   }
   if (element.type === 'array') {
     return JSON.stringify(arrayOf(card.state, element.code, tree[element.code], selected))
+  }
+  if (element.type === 'dictionary') {
+    return JSON.stringify(dictionaryOf(card.state, element.code, tree[element.code], selected))
   }
   return JSON.stringify(subtreeOf(card.state, tree, element))
 }
@@ -392,7 +421,7 @@ function historyLines(
 }
 
 /**
- * 这个元素的**容器祖先**（object / array）里有没有被读到的：有的话，子孙不再单独出行
+ * 这个元素的**容器祖先**（array / dictionary）里有没有被读到的：有的话，子孙不再单独出行
  * （父那一行已经把它们包进去了）。**标量祖先不抑制子行** —— 读 `1.1` 只读它自己的值，
  * `1.1.1` 照旧要单独出行（要读它就得单独给它的 ref）。
  */
@@ -401,7 +430,7 @@ function underReadParent(state: Card['state'], code: string, reads: string[]): b
   for (let at = segments.length - 1; at > 0; at -= 1) {
     const parent = segments.slice(0, at).join('.')
     const element = state.find((item) => item.code === parent)
-    if (element && (element.type === 'object' || element.type === 'array') && reads.includes(parent)) {
+    if (element && (element.type === 'array' || element.type === 'dictionary') && reads.includes(parent)) {
       return true
     }
   }
@@ -409,22 +438,22 @@ function underReadParent(state: Card['state'], code: string, reads: string[]): b
 }
 
 /**
- * 状态段的几行。三类读法各出各的：
- *   · 读**元素 code** ⇒ 一行：**object / array 容器**输出孩子 / item 的 JSON（object 没有 `"0"`）；
+ * 状态段的几行。几类读法各出各的：
+ *   · 读**元素 code** ⇒ 一行：**array / dictionary 容器**输出 item / 条目的 JSON；
  *     **标量元素只输出自己的值**（哪怕有孩子）；
  *   · 读 **`<code>.0`** ⇒ 一行：只输出这个元素自己的值（`code` 那一格写的是值路径）；
  *   · 读**叶子 code** ⇒ 一行：就是它自己的值。
- * 读 **object / array** 父 code 时子孙不再单独出行；**读标量父 code 不抑制孩子**（要读孩子就单独给 ref）；
+ * 读 **array / dictionary** 父 code 时子孙不再单独出行；**读标量父 code 不抑制孩子**（要读孩子就单独给 ref）；
  * 只读了 `.0` 时孩子照旧可以单独读。时间那一行下面可以多一行 `节日：…`（见 `holidayLineOf`）。
  */
 function stateLinesOf(card: Card, tree: Tree, reads: string[]): string[] {
   const lines: string[] = []
   for (const element of card.state) {
-    // 数组字段是 schema：它们并进容器那一行，不出自己的行（与 `.0` 不出行同族）
-    if (isInsideArray(card.state, element.code)) continue
+    // 容器的字段定义 / 条目模板是 schema：它们并进容器那一行，不出自己的行（与 `.0` 不出行同族）
+    if (isInsideContainer(card.state, element.code)) continue
     if (underReadParent(card.state, element.code, reads)) continue
-    if (element.type === 'array') {
-      // 读容器 ⇒ 全字段；只读字段引用 ⇒ 每个 item 只投影选中的那些字段
+    if (element.type === 'array' || element.type === 'dictionary') {
+      // 读容器 ⇒ 全字段；只读字段引用 ⇒ 每个 item / entry 只投影选中的那些字段
       const selected = reads.filter((ref) => ref === element.code || ref.startsWith(`${element.code}.`))
       if (selected.length === 0) continue
       const only = selected.includes(element.code) ? undefined : selected
@@ -443,8 +472,7 @@ function stateLinesOf(card: Card, tree: Tree, reads: string[]): string[] {
       }
       continue
     }
-    // 结构体没有自身值：`.0` 那一支与它无关（`pathsOf` 的首项在它身上是孩子的路径）
-    if (element.type === 'object') continue
+    // 有孩子的标量：`.0` 那一支是它自己的值（单独读 `.0` 时出行）
     const [ownPath] = pathsOf(card.state, element.code)
     if (ownPath !== undefined && ownPath !== element.code && reads.includes(ownPath)) {
       lines.push(
@@ -457,12 +485,15 @@ function stateLinesOf(card: Card, tree: Tree, reads: string[]): string[] {
 
 /**
  * 一条可写路径的类型约束（时间不走这一支：它只能 `advance_time`）。
- * 数组（`type: 'array'`）说清「整表替换 + 每项的字段」，字段用中文名、不出现 code。
+ * 数组 / 字典（容器）说清「整表替换 + 每项的字段」，字段用中文名、不出现 code。
  */
 function writeRuleOf(state: Card['state'], element: Card['state'][number]): string {
   if (element.type === 'ref') return refWriteRuleOf(state, element)
   if (element.type === 'array') {
     return t('prompt.writableArray', { fields: arrayFieldRulesOf(state, element.code) })
+  }
+  if (element.type === 'dictionary') {
+    return t('prompt.writableDictionary', { fields: arrayFieldRulesOf(state, element.code) })
   }
   if (element.type === 'enum') {
     return t('prompt.writableEnum', { values: (element.values ?? []).join(t('prompt.enumSeparator')) })
@@ -474,14 +505,15 @@ function writeRuleOf(state: Card['state'], element: Card['state'][number]): stri
   return t('prompt.writableText')
 }
 
-/** 带子元素的引用在字段列里的值形状：{ "<code>.0": 指针, "<code>.N": 孩子 }（不能只写裸指针） */
+/** 带子元素的引用在字段列里的值形状：{ "<code>.0": 引用值, "<code>.N": 孩子 }（不能只写裸指针） */
 function refStructRuleOf(state: Card['state'], element: Card['state'][number]): string {
-  const own = t('prompt.refStructOwn', { key: `${element.code}.0` })
+  const own = t('prompt.refStructOwn', { key: `${element.code}.0`, target: refTargetRuleOf(state, element) })
   const children = childrenOf(state, element.code).map((child) => {
     const rule =
       child.type === 'ref'
-        ? t((child.max ?? 1) > 1 ? 'prompt.refStructChildMulti' : 'prompt.refStructChild', {
+        ? t('prompt.refStructChild', {
             source: child.refSource ?? '',
+            target: refTargetRuleOf(state, child),
           })
         : fieldRuleOf(state, child)
     return `"${child.code}": ${rule}`
@@ -491,7 +523,16 @@ function refStructRuleOf(state: Card['state'], element: Card['state'][number]): 
   })
 }
 
-/** 引用在可写段里的说明：源数组 / 筛选 / 数量 / 可写 null（投影字段是只读视图） */
+/**
+ * 引用值的合法形状（模型要写什么）：源在顶层 ⇒ 一个 item id 字符串；
+ * 源在嵌套实例里 ⇒ `{ scope: [外层 item id…], id }`，`scope` 层数 = 根到源容器经过的 item 层数。
+ */
+function refTargetRuleOf(state: Card['state'], element: Card['state'][number]): string {
+  const depth = refScopeLengthOf(state, element)
+  return depth === 0 ? t('prompt.refTarget') : t('prompt.refScopedTarget', { depth })
+}
+
+/** 引用在可写段里的说明：源容器 / 筛选 / 值形状（投影字段是只读视图） */
 function refWriteRuleOf(state: Card['state'], element: Card['state'][number]): string {
   const source = element.refSource ?? ''
   const sourceName = state.find((item) => item.code === source)?.name ?? source
@@ -502,11 +543,12 @@ function refWriteRuleOf(state: Card['state'], element: Card['state'][number]): s
           field: element.refFilter.field,
           value: JSON.stringify(element.refFilter.value),
         })
-  const { min, max } = refBoundsOf(element)
-  const target = max === 1 ? t('prompt.refSingleTarget') : t('prompt.refMultiTarget')
-  const range = max === 1 ? t('prompt.refSingleRange') : t('prompt.refMultiRange', { min, max })
-  const nullHint = min === 0 ? t('prompt.refNullHint') : ''
-  return t('prompt.writableRef', { source, name: sourceName, target, filter, range, nullHint })
+  return t('prompt.writableRef', {
+    source,
+    name: sourceName,
+    target: refTargetRuleOf(state, element),
+    filter,
+  })
 }
 /** 数组字段的清单文案：`物品 = 文本；数量 = 整数 0..999`（中文名打头，嵌套字段递归） */
 export function arrayFieldRulesOf(state: Card['state'], code: string): string {
@@ -515,16 +557,17 @@ export function arrayFieldRulesOf(state: Card['state'], code: string): string {
     .join(t('prompt.fieldSeparator'))
 }
 
-/** 一个数组字段的类型说明：标量给类型与范围，对象 / 数组字段把子字段套在括号里 */
+/** 一个数组字段的类型说明：标量给类型与范围，数组 / 字典字段把子字段套在括号里 */
 export function fieldRuleOf(state: Card['state'], field: Card['state'][number]): string {
   if (field.type === 'ref') {
     return childrenOf(state, field.code).length === 0
       ? refWriteRuleOf(state, field)
       : refStructRuleOf(state, field)
   }
-  if (field.type === 'object')
-    return t('prompt.arrayObject', { fields: arrayFieldRulesOf(state, field.code) })
   if (field.type === 'array') return t('prompt.arrayNested', { fields: arrayFieldRulesOf(state, field.code) })
+  if (field.type === 'dictionary') {
+    return t('prompt.dictionaryNested', { fields: arrayFieldRulesOf(state, field.code) })
+  }
   if (childrenOf(state, field.code).length > 0) {
     return t('prompt.arrayOwnChildren', { fields: arrayFieldRulesOf(state, field.code) })
   }
@@ -595,8 +638,8 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
   for (const element of card.state) {
     if (element.type !== 'ref' || element.refSource === undefined) continue
     if (!coveredRefs.has(element.refSource)) continue
-    if (isInsideArray(card.state, element.code)) {
-      // 带孩子的 item ref 不派生：字段列写会连关系子元素一起替换
+    if (isInsideContainer(card.state, element.code)) {
+      // 带孩子的容器内部 ref 不派生：字段列写会连关系子元素一起替换
       if (childrenOf(card.state, element.code).length > 0) continue
       const root = arrayRootOf(card.state, element.code)
       if (root === undefined || coveredRefs.has(root) || emitted.has(element.code)) continue
@@ -664,7 +707,7 @@ export function buildPrompt({ card, save, node, action, outputs, toolCalls = {} 
     if (calls.length > 0) {
       const lines = calls.map(
         (call) =>
-          `- ${call.name}(${JSON.stringify(call.args)})${call.result === undefined ? '' : ` → ${call.result}`}`,
+          `- ${call.name}(${JSON.stringify(call.args)})${call.result === undefined ? '' : ` \u2192 ${call.result}`}`,
       )
       blocks.push(`<${t('prompt.upstreamToolsBlock', { name: other.name })}>\n${lines.join('\n')}`)
     }

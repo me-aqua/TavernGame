@@ -2,15 +2,21 @@
  * 状态树与链的**问题清单**（`CONTRACT §6.1`）：保存按钮与 `validateCard` 共用这一份。
  *
  * 两条口径不在这里重写：
- *   · 值路径怎么算 ⇒ `pathsOf`；值像不像 ⇒ `valueFits`；
+ *   · 值路径怎么算 ⇒ `pathsOf`；值像不像 ⇒ `valueFits`（字典的键规则 / 条目形状 ⇒ `dictionaryValueIssues`）；
  *   · 编号铁律（孩子从 1 起连续、父 code 存在、深度 ≤ 5）是**所有**元素共有的，
- *     数组的字段定义也照这一条（它们是 `state[]` 里的元素）。
+ *     数组 / 字典的字段定义也照这一条（它们是 `state[]` 里的元素）。
  *
  * 数组（阶段 3）多出来的四条：
  *   · 数组必须有 ≥1 个字段；`object` / `array` 字段必须有孩子；
  *   · 数组字段不能是 `time`（直接字段或嵌套子孙都不行）；
  *   · **标量字段和普通节点同权**：可以同时有自己的值和子字段（item 里值住 `<code>.0` + 孩子）；
  *   · 初始值表里，数组只占它自己的 code 一条（`2.4.1` / `2.4.0` 都是多余路径）。
+ *
+ * 字典（阶段 5）多出来的四条：
+ *   · 字典**必须**有键元素 `<D>.0`，键元素只能 text / integer / enum、不能有孩子、不能删；
+ *   · 孩子顺序是「`0` 打头，之后 1..n 递增」（`0` 是键元素，不是自身值槽）；
+ *   · `x.0` 的「自身值槽」禁令只对**字典键元素**豁免，任何非字典父下的 `.0` 照旧非法；
+ *   · 条目形状与键值规则在**值层**（`dictionaryValueIssues`），卡初始值与存档树共用同一把尺。
  */
 import { t } from '../i18n'
 import {
@@ -19,21 +25,16 @@ import {
   MAX_DEPTH,
   childrenOf,
   codeDepth,
-  isInsideArray,
+  dictionaryKeyOf,
+  isDictionaryKeyElement,
+  isInsideContainer,
   isRecord,
   parentOfCode,
 } from './state-codes'
-import { integerRangeOf, valueFits } from './state-values'
+import { dictionaryValueIssues, integerRangeOf, valueFits } from './state-values'
 import { elementOfPath, pathsOf } from './state-data'
 import { isFieldRef } from './state-refs'
-import {
-  isItemId,
-  refBoundsOf,
-  refDefinitionIssues,
-  refIdsOf,
-  refPointerOf,
-  refValueIssues,
-} from './state-ref-type'
+import { isItemId, refDefinitionIssues, refIdOf, refPointerOf, refValueIssues } from './state-ref-type'
 import { HOLIDAY_GROUPS } from './holidays'
 import { TIME_MODES, isTimeValue } from './timevalue'
 import type { Card, Holidays, Save, StateElement, Tree } from './types'
@@ -57,6 +58,40 @@ export interface CardIssue {
 function holidaysFit(holidays: Holidays | undefined): boolean {
   if (holidays === undefined) return false
   return HOLIDAY_GROUPS.every((group) => typeof holidays[group] === 'boolean')
+}
+
+/** 一个元素最近的「字典键元素」祖先（没有 ⇒ undefined）：键元素不能有孩子，`.0` 只在它这一位合法 */
+function keyAncestorOf(state: StateElement[], element: StateElement): StateElement | undefined {
+  for (let at = parentOfCode(element.code); at !== undefined; at = parentOfCode(at)) {
+    const candidate = state.find((item) => item.code === at)
+    if (candidate !== undefined && isDictionaryKeyElement(state, candidate)) return candidate
+  }
+  return undefined
+}
+
+/**
+ * 字典定义这一半（值那一半在 `dictionaryValueIssues`）：
+ *   · 必须有键元素 `<D>.0`；
+ *   · 键元素只能是 text / integer / enum；
+ *   · 键元素不能有孩子；
+ *   · 除键元素外不需要别的孩子（空模板 = 只有键的字典，合法）。
+ */
+function dictionaryDefinitionIssues(state: StateElement[], element: StateElement): CardIssue[] {
+  const issues: CardIssue[] = []
+  const add = (code: string, message: string) =>
+    issues.push({ code, path: code, message, errorCode: 'E_VALIDATION' })
+  const key = dictionaryKeyOf(state, element)
+  if (key === undefined) {
+    add(element.code, t('issue.dictionaryKeyMissing', { code: element.code }))
+    return issues
+  }
+  if (key.type !== 'text' && key.type !== 'integer' && key.type !== 'enum') {
+    add(key.code, t('issue.dictionaryKeyElementType', { code: element.code, key: key.code, type: key.type }))
+  }
+  if (childrenOf(state, key.code).length > 0) {
+    add(key.code, t('issue.dictionaryKeyChild', { code: key.code }))
+  }
+  return issues
 }
 
 /** 一个根元素的初始值表要覆盖哪些值路径：`pathsOf` 就是口径（数组只占一条） */
@@ -96,6 +131,15 @@ function initialIssues(card: Card): CardIssue[] {
         add(owner?.code ?? '', path, t('issue.initialValue', { path }))
       }
     }
+    // 字典的初始值：键规则 / 条目形状各说各的（报文点名键，与存档校验同一把尺）
+    for (const path of paths) {
+      if (!(path in table)) continue
+      const owner = elementOfPath(card.state, path)
+      if (owner?.type !== 'dictionary') continue
+      for (const message of dictionaryValueIssues(card.state, owner, table[path])) {
+        add(owner.code, path, message)
+      }
+    }
   }
   return issues
 }
@@ -118,13 +162,22 @@ function stateIssues(card: Card, checkInitial: boolean): CardIssue[] {
   for (const element of state) {
     const badCode = !CODE.test(element.code)
     if (badCode) add(element.code, element.code, t('issue.badCode', { code: element.code }))
-    if (!badCode && element.code !== '0' && element.code.split('.').includes('0')) {
+    // 键元素 `<D>.0` 是唯一合法的 `.0`；它自己的子孙再出现 `.0` 由 `dictionaryDefinitionIssues` 报在键元素上
+    const keyElement = isDictionaryKeyElement(state, element)
+    const underKey = keyAncestorOf(state, element) !== undefined
+    if (
+      !badCode &&
+      !keyElement &&
+      !underKey &&
+      element.code !== '0' &&
+      element.code.split('.').includes('0')
+    ) {
       add(element.code, element.code, t('issue.ownSlot', { code: element.code }))
     }
     if (codeDepth(element.code) > MAX_DEPTH) {
       add(element.code, element.code, t('issue.depth', { code: element.code, max: MAX_DEPTH }))
     }
-    if (!['time', 'text', 'integer', 'enum', 'object', 'array', 'ref'].includes(element.type)) {
+    if (!['time', 'text', 'integer', 'enum', 'array', 'dictionary', 'ref'].includes(element.type)) {
       add(element.code, element.code, t('issue.badType', { code: element.code, type: String(element.type) }))
     }
     const parent = parentOfCode(element.code)
@@ -154,22 +207,27 @@ function stateIssues(card: Card, checkInitial: boolean): CardIssue[] {
 
   for (const element of state) {
     const children = childrenOf(state, element.code)
-    // 兄弟从 1 起、严格升序、不重复；**允许断号**（删掉中间一格后，后面的 code 不重排的卡照样合法 ——
-    // 样例卡的 2.4 / 2.6 就是这样）。根层仍是 1..n（见上一条）。
+    // 兄弟编号：数组 / 普通节点从 1 起、严格升序；**字典**的键元素占 `0`，模板字段从 1 起、严格升序。
+    // 都**允许断号**（删掉中间一格后，后面的 code 不重排的卡照样合法 —— 样例卡的 2.4 / 2.6 就是这样）。
+    // 根层仍是 1..n（见上一条）。
     const segments = children.map((child) => Number(child.code.split('.').at(-1)))
     const numbered =
       segments.length === 0 ||
-      (segments[0] === 1 && segments.every((segment, index) => index === 0 || segment > segments[index - 1]))
+      (element.type === 'dictionary'
+        ? segments[0] === 0 &&
+          segments.every((segment, index) => index === 0 || segment > segments[index - 1])
+        : segments[0] === 1 &&
+          segments.every((segment, index) => index === 0 || segment > segments[index - 1]))
     if (!numbered) add(element.code, '', t('issue.childNumbering', { code: element.code }))
-    const field = isInsideArray(state, element.code)
-    // 数组子树里只有时间不能当字段；标量字段可以和普通节点一样**有自身值 + 子字段**
+    const field = isInsideContainer(state, element.code)
+    // 容器子树里只有时间不能当字段；标量字段可以和普通节点一样**有自身值 + 子字段**
     if (field && element.type === 'time') add(element.code, '', t('issue.timeField', { code: element.code }))
-    if (element.type === 'array') {
-      if (children.length === 0) add(element.code, '', t('issue.emptyArray', { code: element.code }))
+    if (element.type === 'dictionary') {
+      issues.push(...dictionaryDefinitionIssues(state, element))
       continue
     }
-    if (element.type === 'object') {
-      if (children.length === 0) add(element.code, '', t('issue.emptyObject', { code: element.code }))
+    if (element.type === 'array') {
+      if (children.length === 0) add(element.code, '', t('issue.emptyArray', { code: element.code }))
       continue
     }
     // 数字 / 下拉的专属格子：上下限与白名单本身坏没坏（与初始值无关，永远判）
@@ -221,8 +279,7 @@ export function refTreeIssues(card: Card, tree: Tree): CardIssue[] {
     if (element.type !== 'ref') continue
     const [path] = pathsOf(card.state, element.code)
     if (path === undefined || !(path in tree)) continue
-    const sourceItems = element.refSource === undefined ? undefined : tree[element.refSource]
-    for (const message of refValueIssues(card.state, element, tree[path], sourceItems)) {
+    for (const message of refValueIssues(card.state, element, tree[path], tree)) {
       issues.push({ code: element.code, path, message, errorCode: 'E_VALIDATION' })
     }
   }
@@ -260,6 +317,17 @@ export function refTreeIssues(card: Card, tree: Tree): CardIssue[] {
       if (isRecord(item)) issues.push(...itemRefIssues(card, element.code, item, tree, path))
     }
     issues.push(...nestedIdIssues(card, element.code, items, path))
+  }
+  // 字典条目里的引用（`3.4` / `3.5.1` 这种）：条目值是普通对象，用同一把 `itemRefIssues` 逐字段走
+  for (const element of card.state) {
+    if (element.type !== 'dictionary') continue
+    const [path] = pathsOf(card.state, element.code)
+    if (path === undefined || !(path in tree)) continue
+    const entries = tree[path]
+    if (!Array.isArray(entries)) continue
+    for (const entry of entries) {
+      if (isRecord(entry)) issues.push(...itemRefIssues(card, element.code, entry, tree, path))
+    }
   }
   return issues
 }
@@ -320,8 +388,7 @@ function itemRefIssues(
     const value = item[field.code]
     if (value === undefined) continue
     if (field.type === 'ref') {
-      const sourceItems = field.refSource === undefined ? undefined : tree[field.refSource]
-      for (const message of refValueIssues(card.state, field, value, sourceItems)) {
+      for (const message of refValueIssues(card.state, field, refPointerOf(card.state, field, value), tree)) {
         issues.push({ code: field.code, path, message, errorCode: 'E_VALIDATION' })
       }
       // 关系子元素自己也可能再挂 ref：验完指针继续往下走
@@ -329,6 +396,12 @@ function itemRefIssues(
       continue
     }
     if (field.type === 'array' && Array.isArray(value)) {
+      for (const nested of value) {
+        if (isRecord(nested)) issues.push(...itemRefIssues(card, field.code, nested, tree, path))
+      }
+      continue
+    }
+    if (field.type === 'dictionary' && Array.isArray(value)) {
       for (const nested of value) {
         if (isRecord(nested)) issues.push(...itemRefIssues(card, field.code, nested, tree, path))
       }
@@ -435,7 +508,8 @@ export function cardIssues(card: Card, options: { initial?: boolean } = {}): Car
 
 /**
  * 存档编辑器保存前的兼容性清单：**新的卡快照必须容得下这一份存档的当前树** ——
- * 每条值路径都还在、没有多出来的键、每个值仍符合元素的类型与上下限（时间按模式判、数组按 item 形状判）。
+ * 每条值路径都还在、没有多出来的键、每个值仍符合元素的类型与上下限（时间按模式判、数组按 item 形状判、
+ * 字典按条目列表 / 键规则判）。
  * **不看初始值**：初始值是卡的种子，这一局的当前值住在 `save.tree`（契约 §6.2）。
  */
 export function saveTreeIssues(card: Card, tree: Tree): CardIssue[] {
@@ -456,8 +530,16 @@ export function saveTreeIssues(card: Card, tree: Tree): CardIssue[] {
       issues.push({ code: '', path, message: t('issue.saveTreeExtra', { path }), errorCode: 'E_VALIDATION' })
     }
   }
+  // 字典值先按**键规则 / 条目形状**判（报文点名键，比通用的「值类型不对」更准）；顺序在通用值检查之前
   for (const element of card.state) {
-    if (element.type === 'object') continue
+    if (element.type !== 'dictionary') continue
+    const [path] = pathsOf(card.state, element.code)
+    if (path === undefined || !(path in tree)) continue
+    for (const message of dictionaryValueIssues(card.state, element, tree[path])) {
+      issues.push({ code: element.code, path, message, errorCode: 'E_VALIDATION' })
+    }
+  }
+  for (const element of card.state) {
     const [path] = pathsOf(card.state, element.code)
     if (path === undefined || !(path in tree)) continue
     if (!valueFits(card.state, element, tree[path])) {
@@ -478,14 +560,15 @@ export function saveTreeIssues(card: Card, tree: Tree): CardIssue[] {
  * （嵌套数组 / 对象字段里的也一起走），每一处都经 `refPointerOf` 取它自己的那一格。
  */
 function currentPointersOf(state: StateElement[], tree: Tree, element: StateElement): unknown[] {
-  if (!isInsideArray(state, element.code)) {
+  if (!isInsideContainer(state, element.code)) {
     const [path] = pathsOf(state, element.code)
     return path !== undefined && path in tree ? [refPointerOf(state, element, tree[path])] : []
   }
-  // 数组里的字段：从最外层数组的当前值往下走，item 是值、字段 code 是键
+  // 容器里的字段：从最外层容器的当前值往下走，item / entry 是值、字段 code 是键
   let root: string | undefined
   for (let at: string | undefined = element.code; at !== undefined; at = parentOfCode(at)) {
-    if (state.find((item) => item.code === at)?.type === 'array') root = at
+    const type = state.find((item) => item.code === at)?.type
+    if (type === 'array' || type === 'dictionary') root = at
   }
   if (root === undefined) return []
   const out: unknown[] = []
@@ -503,7 +586,7 @@ function currentPointersOf(state: StateElement[], tree: Tree, element: StateElem
         out.push(refPointerOf(state, element, fieldValue))
         continue
       }
-      if (child.type === 'array') walk(child.code, fieldValue)
+      if (child.type === 'array' || child.type === 'dictionary') walk(child.code, fieldValue)
       else if (isRecord(fieldValue) && childrenOf(state, child.code).length > 0) {
         walk(child.code, fieldValue)
       }
@@ -518,9 +601,9 @@ function currentPointersOf(state: StateElement[], tree: Tree, element: StateElem
  *
  * `prevCard` 是这一局现在的快照（`save.cardSnapshot`），`nextCard` 是草稿，`save.tree` 是这一局的当前值。
  * 绑定存档之后 ref 定义只许**放宽** —— 会把这一局已有的值弄坏或换意思的改动一律拒绝：
- *   · 冻结：`refSource` / `refFields` / 类型 / 子元素 schema / 单引用 ↔ 多引用；
- *   · 筛选：移除永远允许；新增或改字段 / 值 ⇒ 当前每一条引用都得满足新筛选；
- *   · `min` 调小 / `max` 调大永远允许；反向收紧 ⇒ 当前数量仍要落在新范围里。
+ *   · 冻结：`refSource` / `refFields` / 类型 / 子元素 schema；
+ *   · 筛选：移除永远允许；新增或改字段 / 值 ⇒ 当前每一条引用都得满足新筛选。
+ * ref 没有 `min` / `max`（恰好一个目标），所以没有「放宽 / 收紧数量」这一族判据。
  * 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**（§4 末条）。
  *
  * 卡模式（活卡编辑）不该调用它：改活卡只影响新存档，旧存档看自己的 `cardSnapshot`。
@@ -537,7 +620,6 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
     const pointers = currentPointersOf(prevCard.state, save.tree, before)
     const path = pathsOf(prevCard.state, before.code)[0] ?? before.code
     const current = currentRefTextOf(pointers)
-    const counts = pointers.map((pointer) => refCountOf(pointer))
     const add = (message: string): void => {
       issues.push({ code: before.code, path, message, errorCode: 'E_VALIDATION' })
     }
@@ -545,7 +627,7 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
       add(t('issue.refBoundType', { save: save.id, code: before.code, current, type: after.type }))
       continue
     }
-    // 定义本身被换过（源 / 投影 / 子元素 schema / 单多形状）⇒ 冻结；这时再拿「当前值满足不满足」去判
+    // 定义本身被换过（源 / 投影 / 子元素 schema）⇒ 冻结；这时再拿「当前值满足不满足」去判
     // 已经没意义（值是按旧定义存的），所以只报冻结那几条
     let frozen = false
     if (before.refSource !== after.refSource) {
@@ -585,44 +667,22 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
         }),
       )
     }
-    const boundsBefore = refBoundsOf(before)
-    const boundsAfter = refBoundsOf(after)
-    if ((boundsBefore.max === 1) !== (boundsAfter.max === 1)) {
-      frozen = true
-      add(t('issue.refBoundMulti', { save: save.id, code: before.code, current, max: boundsAfter.max }))
-    }
     if (frozen) continue
-    if (
-      boundsAfter.min > boundsBefore.min &&
-      counts.length > 0 &&
-      !counts.every((count) => count >= boundsAfter.min)
-    ) {
-      add(t('issue.refBoundMin', { save: save.id, code: before.code, current, min: boundsAfter.min }))
-    }
-    if (
-      boundsAfter.max < boundsBefore.max &&
-      counts.length > 0 &&
-      !counts.every((count) => count <= boundsAfter.max)
-    ) {
-      add(t('issue.refBoundMax', { save: save.id, code: before.code, current, max: boundsAfter.max }))
-    }
     const filter = after.refFilter
     if (filter !== undefined && !sameFilter(before.refFilter, filter)) {
-      const sourceItems = save.tree[after.refSource ?? '']
-      const items = Array.isArray(sourceItems) ? sourceItems : []
-      const failing = pointers
-        .flatMap((pointer) => refIdsOf(after, pointer))
-        .filter((id) => {
-          const item = items.find((entry) => isRecord(entry) && entry.id === id)
-          return item === undefined || item[filter.field] !== filter.value
-        })
+      // 当前值按**旧定义**解析（源 / 投影没变，只多了新筛选），看目标 item 满不满足；
+      // 指针原样传（嵌套源是 `{ scope, id }`，拆成 id 会丢掉 scope）
+      const filtered: StateElement = { ...before, refFilter: filter }
+      const failing = pointers.filter(
+        (pointer) => refValueIssues(prevCard.state, filtered, pointer, save.tree).length > 0,
+      )
       if (failing.length > 0) {
         add(
           t('issue.refBoundFilter', {
             save: save.id,
             code: before.code,
             current,
-            ids: failing.join(separator),
+            ids: failing.map((pointer) => refIdOf(pointer) ?? '').join(separator),
             field: filter.field,
             value: JSON.stringify(filter.value),
           }),
@@ -633,25 +693,18 @@ export function refChangeIssues(prevCard: Card, nextCard: Card, save: Save): Car
   return issues
 }
 
-/** 这一局当前的引用值长什么样：每处按单引用 / 多引用写，多处之间用 `；` 连接 */
+/** 这一局当前的引用值长什么样：每处一个 id（嵌套源写 `上一层 > … > id`），多处之间用 `；` 连接 */
 function currentRefTextOf(pointers: unknown[]): string {
   if (pointers.length === 0) return t('issue.refBoundEmpty')
-  const ids = t('prompt.enumSeparator')
   return pointers
     .map((pointer) => {
-      if (pointer === null || pointer === undefined) return t('issue.refBoundEmpty')
-      if (Array.isArray(pointer)) {
-        return t('issue.refBoundCount', { count: pointer.length, ids: pointer.join(ids) })
+      if (isRecord(pointer) && Array.isArray(pointer.scope)) {
+        return [...pointer.scope, String(pointer.id)].join(' > ')
       }
-      return String(pointer)
+      const id = refIdOf(pointer)
+      return id === undefined ? t('issue.refBoundEmpty') : id
     })
     .join(t('prompt.fieldSeparator'))
-}
-
-/** 当前引用条数（零条 = `null`；单引用非空 = 1） */
-function refCountOf(pointer: unknown): number {
-  if (pointer === null || pointer === undefined) return 0
-  return Array.isArray(pointer) ? pointer.length : 1
 }
 
 /** 两个字符串数组逐位相等（投影顺序也算定义的一部分） */

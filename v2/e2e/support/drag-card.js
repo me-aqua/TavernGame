@@ -5,7 +5,7 @@
  *
  * ```text
  * 0 时间
- * 1 世界（object）        initial: 1.1.0 / 1.1.1.0 / 1.1.1.1 / 1.1.2 / 1.1.3 / 1.2 / 1.3 / 1.4
+ * 1 世界（text，自身值 + 孩子）  initial: 1.0 / 1.1.0 / 1.1.1.0 / 1.1.1.1 / 1.1.2 / 1.1.3 / 1.2 / 1.3 / 1.4
  *   1.1 区域（enum，自身值）
  *     1.1.1 地点（text，带孩子 —— 被拖时子树要一起重编号）
  *       1.1.1.1 招牌（text）
@@ -14,12 +14,12 @@
  *   1.2 天气（enum）
  *   1.3 氛围（text）
  *   1.4 状态（array）     1.4.1 名称 / 1.4.2 描述
- * 2 玩家（object）        initial: 2.1.0 / 2.1.1 / 2.2 / 2.6
+ * 2 玩家（text，自身值 + 孩子）  initial: 2.0 / 2.1.0 / 2.1.1 / 2.2 / 2.6
  *   2.1 名字（text，带孩子）
  *     2.1.1 昵称（text）
  *   2.2 体力（integer）
  *   2.6 当前状态（array）
- *     2.6.1 来源（ref → 1.4，投影 1.4.1 + 1.4.2，筛选 1.4.2 = WARM）
+ *     2.6.1 来源（ref → 1.4，投影 1.4.1 + 1.4.2，筛选 1.4.2 = WARM；一个 ref 恰好一个目标）
  *     2.6.2 严重程度（enum）
  * ```
  *
@@ -41,9 +41,10 @@ export function dragCard() {
         initial: { ...TIME_VALUE },
         holidays: holidaysOf(),
       }),
-      element('1', 'object', {
+      element('1', 'text', {
         name: 'world',
         initial: {
+          '1.0': '',
           '1.1.0': 'A1',
           '1.1.1.0': 'SITE_X',
           '1.1.1.1': 'SIGN',
@@ -64,9 +65,10 @@ export function dragCard() {
       element('1.4', 'array', { name: 'status' }),
       element('1.4.1', 'text', { name: 'label' }),
       element('1.4.2', 'text', { name: 'desc' }),
-      element('2', 'object', {
+      element('2', 'text', {
         name: 'player',
         initial: {
+          '2.0': '',
           '2.1.0': 'HERO',
           '2.1.1': 'NICK',
           2.2: 80,
@@ -82,8 +84,6 @@ export function dragCard() {
         refSource: '1.4',
         refFields: ['1.4.1', '1.4.2'],
         refFilter: { field: '1.4.2', value: 'WARM' },
-        min: 1,
-        max: 1,
       }),
       element('2.6.2', 'enum', { name: 'severity', values: ['LIGHT', 'HEAVY'] }),
     ],
@@ -104,16 +104,16 @@ export function dragCard() {
  * 落点插入线在**容器之后 / 祖先边界**那一格用的卡：
  *
  * ```text
- * 1 世界（object，initial: 1.1）
+ * 1 世界（text，自身值 + 孩子，initial: 1.0 / 1.1）
  *   1.1 区域（text）
- * 2 玩家（object，initial: 2.1 / 2.2 / 2.3 / 2.4）
+ * 2 玩家（text，自身值 + 孩子，initial: 2.0 / 2.1 / 2.2 / 2.3 / 2.4）
  *   2.1 名字（text）
  *   2.2 体力（integer）
  *   2.3 心情（text）          ← 被拖的那一行
  *   2.4 背包（array）         ← 容器（两个字段 ⇒ 两条后代行），**根 2 的最后一条后代是 2.4.2**
  *     2.4.1 物品（text）
  *     2.4.2 数量（integer）
- * 3 场景（object，initial: 3.1）  ← 根 2 之后还有一棵根：拖根 1 到「整棵根 2 之后」看得出来
+ * 3 场景（text，自身值 + 孩子，initial: 3.0 / 3.1）  ← 根 2 之后还有一棵根：拖根 1 到「整棵根 2 之后」看得出来
  *   3.1 地点（text）
  * ```
  *
@@ -131,11 +131,12 @@ export function dragContainerCard() {
         initial: { ...TIME_VALUE },
         holidays: holidaysOf(),
       }),
-      element('1', 'object', { name: 'world', initial: { 1.1: 'AREA' } }),
+      element('1', 'text', { name: 'world', initial: { '1.0': '', 1.1: 'AREA' } }),
       element('1.1', 'text', { name: 'area' }),
-      element('2', 'object', {
+      element('2', 'text', {
         name: 'player',
         initial: {
+          '2.0': '',
           2.1: 'HERO',
           2.2: 10,
           2.3: 'MOOD',
@@ -148,7 +149,7 @@ export function dragContainerCard() {
       element('2.4', 'array', { name: 'bag' }),
       element('2.4.1', 'text', { name: 'item' }),
       element('2.4.2', 'integer', { name: 'count', min: 0, max: 999 }),
-      element('3', 'object', { name: 'scene', initial: { 3.1: 'SPOT' } }),
+      element('3', 'text', { name: 'scene', initial: { '3.0': '', 3.1: 'SPOT' } }),
       element('3.1', 'text', { name: 'spot' }),
     ],
     chain: [

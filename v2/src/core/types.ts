@@ -47,9 +47,13 @@ export interface Holidays {
   traditional: boolean
 }
 
-export type StateType = 'time' | 'text' | 'integer' | 'enum' | 'object' | 'array' | 'ref'
+/**
+ * 合法的状态类型：**六种**（`text` / `integer` / `enum` / `array` / `dictionary` / `ref`），外加只住根 `0` 的 `time`。
+ * 「结构体」不是一种类型 —— 它是**有孩子的 `text`**（编辑器里显示成「文字 · 结构体」）。
+ */
+export type StateType = 'time' | 'text' | 'integer' | 'enum' | 'array' | 'dictionary' | 'ref'
 
-/** 一个状态元素自己的标量值；结构体（`object`）与数组（`array`）没有这一格 */
+/** 一个状态元素自己的标量值；容器（`array` / `dictionary`）没有这一格 */
 export type StateValue = string | number | TimeValue | null
 
 /**
@@ -68,8 +72,15 @@ export interface ItemObject {
 /** 数组元素的值：item 结构体列表；空数组 `[]` 合法 */
 export type ArrayValue = ItemObject[]
 
-/** 树里的一条值：标量 / 时间 / 数组 / item 对象（后者只出现在数组值内部） */
-export type TreeValue = StateValue | ArrayValue | ItemObject | null
+/**
+ * 字典元素的值：**条目列表**（与数组同形）。每条 = `{ id: 'id_N', '<D>.0': 键值, '<D>.1': …, … }`；
+ * 键元素 `<D>.0` 是 schema-only（text / integer / enum），模板字段 `<D>.1 … <D>.n` 所有条目共用；
+ * 空字典 `[]` 合法。`<D>.0` 不是值路径、不进 code 路径（定位条目用隐藏 `id`）。
+ */
+export type DictionaryValue = ItemObject[]
+
+/** 树里的一条值：标量 / 时间 / 数组 / 字典条目列表 / item 对象（后者只出现在容器值内部） */
+export type TreeValue = StateValue | ArrayValue | DictionaryValue | ItemObject | null
 
 /**
  * 根元素的 `initial`：**整棵子树的扁平值表**（键是完整 code，与存档 `tree` 同一套口径）。
@@ -82,7 +93,7 @@ export type InitialTable = Tree
  *
  * 编号铁律（CONTRACT §2.1）：`0` 只给时间；节点自己的值住在**隐式**的 `<code>.0`（不进 `state[]`），
  * 可见孩子从 `<code>.1` 起连续编号；深度（`.0` 不计）最大 5。
- * `type` 描述的是**自身值**：标量节点可以有孩子，不会因此变成 `object`。
+ * `type` 描述的是**自身值**：标量节点可以有孩子（有孩子的 `text` 就是编辑器里的「结构体」）。
  *
  * 初始值只在**根元素**（`code` 不含 `.`）身上：它替整棵子树存种子（§2.2）。子元素一个字节都不存。
  */
@@ -173,8 +184,8 @@ export interface SaveEvent {
 
 /**
  * 状态树的值：**扁平、键是完整 code**。
- * 没孩子的节点用自身 `code`；有孩子的节点自身值住 `<code>.0`；`object` 一条键都不产出；
- * 数组（`array`）只有一条键 = 它自己的 code，值是整份 item 列表。
+ * 没孩子的节点用自身 `code`；有孩子的节点自身值住 `<code>.0`；
+ * 数组（`array`）与字典（`dictionary`）只有一条键 = 它自己的 code，值是整份 item / entry 列表。
  */
 export type Tree = Record<string, TreeValue>
 

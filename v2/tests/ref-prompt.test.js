@@ -2,25 +2,23 @@
  * 阶段 4 · 引用在提示词里的样子（引用契约 §七 · 验收 4 / 13 / 21）。
  *
  * 这一份钉的是模型**读到**什么、**允许写**什么：
- *   · 单引用非空 ⇒ 投影对象 `{ 物品: "短剑" }`；空 ⇒ `null`（不发明「空手 / 未持有」这类业务词）；
- *   · 多引用非空 ⇒ 投影数组、按 id 自然序（顺序不参与语义）；空 ⇒ `null`；
+ *   · 引用恰好一个目标 ⇒ 投影对象 `{ 物品: "短剑" }`；目标不存在 ⇒ `null`（不发明「空手 / 未持有」这类业务词）；
+ *     **没有多引用 / null 值**（阶段 5 起；多个引用 = 数组，item 里放一个单引用）；
  *   · 数组 item 内的引用字段读取时递归解析（`2.6` 里的 `来源` 变成 `{ 名称, 描述 }`）；
  *   · 数组 item 在模型提示词里**带 id**（契约 §二 2026-11-28 口径：玩家 / 编辑器看不到，模型看得到）；
  *     引用自己的值仍是投影，不打印指针；投影字段是只读视图（写不进去）；
- *   · 可写段说清：引用自哪个数组、筛选条件、最多几个（多引用还有「不能重复」）。
+ *   · 可写段说清：引用自哪个数组、筛选条件、**恰好一个目标**（没有 null 提示）。
  */
 import { describe, expect, it } from 'vitest'
 import {
   itemRefChildCard,
-  refChildMultiCard,
   leafItemRefCard,
   refChildRefCard,
   scalarChildRefCard,
   lineOf,
   nestedArrayRefCard,
-  objectFieldRefCard,
+  dictionaryFieldRefCard,
   nodeOf,
-  patchElement,
   patchNode,
   payloadOf,
   refCard,
@@ -76,29 +74,12 @@ describe('提示词 · 读取（§7.1）', () => {
     expect(JSON.parse(await statePayload(refCard(), '2.5'))).toEqual({ ['物品']: '短剑' })
   })
 
-  it('单引用空 ⇒ null（不是 [] / {} / 业务词）', async () => {
-    const card = withInitialValue(refCard(), '2.5', null)
+  it('目标不存在 ⇒ 投影 null（值本身是坏的，由卡 / 存档校验拦）', async () => {
+    const card = withInitialValue(refCard(), '2.5', 'id_99')
     const payload = await statePayload(card, '2.5')
     expect(payload).toBe('null')
     for (const word of ['空手', '未持有', '无'])
       expect(payload, `不许出现业务词「${word}」`).not.toContain(word)
-  })
-
-  it('多引用非空 ⇒ 投影数组，按 id 自然序（2026-11-29 补充契约 §2：顺序不参与语义）', async () => {
-    expect(JSON.parse(await statePayload(refCard(), '3.2'))).toEqual([
-      { ['角色名']: '艾琳' },
-      { ['角色名']: '阿拉贡' },
-    ])
-    const reversed = withInitialValue(refCard(), '3.2', ['id_3', 'id_1'])
-    expect(JSON.parse(await statePayload(reversed, '3.2'))).toEqual([
-      { ['角色名']: '艾琳' },
-      { ['角色名']: '莱戈拉' },
-    ])
-  })
-
-  it('多引用空 ⇒ null', async () => {
-    const card = withInitialValue(patchElement(refCard(), '3.2', { min: 0 }), '3.2', null)
-    expect(await statePayload(card, '3.2')).toBe('null')
   })
 
   it('数组 item 内的引用字段递归解析成投影对象（验收 21）', async () => {
@@ -138,52 +119,21 @@ describe('提示词 · 读取（§7.1）', () => {
 })
 
 describe('提示词 · 可写说明（§7.2）', () => {
-  it('单引用带筛选：说清引用自哪个数组、筛选字段与值、最多几个、可写 null', async () => {
+  it('带筛选的单引用：说清引用自哪个数组、筛选字段与值、恰好一个目标', async () => {
     const line = await writableLine(refCard(), '2.5')
     expect(line, '要说清这是引用').toContain('引用')
     expect(line, '要点名源数组 2.4').toContain('2.4')
     expect(line, '要点名筛选字段与值').toContain('2.4.3')
     expect(line).toContain('是')
-    expect(line, '要说清最多几条').toContain('最多 1 个')
-    expect(line, 'min = 0 时可写 null 清空').toContain('null')
+    expect(line, '要说清恰好一个目标').toContain('恰好一个目标')
+    expect(line, 'ref 没有 null 这一态').not.toContain('null')
   })
 
-  it('多引用：说清是 id 列表、数量区间、不能重复、可写 null', async () => {
-    const line = await writableLine(refCard(), '3.2')
-    expect(line).toContain('引用')
-    expect(line, '要点名源数组 1.5').toContain('1.5')
-    expect(line, '要说清是列表').toContain('列表')
-    expect(line, `要说清数量区间：${line}`).toMatch(/(0 到 4 个|2 到 4 个)/)
-    expect(line, '多引用不能重复').toContain('不能重复')
-    // 这一条 3.2 是 2..4（min > 0）⇒ 没有 null 提示；min = 0 的 null 提示在下面那两条里钉
-    expect(line, 'min > 0 的多引用不许出现可空提示').not.toContain('可写 null 清空')
-  })
-
-  it('可空单引用（min = 0）：可写行带**真正的** null 提示，且没有未替换的 {nullHint} 占位（复审缺口 c）', async () => {
+  it('可写行不出现 null 提示 / {nullHint} 占位（ref 永远恰好一个目标）', async () => {
     const line = await writableLine(refCard(), '2.5')
-    expect(line, 'min = 0 ⇒ 要出现真正的 null 提示').toContain('可写 null 清空')
+    expect(line, '不许出现可空提示').not.toContain('可写 null 清空')
     expect(line, '不许把占位符原样吐出来').not.toContain('{nullHint}')
     expect(line, '也不许留下半截占位名').not.toContain('nullHint')
-  })
-
-  it('必选单引用（min = 1）：可写行**没有** null 提示，也没有 {nullHint} 占位（复审缺口 c）', async () => {
-    const required = patchElement(refCard(), '2.5', { min: 1 })
-    const line = await writableLine(required, '2.5')
-    expect(line, 'min = 1 ⇒ 不许出现可空提示').not.toContain('可写 null 清空')
-    expect(line, '不许把占位符原样吐出来').not.toContain('{nullHint}')
-    expect(line, '也不许留下半截占位名').not.toContain('nullHint')
-  })
-
-  it('多引用的 null 提示同样按 min 决定：0..4 带、1..4 不带（复审缺口 c）', async () => {
-    const optional = patchElement(refCard(), '3.2', { min: 0 })
-    const optionalLine = await writableLine(optional, '3.2')
-    expect(optionalLine, 'min = 0 的多引用要带 null 提示').toContain('可写 null 清空')
-    expect(optionalLine).not.toContain('{nullHint}')
-
-    const required = patchElement(refCard(), '3.2', { min: 1 })
-    const requiredLine = await writableLine(required, '3.2')
-    expect(requiredLine, 'min = 1 的多引用不带 null 提示').not.toContain('可写 null 清空')
-    expect(requiredLine).not.toContain('nullHint')
   })
   it('投影字段是只读视图：可写段不出现投影字段的写行', async () => {
     const card = patchNode(refCard(), 'check', { writable: ['2.5'] })
@@ -228,11 +178,13 @@ describe('提示词 · 任何标量位置的引用都要投影（2026-11-28 重�
     expect(typeof inner[0]['内袋来源'], '引用位是投影对象，不是裸 id').toBe('object')
   })
 
-  it('数组 item 的对象字段里的引用：同样是投影对象', async () => {
-    const card = objectFieldRefCard()
+  it('数组 item 的字典字段里的引用：同样是投影对象', async () => {
+    const card = dictionaryFieldRefCard()
     const bag = JSON.parse(payloadIn(await promptOf(card, 'check'), '2.4'))
-    expect(bag[0]['属性'], '对象字段里的引用要投影成对象').toEqual({ 属性来源: { 名称: '微醺' } })
-    expect(JSON.stringify(bag[0]['属性']), '不许出现裸指针').not.toContain('"id_1"')
+    expect(bag[0]['属性'], '字典字段里的引用要投影成对象').toEqual([
+      { id: 'id_1', 属性名: '甲', 属性来源: { 名称: '微醺' } },
+    ])
+    expect(JSON.stringify(bag[0]['属性'][0]['属性来源']), '引用位不许是裸指针').not.toContain('"id_1"')
   })
 
   it('item 级引用带子元素：投影对象 + 关系子元素都在，不打印裸指针', async () => {
@@ -278,14 +230,15 @@ describe('提示词 · ref 的孩子也是 ref（item 深度）要递归投影',
 })
 
 describe('提示词 · 带孩子的引用，可写形状是「自身值 + 孩子」的对象', () => {
-  it('2.6.1 的可写行点名 2.6.1.0 / 2.6.1.1，不说「item id」', async () => {
+  it('2.6.1 的可写行点名 2.6.1.0 / 2.6.1.1，形状是「自身值 + 孩子」的对象', async () => {
     const card = patchNode(refChildRefCard(), 'check', { writable: ['2.6.1'] })
     const lines = writableLines(await promptOf(card, 'check'))
     const line = lines.find((text) => text.startsWith('- 2.6.1「来源」'))
     expect(line, `可写段里应当有 2.6.1 那一行（实际：${JSON.stringify(lines)}）`).toBeTruthy()
     expect(line, '要写明自身值那一格 2.6.1.0').toContain('2.6.1.0')
     expect(line, '要写明关系子元素 2.6.1.1').toContain('2.6.1.1')
-    expect(line, '不是一列裸 item id').not.toContain('item id')
+    expect(line, '指针恰好一个目标').toContain('恰好一个目标')
+    expect(line, '不是多引用指针列表').not.toContain('id[]')
   })
 })
 
@@ -306,17 +259,5 @@ describe('提示词 · 派生写权限在可写段的显示（与引擎同一口
       lines.some((line) => line.startsWith('- 2.6.1「来源」')),
       `带孩子的引用不派生：整格写会连孩子一起换（实际：${JSON.stringify(lines)}）`,
     ).toBe(false)
-  })
-})
-
-describe('提示词 · 可写结构里「多引用孩子」的形状', () => {
-  it('父 ref（max 1）带多引用孩子（max 2）⇒ 孩子的说明是指针列表（null | id[]），不是单个指针', async () => {
-    const card = patchNode(refChildMultiCard(), 'check', { writable: ['2.6.1'] })
-    const lines = writableLines(await promptOf(card, 'check'))
-    const line = lines.find((text) => text.startsWith('- 2.6.1「来源」'))
-    expect(line, `可写段里应当有 2.6.1 那一行（实际：${JSON.stringify(lines)}）`).toBeTruthy()
-    expect(line, '要写到孩子那一格').toContain('"2.6.1.1"')
-    expect(line, '多引用孩子要写成指针列表').toContain('null | id[]')
-    expect(line, '不能把多引用孩子写成单个指针').not.toContain('null | id）')
   })
 })

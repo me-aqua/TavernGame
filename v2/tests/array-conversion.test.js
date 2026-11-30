@@ -61,26 +61,6 @@ function cardWithRefs(card, { reads = [], writable = [] } = {}) {
   }
 }
 
-/** 结构体版的卡：`2.4` object，后代值摊在根表里（只用于「对象 → 数组」的既有回归） */
-function objectCard(values, base = holdCard()) {
-  const table = { ...tableOf(base) }
-  delete table['2.4']
-  Object.assign(table, values)
-  return withTable(withElement(base, '2.4', { type: 'object' }), table)
-}
-
-/** 结构体版的嵌套卡：`2.4` object，后代值摊在根表里 */
-function nestedObjectCard() {
-  return objectCard(
-    {
-      '2.4.1': '短剑',
-      '2.4.2.1': '普通',
-      '2.4.2.2': [{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }],
-    },
-    nestedCard(),
-  )
-}
-
 /** 给数组容器带一份白名单（导入的卡可能有；enum 目标的「第一项」从这里来） */
 function withValues(card, values) {
   return withElement(card, '2.4', { values })
@@ -169,7 +149,7 @@ describe('数组 → 标量 · 第 1 项铺进字段孩子（增补 §3.2）', (
     expect(() => validateCard(next)).not.toThrow()
   })
 
-  it('嵌套：object 字段摊到后代 code、array 字段整份搬；own 默认照写、没有中间键', async () => {
+  it('嵌套：有孩子的文本字段摊成 `<field>.0` + 孩子 code、array 字段整份搬；没有中间键', async () => {
     const { setElementType } = await loadState()
     const { validateCard } = await loadSchema()
     const next = setElementType(nestedCard(), '2.4', 'text')
@@ -177,6 +157,7 @@ describe('数组 → 标量 · 第 1 项铺进字段孩子（增补 §3.2）', (
 
     expect(table['2.4.0']).toBe('')
     expect(table['2.4.1']).toBe('短剑')
+    expect(table['2.4.2.0']).toBe('')
     expect(table['2.4.2.1']).toBe('普通')
     expect(table['2.4.2.2']).toEqual([{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }])
     expect(table).not.toHaveProperty('2.4.2')
@@ -228,17 +209,6 @@ describe('数组 → 数组 / 不做的方向（增补 §3.3–§3.4）', () => 
     expect(card).toEqual(before)
   })
 
-  it('array → object 也拒（E_VALIDATION + 中文，卡一个字不动）', async () => {
-    const { setElementType } = await loadState()
-    const card = holdCard()
-    const before = copy(card)
-    const error = errorOf(() => setElementType(card, '2.4', 'object'))
-    expect(error).not.toBeNull()
-    expect(error.code).toBe('E_VALIDATION')
-    expect(error.message).toMatch(CJK)
-    expect(card).toEqual(before)
-  })
-
   it('array → time 拒、time → array 也拒（不做 array ⇄ time）', async () => {
     const { setElementType } = await loadState()
     for (const [code, type] of [
@@ -255,56 +225,18 @@ describe('数组 → 数组 / 不做的方向（增补 §3.3–§3.4）', () => 
     }
   })
 
-  it('数组字段（item schema 里）仍不做逐 item 转换：2.4.2.2 array → object 拒', async () => {
-    const { setElementType } = await loadState()
+  it('容器字段也能换类型（C10）：2.4.2.2 array → dictionary 成功、item 一个不少', async () => {
+    const { setElementType, cardIssues } = await loadState()
     const card = nestedCard()
     const before = copy(card)
-    const error = errorOf(() => setElementType(card, '2.4.2.2', 'object'))
-    expect(error).not.toBeNull()
-    expect(error.code).toBe('E_VALIDATION')
-    expect(error.message).toMatch(CJK)
-    expect(card).toEqual(before)
+    const next = setElementType(card, '2.4.2.2', 'dictionary')
+    expect(card, '入参卡一个字都不许改').toEqual(before)
+    expect(next.state.find((item) => item.code === '2.4.2.2').type).toBe('dictionary')
+    expect(cardIssues(next)).toEqual([])
   })
 })
 
 describe('既有形状 / 空范围（增补 §3.5）', () => {
-  it('对象 → 数组保留：当前对象值拼成一个 item、字段 code / 引用原样', async () => {
-    const { setElementType } = await loadState()
-    const { validateCard } = await loadSchema()
-    const card = cardWithRefs(objectCard({ '2.4.1': '短剑', '2.4.2': 7 }), {
-      reads: ['2.4', '2.4.1'],
-      writable: ['2.4', '2.4.2'],
-    })
-    const before = copy(card)
-    const next = setElementType(card, '2.4', 'array')
-
-    expect(next.state.find((item) => item.code === '2.4').type).toBe('array')
-    expect(pieces(next).fields).toEqual(['2.4.1', '2.4.2'])
-    expect(next.chain).toEqual(before.chain)
-    // 转换新建的 item 也要带 id（数组 item 一律带 id；空数组 ⇒ 第一条是 id_1）
-    expect(tableOf(next)['2.4']).toEqual([{ id: 'id_1', '2.4.1': '短剑', '2.4.2': 7 }])
-    expect(tableOf(next)).not.toHaveProperty('2.4.1')
-    expect(() => validateCard(next)).not.toThrow()
-    expect(card).toEqual(before)
-  })
-
-  it('嵌套对象 → 数组：object 后代收成嵌套对象、array 字段整份进 item', async () => {
-    const { setElementType } = await loadState()
-    const { validateCard } = await loadSchema()
-    const next = setElementType(nestedObjectCard(), '2.4', 'array')
-    expect(tableOf(next)['2.4']).toEqual([
-      {
-        id: 'id_1',
-        '2.4.1': '短剑',
-        '2.4.2': {
-          '2.4.2.1': '普通',
-          '2.4.2.2': [{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }],
-        },
-      },
-    ])
-    expect(() => validateCard(next)).not.toThrow()
-  })
-
   it('整数字段没有 min / max / step 是合法卡：validateCard 通过、integerRangeOf 给缺省', async () => {
     const { validateCard } = await loadSchema()
     const { integerRangeOf } = await loadState()

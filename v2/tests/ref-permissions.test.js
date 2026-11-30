@@ -53,11 +53,12 @@ async function writeErrorWith(card, writable, path, value) {
 }
 
 describe('写权限 · 源数组容器写 ⇒ 直接引用者的自身值可写（§8.4）', () => {
-  it('writable = ["2.4"] ⇒ 可以改 2.5 的指针（id）/ 清成 null', async () => {
+  it('writable = ["2.4"] ⇒ 可以改 2.5 的指针（id）；坏 id 由值层拒', async () => {
     const card = refCard()
-    expect(await writeWith(card, ['2.4'], '2.5', 'id_2')).toBeTruthy()
     expect((await writeWith(card, ['2.4'], '2.5', 'id_2'))['2.5']).toBe('id_2')
-    expect((await writeWith(card, ['2.4'], '2.5', null))['2.5']).toBeNull()
+    const denied = await writeErrorWith(card, ['2.4'], '2.5', 'id_99')
+    expect(denied, '权限有，但目标不存在 ⇒ 值层拒').not.toBeNull()
+    expect(denied.code).toBe('E_VALIDATION')
   })
 
   it('多个直接引用者都获得：2.5 与 2.7 都指向 2.4', async () => {
@@ -68,8 +69,9 @@ describe('写权限 · 源数组容器写 ⇒ 直接引用者的自身值可写�
 
   it('带子元素时给的是自身值 2.5.0（不是裸 2.5）', async () => {
     const card = refChildCard()
-    const written = await writeWith(card, ['2.4'], '2.5.0', null)
-    expect(written['2.5.0']).toBeNull()
+    const written = await writeWith(card, ['2.4'], '2.5.0', 'id_2')
+    expect(written['2.5.0']).toBe('id_2')
+    expect(written['2.5.1'], '关系子元素不动').toBe('双手')
   })
 
   it('只给 ref 自身值：写 2.5.1（握法，关系子元素）⇒ E_CHAIN', async () => {
@@ -99,7 +101,7 @@ describe('写权限 · 源数组容器写 ⇒ 直接引用者的自身值可写�
 describe('写权限 · 不传播的两侧（§8.4）', () => {
   it('字段写不传播：writable = ["2.4.1"] ⇒ 写 2.5 ⇒ E_CHAIN', async () => {
     const card = refCard()
-    const error = await writeErrorWith(card, ['2.4.1'], '2.5', null)
+    const error = await writeErrorWith(card, ['2.4.1'], '2.5', 'id_2')
     expect(error, '只改一列不增删 item，不该获得清引用权限').not.toBeNull()
     expect(error.code).toBe('E_CHAIN')
   })
@@ -116,8 +118,8 @@ describe('写权限 · 不传播的两侧（§8.4）', () => {
     // 这里钉同一件事的另一面：传播只认自己那条源数组，不串到别的数组的引用者。
     const card = refCard()
     expect((await writeWith(card, ['2.4'], '2.5', 'id_2'))['2.5'], '直接引用者 2.5 可写').toBe('id_2')
-    expect((await writeWith(card, ['2.4'], '2.7', null))['2.7'], '直接引用者 2.7 可写').toBeNull()
-    const denied = await writeErrorWith(card, ['2.4'], '2.6.1', null)
+    expect((await writeWith(card, ['2.4'], '2.7', 'id_2'))['2.7'], '直接引用者 2.7 可写').toBe('id_2')
+    const denied = await writeErrorWith(card, ['2.4'], '2.6.1', 'id_2')
     expect(denied, '2.6.1 引用的是 1.4，和 2.4 无关').not.toBeNull()
     expect(denied.code).toBe('E_CHAIN')
   })
@@ -146,9 +148,9 @@ describe('写权限 · 工具派生（§7.2「引用路径对模型可写」）'
 describe('写权限 · item / 更深位置上的直接引用者（派生）', () => {
   it('写源数组 1.4 ⇒ item 里 ref 的**自身值**可写（有孩子的标量字段下也照给）', async () => {
     const card = scalarChildRefCard()
-    const written = await writeWith(card, ['1.4'], '2.4.1.1', ['id_2', null, null])
+    const written = await writeWith(card, ['1.4'], '2.4.1.1', ['id_2', 'id_1', 'id_1'])
     expect(written['2.4'][0]['2.4.1']['2.4.1.1'], '指针写进去了').toBe('id_2')
-    expect(written['2.4'][1]['2.4.1']['2.4.1.1'], 'null 清空也授权').toBeNull()
+    expect(written['2.4'][1]['2.4.1']['2.4.1.1'], '第二条也授权').toBe('id_1')
     expect(written['2.4'][0]['2.4.1']['2.4.1.0'], '自己的值不动').toBe('短剑')
   })
 
@@ -173,8 +175,8 @@ describe('写权限 · 派生只给「没有孩子」的 item 级引用', () => 
 
   it('没有孩子的 item 级 ref（2.6.3）⇒ 写源数组 1.4 仍然派生写它', async () => {
     const card = leafItemRefCard()
-    const written = await writeWith(card, ['1.4'], '2.6.3', ['id_2', null])
+    const written = await writeWith(card, ['1.4'], '2.6.3', ['id_2', 'id_1'])
     expect(written['2.6'][0]['2.6.3'], '叶子引用照样可写').toBe('id_2')
-    expect(written['2.6'][1]['2.6.3'], 'null 清空也授权').toBeNull()
+    expect(written['2.6'][1]['2.6.3'], '第二条也照写').toBe('id_1')
   })
 })

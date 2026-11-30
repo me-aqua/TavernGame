@@ -6,7 +6,7 @@
  */
 import { t } from '../i18n'
 import { AppError } from './errors'
-import type { StateElement } from './types'
+import type { StateElement, StateType } from './types'
 
 /** 可见深度上限（`.0` 不计）：`1.1.1.1.1` 合法，第 6 段不合法 */
 export const MAX_DEPTH = 5
@@ -75,4 +75,35 @@ export function isInsideArray(state: StateElement[], code: string): boolean {
     if (element?.type === 'array') return true
   }
   return false
+}
+
+/**
+ * 这个 code 是不是**容器字段**（某个祖先元素是数组或字典）：
+ * 两种容器的子元素都是 schema（数组 = item 字段、字典 = 键元素 + 条目模板），不是值路径。
+ * 值路径只有容器自己一条（`pathsOf` 给 `[容器 code]`）。
+ */
+export function isInsideContainer(state: StateElement[], code: string): boolean {
+  for (let parent = parentOfCode(code); parent !== undefined; parent = parentOfCode(parent)) {
+    const element = state.find((item) => item.code === parent)
+    if (element?.type === 'array' || element?.type === 'dictionary') return true
+  }
+  return false
+}
+
+/** 这两种类型的值是「子元素列表」（数组 = item / 字典 = entry），子元素都是 schema */
+export function isListItemType(type: StateType): boolean {
+  return type === 'array' || type === 'dictionary'
+}
+
+/** 字典的**键元素**：`<D>.0`（没有 ⇒ undefined；缺键元素是卡问题，由 `cardIssues` 报） */
+export function dictionaryKeyOf(state: StateElement[], element: StateElement): StateElement | undefined {
+  if (element.type !== 'dictionary') return undefined
+  return childrenOf(state, element.code).find((child) => child.code === `${element.code}.0`)
+}
+
+/** 这个元素是不是某个字典的**键元素**（`<D>.0`）：它只在这一位合法，也不能有孩子 / 不能删 */
+export function isDictionaryKeyElement(state: StateElement[], element: StateElement): boolean {
+  if (!element.code.endsWith('.0')) return false
+  const parent = element.code.slice(0, -2)
+  return state.some((item) => item.code === parent && item.type === 'dictionary')
 }

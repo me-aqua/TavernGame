@@ -30,15 +30,15 @@ export function element(code, type, over = {}) {
  *
  * ```text
  * 0 时间（time，year-minute）
- * 1 世界（object）          initial: 1.1.0 / 1.1.1 / 1.2
+ * 1 世界（text，自身值 + 孩子）  initial: 1.0 / 1.1.0 / 1.1.1 / 1.2
  *   1.1 区域（enum，自身值 + 孩子）
  *     1.1.1 地点（text）
  *   1.2 天气（text）
- * 2 玩家（object）          initial: 2.1 / 2.2 / 2.3 / 2.4.1
+ * 2 玩家（text，自身值 + 孩子）  initial: 2.0 / 2.1 / 2.2 / 2.3 / 2.4.0 / 2.4.1
  *   2.1 名字（text）
  *   2.2 体力（integer 0..100，步幅 1..10）
  *   2.3 状态（enum）
- *   2.4 背包（object）
+ *   2.4 背包（text，自身值 + 孩子）
  *     2.4.1 物品（text）
  * ```
  */
@@ -50,21 +50,21 @@ export function stateV5() {
       initial: { ...TIME_VALUE },
       holidays: holidaysOf(),
     }),
-    element('1', 'object', {
+    element('1', 'text', {
       name: 'world',
-      initial: { '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.2: 'MOOD_Y' },
+      initial: { '1.0': '', '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.2: 'MOOD_Y' },
     }),
     element('1.1', 'enum', { name: 'region', values: ['A1', 'A2'] }),
     element('1.1.1', 'text', { name: 'site' }),
     element('1.2', 'text', { name: 'mood' }),
-    element('2', 'object', {
+    element('2', 'text', {
       name: 'player',
-      initial: { 2.1: 'HERO', 2.2: 80, 2.3: 'OK', '2.4.1': 'SWORD' },
+      initial: { '2.0': '', 2.1: 'HERO', 2.2: 80, 2.3: 'OK', '2.4.0': '', '2.4.1': 'SWORD' },
     }),
     element('2.1', 'text', { name: 'hero' }),
     element('2.2', 'integer', { name: 'stamina', min: 0, max: 100, stepMin: 1, stepMax: 10 }),
     element('2.3', 'enum', { name: 'state', values: ['OK', 'HURT'] }),
-    element('2.4', 'object', { name: 'bag' }),
+    element('2.4', 'text', { name: 'bag' }),
     element('2.4.1', 'text', { name: 'item' }),
   ]
 }
@@ -93,7 +93,7 @@ export function chainV5() {
     node('time', 'time', { writable: ['0'] }),
     node('check', 'normal', {
       reads: ['1.1', '1.2', '2.1', '2.2', '2.3', '2.4', '2.4.1'],
-      // `2.4` 是 object（有子树、没有自身值）：它的 code 能进 writable，但写它自己要报错
+      // `2.4` 是有孩子的文本：写它自己写的是自身值 `2.4.0`
       writable: ['1.1', '2.1', '2.2', '2.3', '2.4', '2.4.1'],
     }),
     node('output', 'output', { reads: ['1.1', '1.2'], readsUpstream: ['check'], historyTurns: 3 }),
@@ -135,17 +135,20 @@ export function rootInitialOf(card, code) {
 
 /**
  * 2.2 的扁平树值（与 `stateV5()` 对应）：
- * 有孩子的节点用 `.0` 存自身值；`object`（`1` / `2` / `2.4`）没有键；叶子用自身 code。
+ * 有孩子的节点用 `.0` 存自身值；叶子用自身 code。
  */
 export function treeV5() {
   return {
     0: { ...TIME_VALUE },
+    '1.0': '',
     '1.1.0': 'A1',
     '1.1.1': 'SITE_X',
     1.2: 'MOOD_Y',
+    '2.0': '',
     2.1: 'HERO',
     2.2: 80,
     2.3: 'OK',
+    '2.4.0': '',
     '2.4.1': 'SWORD',
   }
 }
@@ -168,7 +171,7 @@ export function v5Save(card = v5Card(), over = {}) {
 
 /**
  * 深度 5 的卡：`1.1.1.1.1`（五段）是合法上界。
- * 中间几层都是**标量节点带孩子**（v5 契约 §2：不再自动转 object，类型描述的是自身值）。
+ * 每一层都是有孩子的文本（类型描述的是自身值）。
  */
 export function deepCard() {
   return v5Card({
@@ -179,8 +182,8 @@ export function deepCard() {
         initial: { ...TIME_VALUE },
         holidays: holidaysOf(),
       }),
-      element('1', 'object', {
-        initial: { '1.1.0': 'L1', '1.1.1.0': 'L2', '1.1.1.1.0': 'L3', '1.1.1.1.1': 'L4' },
+      element('1', 'text', {
+        initial: { '1.0': '', '1.1.0': 'L1', '1.1.1.0': 'L2', '1.1.1.1.0': 'L3', '1.1.1.1.1': 'L4' },
       }),
       element('1.1', 'text'),
       element('1.1.1', 'text'),

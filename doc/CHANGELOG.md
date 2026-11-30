@@ -20,6 +20,14 @@
 
 ## [未发布]
 
+### 修改（阶段 5 · 2026-11-30）
+
+- **引用语义重写**：每个引用**恰好一个目标**；删除 `min` / `max`、`null`、多引用 id 数组，多个引用 = 数组里放多个单引用 item。嵌套数组 / 字典可作为引用源，值用 `{ scope, id }`；顶层源仍是裸 id。旧卡 / 旧存档带旧形状 ⇒ `E_VALIDATION`，不迁移。
+- **字典类型**：新增 `dictionary`，键元素 `<D>.0`（文本 / 整数 / 下拉，不能有孩子）、隐藏 `id_N`、每个字典一份值 schema、任意嵌套、空字典合法；支持整表、字段列、`{path,id,value}`、`{path,id,delete:true}` 四种写。
+- **类型集合删 `object`**：合法类型为 `文本 / 整数 / 下拉 / 数组 / 字典 / 引用`（`time` 只住根 `0`）。旧 `type:'object'` 卡按非法卡处理；文本有孩子时显示「文本 · 结构体」，底层仍是 `text`。
+- **类型转换矩阵**：文本 / 整数 / 下拉 / 引用互转只清空自身值、保留孩子；这四种 ↔ 数组 / 字典按“自身值→键 / 首字段、孩子→字段”映射；数组→字典保留原字段、插入生成的 `.0` 键，字典→数组保键（`.0→.1`、原字段后移）；数组 / 字典→四种一律“目标自身值空白 + 键→`.1` + 字段→`.2...`”。容器子树字段逐 item / entry 转换。整个转换是一步可 `Ctrl+Z` 的操作。
+- **判据**：全量单测 **1089/1089**、全量 e2e **449/449**（2026-11-30 14:0x 实测；未部署）。上方阶段 4 引用段的 `min` / `max` / 多引用 / `null` 规则已被本段取代。
+
 ### 新增
 - **阶段 3 旧数据迁移（2026-11-28）** —— 加载时给数组 item 补隐藏 id：`core/storage.ts` 的
   `loadCards` / `loadCardEntries` / `loadCardById` / `loadSaves` / `loadSaveEntries` / `loadSaveById`
@@ -1241,6 +1249,100 @@
   `RefPicker.vue` 的候选搜索框（`[data-ref-picker-search]`）连同样式、hook、两条文案
   （`editor.refSourceSearch` / `editor.refSearch`）一起删掉：只保留列表 / 层级路径，不按 id 搜、不按名字搜。
   判据：`v2/e2e/ref-no-search.spec.js`。
+
+### 修改（阶段 5 · ref 结构改造，2026-11-30）
+
+- **一个 ref 恰好一个目标** —— 删掉 ref 的 `min` / `max`、`null` 与 id 数组：定义上出现 `min` / `max`
+  即 `E_VALIDATION`（连旧的默认值 `0..1` 也拒）；值只有两种形状 —— 源在顶层（如 `2.4` / `1.4`）⇒
+  **单个 id 字符串**，源在嵌套实例里（如 `2.4` 的 item 里的 `2.4.4`）⇒ `{ scope: string[], id: string }`
+  （`scope` 长度 = 根到源容器经过的 item 层数、逐层解析、不跨实例串号）。`null` / `[]` / `[id]` / `{}` /
+  数字 / 不存在的 id 一律 `E_VALIDATION`，tree 与入参一个字不动；「暂时没有」只能用**外层数组为空**表达。
+  投影恒是**一个对象**。旧卡 / 旧存档带旧形状 ⇒ `E_VALIDATION`，**不迁移**（不排序 / 不去重 / 不截断 / 不补值）。
+  口径：`v2/CONTRACT.md` §2.1「引用恰好一个目标」+ §4.3。
+- **嵌套容器可以当引用源** —— `refSource` 是静态容器 code，允许它住在另一个数组的 item 里（旧「嵌套数组不能当源」作废）；
+  具体是哪一份实例由值的 `scope` 指定。删 `scope` 链上任何一层 item 都按引用依赖拒绝并点名那个 ref。
+- **`write_state` 按 id 写 / 按 id 删** —— `{ path: <数组容器>, id, value }` 只换那一条（`value` 是完整 item，
+  `value.id` 可省、带了必须等于地址里的 id），`{ path: <数组容器>, id, delete: true }` 只删那一条；
+  其余 item 顺序 / 内容不动，按 id 写与整表写落出的 tree **逐字相同**。不能新增（未知 id ⇒ `E_VALIDATION`）、
+  不能改 id、不能对字段 code 用；`delete` 与 `value` 同时给或都不给 ⇒ `E_VALIDATION`。
+  **权限只认容器**（容器自己的 code，或由 object / array 祖先容器带出）—— 只有字段引用 ⇒ `E_CHAIN`；
+  判序仍是先权限再值。删除走与整表删 item 同一条引用级联检查，失败时 tree 与 `write` 事件都不产生。
+  工具面：`write_state` 的 schema 多 `id`（string）与 `delete`（boolean），执行器同名透传；
+  `required` 只剩 `path`（条件必填由执行器判）。
+- **整表写的新 item 编号**：新值里带了 id 就接着**新值**的最大编号（删掉末尾那条后编号会被复用，R3.7）；
+  一个 id 都没带时沿用旧列表的编号上限（旧行为）。
+- **样例卡** `2.6.1 来源` 去掉 `min: 1` / `max: 1`（**不**改成字典 —— 字典那批）。
+- **编辑器**：引用定义块（`RefForm.vue`）删掉「最少 / 最多」两个输入；值编辑器（`RefValueEditor.vue`）只表示
+  **一个**目标 —— 没选时「选择引用」、有值时一行投影文字 + 「更改引用」，**没有「清空」**（要删引用就删外层数组
+  那一条 item）；删被引用 item **一律拒绝**并点名引用元素（不再有「先清空引用再删」的确认）；引用行照旧能加关系
+  子元素（目标永远在）；嵌套源的逐层选择器归字典那批（编辑器这一侧先只列顶层数组）。
+- **存档模式的 ref 定义自由度**（`refChangeIssues`）不再有「单↔多」与「放宽 / 收紧 `min` / `max`」那一族
+  （这些格子的前提消失了）；`refSource` / `refFields` / 类型 / 子元素 schema 仍冻结，`refFilter` 仍只许放宽。
+- 判据：`v2/tests/stage5-ref-*.test.js`（5 个文件 / 51 条；R1–R5）。
+
+### 移除（阶段 5 · ref 结构改造，2026-11-30）
+
+- **ref 的 `min` / `max` 全部入口** —— 卡格式、定义校验、工具 schema、编辑器输入一起删；`integer` 的
+  `min` / `max` 不受影响。
+- **ref 的 `null` 值、id 数组、多引用** —— 连同「多引用顺序不参与语义」的自然序归一（`canonicalRefValue` /
+  `refIdsOf` / `isMultiRef` / `refBoundsOf` / `REF_MAX_LIMIT` 退场）。
+- **「嵌套数组不能当引用源」**（`issue.refSourceNestedArray`）。
+- **「自身值 `null` ⇒ 关系子元素不展示 / 不可写」**（`refChildOwnerBlocked` 与编辑器里的同款过滤）——
+  一个 ref 永远有目标，这条前提不存在了。
+- **删 item 自动清引用 + 确认**那一整条路径（`cascadeOf` 的写回计划 / `refs` 事件 / 页面层的 `cascade` 确认档）。
+- 老 ref 判据族（`ref-multi-order` / `ref-value-shape` / `ref-permissions` / `ref-children` / `ref-schema` 的
+  `min` / `max` 与嵌套源两节 / `ref-save-bound` 的放宽收紧一节 / `ref-sample-card` / `reorder` 等旧夹具）随本批
+  退役或重写 —— 清单在 `.team/dev/2026-11-30/ref-impl.md`。
+
+### 新增（阶段 5 · 字典类型 · 2026-11-30）
+
+- **`dictionary` 是独立状态类型** —— 键元素 `<D>.0`（schema-only：只能 text / integer / enum、不能有孩子、
+  不能删）、隐藏 `id_N` 条目、模板字段 `<D>.1 … <D>.n` 全表共用一份、任意嵌套（字典算一层深度）、
+  空字典 `[]` 合法。值住在 `tree[<D>]`：`[{ id, '<D>.0': 键值, '<D>.1': … }]`；`x.0` 不是值路径。
+  键规则（值层唯一一把尺）：非空（去首尾空白）、同字典内唯一、≤ 64 字符、无控制字符、类型由键元素决定
+  （integer 键按数值判重与排序、enum 键必须在白名单）。写入层按键值升序落盘（integer 数值 / 其余 code-unit），
+  乱序存档照收。
+- **容器写与数组共用同一入口** —— 整表写（新条目由机器按当前最大 + 1 编号）、字段列写（按键升序逐条）、
+  按 id 写（只换一条、换完重排）、按 id 删（同一套引用级联、点名全部引用者）；按 id 写与整表写逐字同树。
+  权限：整表 / 按 id / 键列写只认容器权限（含 object / array / dictionary 祖先容器带出）；容器权限包含
+  `x.0`，`x.0` 显式权限不反推容器；先权限再值。
+- **提示词投影** —— 字典在状态段里是一份**条目列表**（每条带 `id` + 键值中文名 + 模板字段中文名，
+  顺序 = 存储顺序）；嵌套 ref 的投影自动带出祖先层键值（一个 `2.7` 就能看到区域名 / 地点名 / 场景名 / 场景描述）；
+  `refFields` 为空时至少输出键值。`refSource` 允许是顶层字典，`scope` 层数把字典 entry 也算一层。
+- **样例卡「晨风镇」** —— `1.1 区域 → 1.1.1 地点 → 1.1.1.2 场景` 三层字典、`3 主要角色` 字典
+  （`3.0` 角色名 / `3.1` 性别 / `3.2` 年龄 / `3.3` 简介 / `3.4` 当前地点 ref / `3.5` 当前状态数组装单引用）、
+  `2.7 当前场景` 一个 ref 带三层名字；`2.6.1` 不再带 `min` / `max`。
+- **编辑器** —— 左栏字典行与键元素行（键元素 `data-dictionary-key`：不能拖 / 删 / 加孩子）；中栏
+  `DictionaryValue.vue` 条目编辑块（键值 + 模板字段、加 / 删条目、键值违规当场列 `[data-dictionary-error]`，
+  删被引用条目整笔拒绝并在块里点名引用者 `[data-dictionary-delete-error]`）；
+  类型下拉：字典只有 `dictionary` 一档、键元素只列 `text / integer / enum`。判据：
+  `v2/tests/dictionary-shape.test.js` + `v2/tests/stage5-dict-*.test.js`（7 个文件 / 73 条）+
+  `v2/e2e/stage5-dictionary.spec.ts`（6 条）。
+- **修掉一条转换为 ref 的占位值形状 bug**（`setElementType`）：有孩子的元素换成 ref 时，自己的值那一格
+  现在写**引用占位值本身**（顶层源 `''` / 嵌套源 `{ scope: [''], id: '' }`），不再写 `fieldDefaultOf`
+  拼出来的整条结构对象。
+
+### 新增（阶段 5 · 编辑器能建字典 / 嵌套源引用 · 2026-11-30）
+
+- **编辑器能新建字典** —— 没有孩子的标量 / 引用行，类型下拉多一档「字典」（`typeOptionsAt`）：选它以后
+  `setElementType` 把值清成 0 条（`initial[<code>] = []`，空字典合法）并补一条**键元素行** `<code>.0`
+  （`text`，名字「键」，插在这棵子树之后）；模板字段就用那一行的 `[data-add-child]` 加（`<code>.1 …`）。
+  `object` / `array` / 有孩子的行不列这一档（容器转换不在字典那批的范围内，数据层同样 `E_VALIDATION`），
+  所以数组行 / 数组字段 / 对象字段的「五档」判据一行不动。键元素的三条 UI 规则照旧：不能删、不能加孩子、
+  类型只有文字 / 整数 / 下拉。
+- **嵌套容器能当引用源（任意层）** —— `sourceOptionsOf` 不再只列顶层容器：`2.4` 里的 `2.4.4`、字典里的
+  `1.1.1` / `1.1.1.2` 都进「引用自」下拉（包含自己的容器仍置灰）。嵌套源的值是 `{ scope, id }`：
+  `RefValueEditor` 先画逐层选实例 `[data-ref-scope="<层序>"]`（层名用容器名、候选是上一层选中实例里的
+  item / entry、文字是那一层的键值 / 第一个标量字段），目标选择器只列**选中的那份实例**里的 item。
+  换任意一层 ⇒ 更深层与目标一律作废（scope 只留走通的那一截、目标回到「没选」，保存被拦），
+  不留指不到的旧 id。层数与解析共用 `core/state-ref-type.ts` 的 `instanceLayersOf` / `descendInItem`
+  一把尺，支持到 `MAX_DEPTH`（5 层，即最多 4 格 `scope`）。顶层源照旧是裸 id 字符串、一个
+  `[data-ref-scope]` 都不渲染。
+- **数组 item 删除被拒的文案**（`editor.refDeleteBlocked`）—— 去掉 `min` / `max` 时代留下的「低于最少数量」：
+  现在是「删除这一项会让引用 {refs} 指向已删除的条目；先改引用」。
+- **`v2/e2e/**/*.ts` 的一条 eslint 例外**（`eslint.config.js`）—— 舞台 5 起 Playwright 规格有 `.ts`，
+  而 `v2/tsconfig.json` 的 include 不含 `e2e/**`，类型感知规则会报「找不到项目」。给这一档单独关掉
+  项目服务（并关掉两条类型感知规则）：`npm run lint` 不再红，`v2:typecheck` 仍不碰测试代码。
 
 ## [0.6.0] - 2026-09-14
 

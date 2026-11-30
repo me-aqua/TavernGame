@@ -15,6 +15,7 @@ import { t } from '../i18n'
 import { AppError } from './errors'
 import {
   cardIssues,
+  dictionaryValueIssues,
   elementOfPath,
   isFieldRef,
   isTimeValue,
@@ -38,10 +39,10 @@ export const MAX_RETRY_COUNT = 5
 
 /**
  * 一个节点拿到哪些工具 —— **由 `writable` 里每个引用覆盖到的值路径派生**（CONTRACT §4.3）。
- * 引用可以是元素 code（**object / array 容器**覆盖它的后代；**标量元素只覆盖自己的值**），
+ * 引用可以是元素 code（**array / dictionary 容器**覆盖它的后代；**标量元素只覆盖自己的值**），
  * 也可以是 `<code>.0`（只覆盖那个自身值）。
  *
- *   覆盖到时间元素的自身值 ⇒ `advance_time`（推进时间）；覆盖到任何非时间、非结构体的值 ⇒
+ *   覆盖到时间元素的自身值 ⇒ `advance_time`（推进时间）；覆盖到任何非时间的值 ⇒
  *   `write_state`（文字 / 数字 / 下拉）；两样都覆盖 ⇒ 两个工具；一样都没有 ⇒ 没有工具。
  *   **输出节点一个工具都没有**（它只产故事；`validateChain` 要求它的 `writable` 是空的）。
  *
@@ -63,7 +64,7 @@ export function toolsForNode(card: Card, node: ChainNode): string[] {
 function writableValueAt(card: Card, path: string): boolean {
   const element = elementOfPath(card.state, path)
   if (element === undefined) return isFieldRef(card.state, path)
-  return element.type !== 'time' && element.type !== 'object'
+  return element.type !== 'time'
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -312,9 +313,21 @@ export function validateSave(save: Save, card?: Card): void {
       })
     }
   }
+  // 字典：键规则 / 条目形状先判（报文点名键），比下面通用的「值类型不对」更能说明坏在哪一层
   for (const element of card.state) {
-    if (element.type === 'object') continue
-    // 数组的字段定义不是值路径（`pathsOf` 给空）⇒ 只由拥有它的数组值那一格判
+    if (element.type !== 'dictionary') continue
+    const path = ownPathIn(card, element)
+    if (path === undefined || !(path in save.tree)) continue
+    for (const message of dictionaryValueIssues(card.state, element, save.tree[path])) {
+      throw new AppError('E_VALIDATION', {
+        message,
+        nextStep: t('next.editor'),
+        detail: { code: element.code, path },
+      })
+    }
+  }
+  for (const element of card.state) {
+    // 容器的字段定义不是值路径（`pathsOf` 给空）⇒ 只由拥有它的容器值那一格判
     const path = ownPathIn(card, element)
     if (path === undefined) continue
     if (!valueFits(card.state, element, save.tree[path])) {

@@ -46,7 +46,7 @@ describe('A1 根 initial 的形状与派生', () => {
     expect(tree['1.2']).toBe('MOOD_Y')
     expect(tree['2.1']).toBe('HERO')
     expect(tree['2.2']).toBe(80)
-    // object 自己不是值路径
+    // 根自己的 code 不是值路径（自身值住 `<code>.0`）
     expect('1' in tree).toBe(false)
     expect('2' in tree).toBe(false)
   })
@@ -144,9 +144,9 @@ describe('A3 校验：只看根 initial', () => {
     expect(await issuesOf(card, { initial: false })).toEqual([])
   })
 
-  it('object 根没有自己的值路径（它的键全是孩子的） ⇒ 合法', async () => {
+  it('text 根有自己的值路径 + 孩子的键 ⇒ 合法', async () => {
     const card = v6Card()
-    expect(Object.keys(elementOf(card, '1').initial).sort()).toEqual(['1.1.0', '1.1.1', '1.2'])
+    expect(Object.keys(elementOf(card, '1').initial).sort()).toEqual(['1.0', '1.1.0', '1.1.1', '1.2'])
     expect(await issuesOf(card)).toEqual([])
   })
 
@@ -158,7 +158,7 @@ describe('A3 校验：只看根 initial', () => {
 })
 
 describe('A2 同步：加子元素', () => {
-  it('给 object 根加孩子：新孩子的值路径补进根 initial，孩子自己没有 initial', async () => {
+  it('给有孩子的文本根加孩子：新孩子的值路径补进根 initial，孩子自己没有 initial', async () => {
     const next = await apply('addChild', v6Card(), '1')
     expect(next.state.length).toBe(9)
     const added = next.state.find((element) => !v6Card().state.some((old) => old.code === element.code))
@@ -212,19 +212,19 @@ describe('A2 同步：删子元素', () => {
     const next = await apply('removeNode', v6Card(), '1.1')
     expect(elementOf(next, '1.1.1')).toBeUndefined()
     expect(elementOf(next, '1.1').name).toBe('1.2')
-    expect(elementOf(next, '1').initial).toEqual({ 1.1: 'MOOD_Y' })
+    expect(elementOf(next, '1').initial).toEqual({ '1.0': '', 1.1: 'MOOD_Y' })
   })
 
   it('删顶层元素：后面的根重排，根 initial 的键一起搬', async () => {
     const next = await apply('removeNode', v6Card(), '1')
     expect(elementOf(next, '1').name).toBe('2')
-    expect(elementOf(next, '1').initial).toEqual({ 1.1: 'HERO', 1.2: 80 })
+    expect(elementOf(next, '1').initial).toEqual({ '1.0': '', 1.1: 'HERO', 1.2: 80 })
     expect(elementOf(next, '2')).toBeUndefined()
   })
 
   it('删元素不动别的根的 initial', async () => {
     const next = await apply('removeNode', v6Card(), '1.1.1')
-    expect(elementOf(next, '2').initial).toEqual({ 2.1: 'HERO', 2.2: 80 })
+    expect(elementOf(next, '2').initial).toEqual({ '2.0': '', 2.1: 'HERO', 2.2: 80 })
     expect(elementOf(next, '0').initial).toEqual(TIME_V6)
   })
 })
@@ -237,18 +237,20 @@ describe('A2 同步：换类型', () => {
     expect('initial' in elementOf(next, '1.2')).toBe(false)
   })
 
-  it('标量（有孩子）→ object：自己的值路径从根 initial 删掉，孩子的键保留', async () => {
-    const next = await apply('setElementType', v6Card(), '1.1', 'object')
-    expect(elementOf(next, '1.1').type).toBe('object')
-    expect('1.1.0' in elementOf(next, '1').initial).toBe(false)
-    expect(elementOf(next, '1').initial['1.1.1']).toBe('SITE_X')
+  it('有孩子的文本 → 数组：own 进首字段 `.1`、孩子后移，根 initial 只留容器一条', async () => {
+    const next = await apply('setElementType', v6Card(), '1.1', 'array')
+    expect(elementOf(next, '1.1').type).toBe('array')
+    expect(elementOf(next, '1').initial['1.1']).toEqual([{ id: 'id_1', '1.1.1': 'A1', '1.1.2': 'SITE_X' }])
+    expect('1.1.0' in elementOf(next, '1').initial, 'own 值不再摊在根表里').toBe(false)
+    expect(elementOf(next, '1').initial['1.2']).toBe('MOOD_Y')
   })
 
-  it('object → 文字：补一条自己的值路径', async () => {
-    const next = await apply('setElementType', v6Card(), '1', 'text')
-    expect(elementOf(next, '1').type).toBe('text')
-    expect(elementOf(next, '1').initial['1.0']).toBe('')
+  it('有孩子的文本 → 整数：自身值清成 0，孩子的键保留', async () => {
+    const next = await apply('setElementType', v6Card(), '1', 'integer')
+    expect(elementOf(next, '1').type).toBe('integer')
+    expect(elementOf(next, '1').initial['1.0']).toBe(0)
     expect(elementOf(next, '1').initial['1.1.1']).toBe('SITE_X')
+    expect(elementOf(next, '1').initial['1.2']).toBe('MOOD_Y')
   })
 
   it('换类型清掉旧类型的专属格子（enum 的 values 没了）', async () => {

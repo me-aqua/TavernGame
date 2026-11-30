@@ -58,7 +58,7 @@ test('类型下拉：任何标量位置都能选 ref（顶层行 / 顶层数组�
   expect(await typeOptionsOf(page, '2.4.4.1'), '对象字段的子孙也能选 ref（范围重开）').toContain('ref')
 })
 
-test('深层 ref（2.4.5.1）的引用自仍只列顶层数组：嵌套数组不列，包含自己的置灰', async ({ page }) => {
+test('深层 ref（2.4.5.1）的引用自：容器全列，包含自己的 2.4 / 2.4.5 置灰', async ({ page }) => {
   const card = defCard()
   await boot(page, {
     storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
@@ -78,14 +78,16 @@ test('深层 ref（2.4.5.1）的引用自仍只列顶层数组：嵌套数组不
   await expect(page.locator('[data-state-type]')).toHaveValue('ref')
   await expect(page.locator(source), '深层 ref 也要有引用自').toBeVisible()
 
-  // 顶层数组全部可选，嵌套数组 2.4.5 不列；含自己的 2.4 / 2.4.5 不可选
-  expect(await sourceCodes(page), '引用源仍只列顶层数组').toEqual(['2.6', '2.7', '2.8'])
+  // 阶段 5：**嵌套容器也列**（`{ scope, id }` 那一套），但**包含自己的容器一律置灰** ——
+  // 本行在 `2.4` 的 item 里，`2.4` 与它下面的 `2.4.5` 都会递归，所以可选的只剩别的顶层数组。
+  expect(await sourceCodes(page), '可选的源 = 不递归的那些容器').toEqual(['2.6', '2.7', '2.8'])
   const offered = await page
     .locator(`${source} option`)
     .evaluateAll((all) => all.map((option) => ({ value: option.value, disabled: option.disabled })))
   for (const code of ['2.4.5', '2.4']) {
     const found = offered.find((option) => option.value === code)
-    expect(found === undefined || found.disabled, `包含自己的数组 ${code} 不许作为源`).toBe(true)
+    expect(found, `包含自己的容器 ${code} 要列出来（作者看得见它为什么不能选）`).toBeTruthy()
+    expect(found.disabled, `包含自己的容器 ${code} 必须置灰`).toBe(true)
   }
 })
 

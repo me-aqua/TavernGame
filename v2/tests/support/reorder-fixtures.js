@@ -28,7 +28,7 @@ export function textSiblingsCard() {
     id: 'c-reorder-text',
     state: [
       timeElement(),
-      element('1', 'object', { name: 'root', initial: { 1.1: 'A', 1.2: 'B', 1.3: 'C' } }),
+      element('1', 'text', { name: 'root', initial: { '1.0': '', 1.1: 'A', 1.2: 'B', 1.3: 'C' } }),
       element('1.1', 'text', { name: 'a' }),
       element('1.2', 'text', { name: 'b' }),
       element('1.3', 'text', { name: 'c' }),
@@ -48,10 +48,10 @@ export function textSiblingsCard() {
  * 根 `2 玩家` 下的四个兄弟，用来量「拖一整棵子树 + 引用全跟着改」：
  *
  * ```text
- * 2 玩家（object，initial: 2.1 / 2.2 / 2.3 / 2.4）
+ * 2 玩家（text，自身值 + 孩子，initial: 2.0 / 2.1 / 2.2 / 2.3 / 2.4）
  *   2.1 名字（text）          HERO
  *   2.2 备注（text）          NOTE
- *   2.3 选中（ref → 2.4，投影 2.4.1，筛选 2.4.2 = 1，值 null）
+ *   2.3 选中（ref → 2.4，投影 2.4.1，筛选 2.4.2 = 1，值 id_1）
  *   2.4 背包（array）         [{ id:'id_1', '2.4.1':'SWORD', '2.4.2':1 }]
  *     2.4.1 物品（text）
  *     2.4.2 数量（integer 0..999）
@@ -65,15 +65,16 @@ export function dragCard() {
     id: 'c-reorder-drag',
     state: [
       timeElement(),
-      element('1', 'object', { name: 'world', initial: { 1.1: 'AREA', 1.2: 'WEATHER' } }),
+      element('1', 'text', { name: 'world', initial: { '1.0': '', 1.1: 'AREA', 1.2: 'WEATHER' } }),
       element('1.1', 'text', { name: 'area' }),
       element('1.2', 'text', { name: 'weather' }),
-      element('2', 'object', {
+      element('2', 'text', {
         name: 'player',
         initial: {
+          '2.0': '',
           2.1: 'HERO',
           2.2: 'NOTE',
-          2.3: null,
+          2.3: 'id_1',
           2.4: [{ id: 'id_1', '2.4.1': 'SWORD', '2.4.2': 1 }],
         },
       }),
@@ -84,8 +85,6 @@ export function dragCard() {
         refSource: '2.4',
         refFields: ['2.4.1'],
         refFilter: { field: '2.4.2', value: 1 },
-        min: 0,
-        max: 1,
       }),
       element('2.4', 'array', { name: 'bag' }),
       element('2.4.1', 'text', { name: 'item' }),

@@ -103,11 +103,11 @@ describe('数组 · 值路径（§二）', () => {
     const { pathsOf } = await loadState()
     const state = holdCard().state
     expect(pathsOf(state, '2.4')).toEqual(['2.4'])
-    expect(pathsOf(state, '2')).toEqual(['2.1', '2.2', '2.3', '2.4'])
+    expect(pathsOf(state, '2')).toEqual(['2.0', '2.1', '2.2', '2.3', '2.4'])
     expect(pathsOf(state, '2.4.1'), '字段不是值路径').toEqual([])
     expect(pathsOf(state, '2.4.2'), '字段不是值路径').toEqual([])
     expect(pathsOf(state, '2.4.0'), '数组没有自身值槽').toEqual([])
-    expect(pathsOf(state, '1'), '普通 object 的口径不变').toEqual(['1.1'])
+    expect(pathsOf(state, '1'), '普通文本节点的口径不变').toEqual(['1.0', '1.1'])
   })
 
   it('elementOfPath：数组 code 认得出，字段 code / .0 认不出', async () => {
@@ -185,6 +185,7 @@ describe('数组 · 初始值展开（§1.3）', () => {
         id: 'id_1',
         '2.4.1': '短剑',
         '2.4.2': {
+          '2.4.2.0': '',
           '2.4.2.1': '普通',
           '2.4.2.2': [{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }],
         },

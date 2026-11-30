@@ -75,7 +75,12 @@ describe('reorderState：同父兄弟换序（契约 · 左栏）', () => {
       '1.2:a',
       '1.3:b',
     ])
-    expect(initialOf(next, '1'), '值跟着元素走').toEqual({ 1.1: 'C', 1.2: 'A', 1.3: 'B' })
+    expect(initialOf(next, '1'), '值跟着元素走（.0 自身值不动）').toEqual({
+      '1.0': '',
+      1.1: 'C',
+      1.2: 'A',
+      1.3: 'B',
+    })
     expect(next.chain[1].reads, 'reads 里的 code 跟着映射').toEqual(['1.2', '1.3', '1.1'])
     expect(next.chain[1].writable, 'writable 里的 code 跟着映射').toEqual(['1.2', '1.3', '1.1'])
     expect(next.chain[2].readsUpstream, 'readsUpstream 是节点 id，不许跟着 code 改').toEqual(['check'])
@@ -89,7 +94,7 @@ describe('reorderState：同父兄弟换序（契约 · 左栏）', () => {
     const next = reorderState(card, '1.3', '1.1', 'after')
 
     expect(codeAndName(next)).toEqual(['0:time', '1:root', '1.1:a', '1.2:c', '1.3:b'])
-    expect(initialOf(next, '1')).toEqual({ 1.1: 'A', 1.2: 'C', 1.3: 'B' })
+    expect(initialOf(next, '1')).toEqual({ '1.0': '', 1.1: 'A', 1.2: 'C', 1.3: 'B' })
     expect(next.chain[1].reads).toEqual(['1.1', '1.3', '1.2'])
   })
 
@@ -115,10 +120,11 @@ describe('reorderState：同父兄弟换序（契约 · 左栏）', () => {
       '2.4:picked',
     ])
     expect(initialOf(next, '2'), 'initial 的键（含数组 item 的字段键）按同一张映射表改名').toEqual({
+      '2.0': '',
       2.1: [{ id: 'id_1', '2.1.1': 'SWORD', '2.1.2': 1 }],
       2.2: 'HERO',
       2.3: 'NOTE',
-      2.4: null,
+      2.4: 'id_1',
     })
     expect(next.chain[1].reads).toEqual(['1.1', '1.2', '2.2', '2.3', '2.4', '2.1', '2.1.1'])
     expect(next.chain[1].writable).toEqual(['1.1', '1.2', '2.2', '2.3', '2.4', '2.1'])

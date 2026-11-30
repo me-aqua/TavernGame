@@ -66,7 +66,7 @@ function childCard({ children = [textChild(CHILD, '附魔')], items = childItems
 }
 
 /**
- * 评审 F5-③ 的精确提示词夹具：根 `1「区域」`(object) → `1.1「名称」` / `1.2「地点」`(array)
+ * 评审 F5-③ 的精确提示词夹具：根 `1「区域」`(text，有孩子) → `1.1「名称」` / `1.2「地点」`(array)
  * → item 字段 `1.2.1「名称」`(text，自身值 + `1.2.1.1「描述」`)。
  * 这一份钉的是「父节点 → 数组孩子 → item 字段自身 + 孩子」的完整组合，而不只是数组那一行。
  */
@@ -85,8 +85,9 @@ function regionCard() {
         code: '1',
         name: '区域',
         note: '',
-        type: 'object',
+        type: 'text',
         initial: {
+          '1.0': '',
           1.1: '镇中心',
           1.2: [
             { id: 'id_1', '1.2.1': { '1.2.1.0': '醉猫旅店', '1.2.1.1': '炉火噼啪，麦酒和湿羊毛的味道' } },
@@ -481,17 +482,15 @@ describe('数组 item 字段 · 提示词与写（契约 §3）', () => {
   it('精确例子：父节点 1「区域」→ 地点 array → item 字段 名称（自身 + 描述）', async () => {
     const card = regionCard()
     await expectCardValid(card, '精确提示词夹具')
-    const prompt = await promptOf(card, reader({ reads: ['1'] }))
+    const prompt = await promptOf(card, reader({ reads: ['1', '1.2'] }))
     const lines = linesOf(prompt, '<世界状态树>')
-    expect(lines, '读了 1，状态块必须在').toHaveLength(1)
-    expect(JSON.parse(payloadOf(lines[0])), '父 → 数组 → 字段自身 + 孩子的完整组合').toEqual({
-      ['名称']: '镇中心',
-      ['地点']: [
-        { id: 'id_1', ['名称']: { ['自身']: '醉猫旅店', ['描述']: '炉火噼啪，麦酒和湿羊毛的味道' } },
-      ],
-    })
-    for (const code of ['1.2', '1.2.1', '1.2.1.0', '1.2.1.1']) {
-      expect(lines[0], `投影里出现了 code ${code}`).not.toContain(code)
+    expect(lines, '读了 1 与 1.2，各出一行').toHaveLength(2)
+    expect(payloadOf(lines[0]), '父是标量：只出自身值').toBe('""')
+    expect(JSON.parse(payloadOf(lines[1])), '数组 → item 字段自身 + 孩子的完整组合').toEqual([
+      { id: 'id_1', ['名称']: { ['自身']: '醉猫旅店', ['描述']: '炉火噼啪，麦酒和湿羊毛的味道' } },
+    ])
+    for (const code of ['1.2.1', '1.2.1.0', '1.2.1.1']) {
+      expect(payloadOf(lines[1]), `投影里出现了 code ${code}`).not.toContain(code)
     }
   })
 

@@ -2,11 +2,11 @@
  * 读写覆盖对称（`.team/test/2026-11-28/契约-读写覆盖对称.md`）。
  *
  * 这一份钉三件事，全部只走**产品公开面**（`buildPrompt` / `applyWrite`）：
- *   1. 读投影：**标量元素（哪怕有孩子）只输出自己的值**；object 输出孩子、array 输出整份 item；
+ *   1. 读投影：**标量元素（哪怕有孩子）只输出自己的值**；array 输出整份 item；
  *      读父标量**不抑制**单独读的子引用（`reads: ['1','1.2']` 两行都在）。
- *   2. 写授权：与读同一套容器口径 —— 标量只授权自己的值，object / array 授权全部后代；
- *      数组 item 字段里，标量字段只授权自己那一列、object / array 字段授权后代。
- *   3. 回归：object / array 整段读、字段引用只挑一格、`.0` 只出自身值 —— 这些旧行为不许翻面。
+ *   2. 写授权：与读同一套容器口径 —— 标量只授权自己的值，array 授权全部后代；
+ *      数组 item 字段里，标量字段只授权自己那一列、array 字段授权后代。
+ *   3. 回归：array 整段读、字段引用只挑一格、`.0` 只出自身值 —— 这些旧行为不许翻面。
  *
  * ⚠️ 本票**不改**值路径口径（`pathsOf` / 初始值表 / 存档形状）；这里断言的是**权限覆盖**与提示词投影。
  * ⚠️ 期望值全部来自夹具（`support/coverage-fixtures.js`），不抄示例卡；红/绿都能指回契约节。
@@ -212,25 +212,21 @@ describe('读投影 · 标量元素（含孩子）只覆盖自己', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 二、读投影：object / array 容器整段（回归）
+// 二、读投影：文本（有孩子）/ array 容器
 // ---------------------------------------------------------------------------
 
-describe('读投影 · object / array 容器仍整段（回归）', () => {
-  it('[C1] 读 object 3 ⇒ 孩子全在（中文名键、孩子里的 array 也整份）', async () => {
+describe('读投影 · 文本（有孩子）/ array 容器', () => {
+  it('[C1] 读有孩子的文本 3 ⇒ 只出自己的值（孩子要单独 ref）', async () => {
     const lines = await stateLinesOf(['3'])
     expect(lines).toHaveLength(1)
-    expect(payloadOf(lines[0])).toEqual({
-      lang: 'LANG_ZH',
-      volume: 5,
-      list: [{ id: 'id_1', entry: 'LIST_X' }],
-      note: { ['自身']: 'CONFIG_NOTE', detail: 'CONFIG_DETAIL' },
-    })
+    expect(payloadOf(lines[0])).toBe('')
   })
 
-  it('[C2] 读 object 3 + 孩子 3.1 ⇒ 仍只有容器一行（容器覆盖孩子）', async () => {
+  it('[C2] 读有孩子的文本 3 + 孩子 3.1 ⇒ 两行各自出（标量不抑制孩子）', async () => {
     const lines = await stateLinesOf(['3', '3.1'])
-    expect(lines.map(codeOf)).toEqual(['3'])
-    expect(payloadOf(lines[0]).lang).toBe('LANG_ZH')
+    expect(lines.map(codeOf)).toEqual(['3', '3.1'])
+    expect(payloadOf(lines[0])).toBe('')
+    expect(payloadOf(lines[1])).toBe('LANG_ZH')
   })
 
   it('[C3] 读 array 3.3 ⇒ 整份 item，不出现兄弟 3.1 / 3.2', async () => {
@@ -248,7 +244,7 @@ describe('读投影 · object / array 容器仍整段（回归）', () => {
         item: 'SWORD',
         count: 1,
         note: { ['自身']: 'NOTE_N0', detail: 'DETAIL_D0' },
-        tags: { kind: 'TAG_COMMON' },
+        tags: { ['自身']: '', kind: 'TAG_COMMON' },
         entries: [{ id: 'id_1', word: 'WORD_FIRE' }],
       },
       {
@@ -256,7 +252,7 @@ describe('读投影 · object / array 容器仍整段（回归）', () => {
         item: 'SHIELD',
         count: 2,
         note: { ['自身']: 'NOTE_N1', detail: 'DETAIL_D1' },
-        tags: { kind: 'TAG_RARE' },
+        tags: { ['自身']: '', kind: 'TAG_RARE' },
         entries: [{ id: 'id_1', word: 'WORD_ICE' }],
       },
     ])
@@ -278,12 +274,12 @@ describe('读投影 · object / array 容器仍整段（回归）', () => {
     ])
   })
 
-  it('[C7] 字段引用 2.2.4（object）⇒ 每个 item 只挑这一格，孩子整段', async () => {
+  it('[C7] 字段引用 2.2.4（有孩子的文本）⇒ 每个 item 只挑自己的值', async () => {
     const lines = await stateLinesOf(['2.2.4'])
     expect(lines.map(codeOf)).toEqual(['2.2'])
     expect(payloadOf(lines[0])).toEqual([
-      { id: 'id_1', tags: { kind: 'TAG_COMMON' } },
-      { id: 'id_2', tags: { kind: 'TAG_RARE' } },
+      { id: 'id_1', tags: '' },
+      { id: 'id_2', tags: '' },
     ])
   })
 
@@ -307,7 +303,7 @@ describe('读投影 · object / array 容器仍整段（回归）', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 三、读投影：数组 item 字段（标量只自己 / object·array 后代）
+// 三、读投影：数组 item 字段（标量只自己 / array 后代）
 // ---------------------------------------------------------------------------
 
 describe('读投影 · 数组 item 字段', () => {
@@ -335,7 +331,7 @@ describe('读投影 · 数组 item 字段', () => {
 // 四、可写段：路径来自权限覆盖（不是值路径全展开）
 // ---------------------------------------------------------------------------
 
-describe('可写段 · 标量只列自己的值，object / array 列后代', () => {
+describe('可写段 · 标量只列自己的值，array 列后代', () => {
   it('[W1] writable 里是文字根 1 ⇒ 只有 1.0，孩子一个都不列', async () => {
     expect(await writablePathsOf(['1'])).toEqual(['1.0'])
   })
@@ -344,8 +340,8 @@ describe('可写段 · 标量只列自己的值，object / array 列后代', () 
     expect(await writablePathsOf(['2'])).toEqual(['2.0'])
   })
 
-  it('[W3] writable 里是 object 3 ⇒ 孩子 3.1 / 3.2 / 3.3 / 3.4.0 / 3.4.1（没有不存在的自身值）', async () => {
-    expect(await writablePathsOf(['3'])).toEqual(['3.1', '3.2', '3.3', '3.4.0', '3.4.1'])
+  it('[W3] writable 里是有孩子的文本 3 ⇒ 只有自己的值路径 3.0', async () => {
+    expect(await writablePathsOf(['3'])).toEqual(['3.0'])
   })
 
   it('[W4] writable 里是 array 2.2 ⇒ 只有容器一行（整表写）', async () => {
@@ -356,7 +352,7 @@ describe('可写段 · 标量只列自己的值，object / array 列后代', () 
     expect(await writablePathsOf(['2.2.3'])).toEqual(['2.2.3'])
   })
 
-  it('[W6] writable 里是 object 字段 2.2.4 ⇒ 只有这一列', async () => {
+  it('[W6] writable 里是有孩子的文本字段 2.2.4 ⇒ 只有这一列', async () => {
     expect(await writablePathsOf(['2.2.4'])).toEqual(['2.2.4'])
   })
 
@@ -402,20 +398,17 @@ describe('写授权 · 标量元素只授权自己的值', () => {
   })
 })
 
-describe('写授权 · object 容器覆盖全部孩子（含数组字段）', () => {
-  it('[A6] `writable: [3]` + 写孩子 3.1 ⇒ 收', async () => {
-    const next = await writeOf(['3'], '3.1', 'LANG_EN')
-    expect(next['3.1']).toBe('LANG_EN')
+describe('写授权 · 有孩子的文本只授权自己的值（不覆盖孩子）', () => {
+  it('[A6] `writable: [3]` + 写孩子 3.1 ⇒ E_CHAIN', async () => {
+    await expectChainRejected(['3'], '3.1', 'LANG_EN')
   })
 
-  it('[A7] `writable: [3]` + 写子数组 3.3（整表）⇒ 收', async () => {
-    const next = await writeOf(['3'], '3.3', [{ '3.3.1': 'Y' }])
-    expect(next['3.3'].map((item) => item['3.3.1'])).toEqual(['Y'])
+  it('[A7] `writable: [3]` + 写子数组 3.3（整表）⇒ E_CHAIN', async () => {
+    await expectChainRejected(['3'], '3.3', [{ '3.3.1': 'Y' }])
   })
 
-  it('[A8] `writable: [3]` + 写子数组的字段 3.3.1 ⇒ 收（object 覆盖整棵子树）', async () => {
-    const next = await writeOf(['3'], '3.3.1', ['Y'])
-    expect(next['3.3'].map((item) => item['3.3.1'])).toEqual(['Y'])
+  it('[A8] `writable: [3]` + 写子数组的字段 3.3.1 ⇒ E_CHAIN', async () => {
+    await expectChainRejected(['3'], '3.3.1', ['Y'])
   })
 })
 
@@ -445,7 +438,7 @@ describe('写授权 · array 容器覆盖所有 item 字段', () => {
   })
 })
 
-describe('写授权 · 数组 item 字段：标量只自己，object / array 后代', () => {
+describe('写授权 · 数组 item 字段：标量只自己，array 后代', () => {
   it('[A13] `writable: [2.2.3]`（标量 + 孩子）+ 写字段列 2.2.3 ⇒ 收（自己的值那一格）', async () => {
     const next = await writeOf(['2.2.3'], '2.2.3', [
       { '2.2.3.0': 'N0', '2.2.3.1': 'D0' },
@@ -458,10 +451,8 @@ describe('写授权 · 数组 item 字段：标量只自己，object / array 后
     await expectChainRejected(['2.2.3'], '2.2.3.1', ['X', 'Y'])
   })
 
-  it('[A15] `writable: [2.2.4]`（object 字段）+ 写孩子字段 2.2.4.1 ⇒ 收', async () => {
-    const next = await writeOf(['2.2.4'], '2.2.4.1', ['A', 'B'])
-    expect(next['2.2'][0]['2.2.4']['2.2.4.1']).toBe('A')
-    expect(next['2.2'][1]['2.2.4']['2.2.4.1']).toBe('B')
+  it('[A15] `writable: [2.2.4]`（有孩子的文本字段）+ 写孩子字段 2.2.4.1 ⇒ E_CHAIN', async () => {
+    await expectChainRejected(['2.2.4'], '2.2.4.1', ['A', 'B'])
   })
 
   it('[A16] `writable: [2.2.5]`（array 字段）+ 写嵌套字段 2.2.5.1 ⇒ 收', async () => {

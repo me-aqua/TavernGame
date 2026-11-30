@@ -2,7 +2,7 @@
  * 阶段 3 · 扩充：数组字段的**真读权限**（契约增补 `契约-阶段3-数组-字段权限-增补.md`）。
  *
  * 这一份钉的是「字段引用不是第二套寻址，但也不是摆设」的读半边：
- *   · `reads` / `writable` 里 `2.4.1` 合法（含 object 嵌套 / 数组嵌套），`2.4.0` 与悬空仍拒；
+ *   · `reads` / `writable` 里 `2.4.1` 合法（含有孩子的文本嵌套 / 数组嵌套），`2.4.0` 与悬空仍拒；
  *   · 工具由权限引用派生：只有字段写权限也发 `write_state`；
  *   · 读字段 ⇒ 仍并进容器一行，**只投影选中的字段**、中文键、item 顺序、嵌套结构保留；
  *   · 可写段：字段一条自己的行、容器一条整表行，两条同时开时都在。
@@ -81,7 +81,7 @@ function lineOf(lines, code, name) {
 }
 
 describe('数组字段 · 引用与校验（增补 §一 / §二）', () => {
-  it('reads / writable 里的字段引用合法：直接字段、object 嵌套、array 嵌套都收', async () => {
+  it('reads / writable 里的字段引用合法：直接字段、有孩子的文本嵌套、array 嵌套都收', async () => {
     const { validateCard } = await loadSchema()
     const { cardIssues } = await loadState()
     const cases = [
@@ -172,7 +172,7 @@ describe('数组字段 · reads 投影（增补 §三）', () => {
     ])
   })
 
-  it('读 object 字段里的嵌套字段 2.4.2.1 ⇒ 祖先对象出现，只带品质', async () => {
+  it('读有孩子的文本字段里的嵌套字段 2.4.2.1 ⇒ 祖先结构出现，只带品质', async () => {
     const card = cardWithRefs(nestedCard(), { reads: ['2.4.2.1'] })
     const line = lineOf(
       stateLines(
@@ -278,7 +278,7 @@ describe('数组字段 · reads 投影（增补 §三）', () => {
     expect(payloadOf(lineOf(lines, '2.4', '背包'))).toBe('[]')
   })
 
-  it('父元素被读（2.4.1 + 2）⇒ 父那一行包住数组，不额外出字段行', async () => {
+  it('父元素被读（2.4.1 + 2）⇒ 父只出自身值，数组单独一行', async () => {
     const card = cardWithRefs(holdCard(), { reads: ['2', '2.4.1'] })
     const lines = stateLines(
       await promptOf(
@@ -286,12 +286,14 @@ describe('数组字段 · reads 投影（增补 §三）', () => {
         card.chain.find((node) => node.id === 'check'),
       ),
     )
-    expect(lines, '父行之外不该再有数组行').toHaveLength(1)
+    expect(lines, '标量父不抑制字段列那一行').toHaveLength(2)
     expect(lines[0].startsWith('- 2「玩家」：')).toBe(true)
-    expect(JSON.parse(payloadOf(lines[0])).背包).toEqual([
-      { id: 'id_1', ['物品']: '短剑', ['数量']: 1 },
-      { id: 'id_2', ['物品']: '斗篷', ['数量']: 1 },
-      { id: 'id_3', ['物品']: '银币', ['数量']: 3 },
+    expect(JSON.parse(payloadOf(lines[0])), '父是标量：只出自身值').toBe('')
+    expect(lines[1].startsWith('- 2.4「背包」：')).toBe(true)
+    expect(JSON.parse(payloadOf(lines[1])), '字段引用 ⇒ 每个 item 只投影这一列').toEqual([
+      { id: 'id_1', ['物品']: '短剑' },
+      { id: 'id_2', ['物品']: '斗篷' },
+      { id: 'id_3', ['物品']: '银币' },
     ])
   })
 

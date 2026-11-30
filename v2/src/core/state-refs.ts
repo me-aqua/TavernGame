@@ -1,51 +1,57 @@
 /**
  * **权限引用**（`reads` / `writable` 里那一格）与**值路径**是两套东西，这一份管前者。
  *
- * 值路径（`pathsOf` / `elementOfPath`）说的是「`tree` 里哪一格」：数组只有容器那一条（`2.4`），
- * 字段定义（`2.4.1`）**不是**值路径。权限引用可以更细：`2.4` = 整个数组（含增删项目），
- * `2.4.1` = 所有 item 里的「物品」这一格（整列替换，不增删项目）。两者都在这一份里解析。
+ * 值路径（`pathsOf` / `elementOfPath`）说的是「`tree` 里哪一格」：数组 / 字典只有容器那一条，
+ * 字段定义 / 条目模板**不是**值路径。权限引用可以更细：`2.4` = 整个数组（含增删 item），
+ * `2.4.1` = 所有 item 里的「物品」这一格（整列替换，不增删 item）；字典同理（`3` = 整张表，
+ * `3.0` = 键列，`3.1` = 模板字段列）。两者都在这一份里解析。
  *
- * **覆盖规则（读 / 写同一套容器口径）**：只有 **object / array 容器**的引用覆盖后代；
- * 标量元素（哪怕有自己的值和子字段）只覆盖它自己。写权限里字段引用不授权整表 / 增删 item —— 见 `engine.ts`。
- * **眼睛**只有 all / none：父行只看自己的 ref；子行由自己的 ref 或 object / array 祖先 ref 派生。
+ * **覆盖规则（读 / 写同一套容器口径）**：只有 **object / array / dictionary 容器**的引用覆盖后代；
+ * 标量元素（哪怕有自己的值和子字段）只覆盖它自己。写权限里字段引用不授权整表 / 增删条目 —— 见 `engine.ts`。
+ * **眼睛**只有 all / none：父行只看自己的 ref；子行由自己的 ref 或 object / array / dictionary 祖先 ref 派生。
  */
-import { childrenOf, elementAt, isInsideArray, parentOfCode } from './state-codes'
+import { childrenOf, elementAt, isInsideContainer, parentOfCode } from './state-codes'
 import { pathsOf, elementOfPath } from './state-data'
 import type { StateElement } from './types'
 
 /**
- * 这个引用是不是**数组字段**引用（`2.4.1` / `2.4.2.2`）：它指向一个字段定义，
- * 不是值路径。字段只在数组子树里存在。
+ * 这个引用是不是**容器字段**引用（`2.4.1` / `3.1` / `3.0`）：它指向一个字段定义（数组 item 字段、
+ * 字典键元素或模板字段），不是值路径。字段只在容器子树里存在。
  */
 export function isFieldRef(state: StateElement[], ref: string): boolean {
-  return state.some((item) => item.code === ref) && isInsideArray(state, ref)
+  return state.some((item) => item.code === ref) && isInsideContainer(state, ref)
 }
 
-/** 引用指向的元素：值路径元素 / `<code>.0` 的基元素 / 数组字段定义；认不出 ⇒ `undefined` */
+/** 引用指向的元素：值路径元素 / `<code>.0` 的基元素 / 容器字段定义；认不出 ⇒ `undefined` */
 export function refElementOf(state: StateElement[], ref: string): StateElement | undefined {
   return elementOfPath(state, ref) ?? (isFieldRef(state, ref) ? elementAt(state, ref) : undefined)
 }
 
 /**
  * 一个引用覆盖的**权限路径**（可写段 / 工具可见性用）：
- *   · 数组字段 ⇒ 只有它自己那一列；
+ *   · 容器字段 ⇒ 只有它自己那一列；
  *   · 标量元素（哪怕有孩子）⇒ 只有自己的值路径（`<code>.0`，叶子就是 `<code>`）；
- *   · object 元素 ⇒ 它的孩子值路径；array 元素 ⇒ 容器那一条（整表）；
+ *   · object 元素 ⇒ 它的孩子值路径；array / dictionary 元素 ⇒ 容器那一条（整表）；
  *   · `<code>.0` ⇒ 那个值路径本身。
  */
 export function refPathsOf(state: StateElement[], ref: string): string[] {
   if (isFieldRef(state, ref)) return [ref]
   const element = state.find((item) => item.code === ref)
-  if (element && element.type !== 'object' && element.type !== 'array' && childrenOf(state, ref).length > 0) {
+  if (
+    element &&
+    element.type !== 'array' &&
+    element.type !== 'dictionary' &&
+    childrenOf(state, ref).length > 0
+  ) {
     return [`${ref}.0`]
   }
   return pathsOf(state, ref)
 }
 
-/** 这个 code 的元素是不是**容器**（object / array）—— 只有容器引用才覆盖后代 */
+/** 这个 code 的元素是不是**容器**（array / dictionary）—— 只有容器引用才覆盖后代 */
 function isContainer(state: StateElement[], code: string): boolean {
   const element = state.find((item) => item.code === code)
-  return element?.type === 'object' || element?.type === 'array'
+  return element?.type === 'array' || element?.type === 'dictionary'
 }
 
 /**

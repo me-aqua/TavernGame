@@ -93,17 +93,29 @@ async function stored(page, code) {
 }
 
 test.describe('数组行的类型下拉（增补 §四.1）', () => {
-  test('恰好 text / integer / enum / array / ref；没有 object / time / 结构体', async ({ page }) => {
+  test('恰好 text / integer / enum / array / dictionary / ref；没有 object / time / 结构体', async ({
+    page,
+  }) => {
     await openEditor(page, holdCard({ id: 'c-conv-options' }))
     const options = await typeOptions(page)
     expect(
       options.map((option) => option.value),
-      '数组行五档，顺序就是这五档',
-    ).toEqual(['text', 'integer', 'enum', 'array', 'ref'])
-    expect(options.map((option) => option.text)).toEqual(['文字', '数字', '下拉', '数组', '引用'])
+      '数组行六档，顺序就是这六档',
+    ).toEqual(['text', 'integer', 'enum', 'array', 'dictionary', 'ref'])
+    expect(options.map((option) => option.text)).toEqual([
+      '文字 · 结构体',
+      '数字',
+      '下拉',
+      '数组',
+      '字典',
+      '引用',
+    ])
     expect(options.map((option) => option.value)).not.toContain('object')
     expect(options.map((option) => option.value)).not.toContain('time')
-    expect(options.map((option) => option.text)).not.toContain('结构体')
+    expect(
+      options.map((option) => option.text),
+      '没有孩子才不显示结构体',
+    ).toContain('文字 · 结构体')
     expect(options.map((option) => option.text)).not.toContain('时间')
     await expect(page.locator(typeSelect)).toHaveValue('array')
   })
@@ -124,15 +136,15 @@ test.describe('数组行的类型下拉（增补 §四.1）', () => {
     }
   })
 
-  test('有字段的数组字段（item schema 里）也列五档（范围重开后 ref 不再限位置）', async ({ page }) => {
+  test('有字段的数组字段（item schema 里）也列六档（范围重开后 ref 不再限位置）', async ({ page }) => {
     // 2.4.2.2 是「数组字段的数组字段」：范围重开后任何行都能选 ref
     await openEditor(page, nestedCard({ id: 'c-conv-field' }), '2.4.2.2')
     expect(
       await page.locator('[data-state-type] option').evaluateAll((all) => all.map((o) => o.value)),
-    ).toEqual(['text', 'integer', 'enum', 'array', 'ref'])
+    ).toEqual(['text', 'integer', 'enum', 'array', 'dictionary', 'ref'])
   })
 
-  test('没有字段的数组字段：五档；改回文字后每项取默认值、保存通过（往返契约 §6）', async ({ page }) => {
+  test('没有字段的数组字段：六档；改回文字后每项取默认值、保存通过（往返契约 §6）', async ({ page }) => {
     await openEditor(page, holdCard({ id: 'c-conv-field-roundtrip' }), '2.4.1')
 
     // text 字段 → array：这是 0 字段的数组字段（中间态是坏卡，只活在草稿里）。
@@ -141,8 +153,8 @@ test.describe('数组行的类型下拉（增补 §四.1）', () => {
     await expect(page.locator('[data-confirm]'), '0 项不弹确认').toHaveCount(0)
     expect(
       (await typeOptions(page)).map((option) => option.value),
-      '没有字段的数组字段也要能换回去（text / integer / enum / array / ref）',
-    ).toEqual(['text', 'integer', 'enum', 'array', 'ref'])
+      '没有字段的数组字段也要能换回去（六档）',
+    ).toEqual(['text', 'integer', 'enum', 'array', 'dictionary', 'ref'])
 
     // 改回 text：每个外层 item 里的那一格回到空串；保存重新通过。
     await page.locator(typeSelect).selectOption('text')
@@ -153,13 +165,13 @@ test.describe('数组行的类型下拉（增补 §四.1）', () => {
     const { card, element, table } = await stored(page, '2.4.1')
     expect(element.type).toBe('text')
     expect(
-      card.state.some((item) => item.code.startsWith('2.4.1.')),
-      '不凭空造孩子',
-    ).toBe(false)
-    expect(table['2.4'], '每一项回到 text 默认值').toEqual([
-      { id: 'id_1', '2.4.1': '', '2.4.2': 1 },
-      { id: 'id_2', '2.4.1': '', '2.4.2': 1 },
-      { id: 'id_3', '2.4.1': '', '2.4.2': 3 },
+      card.state.some((item) => item.code === '2.4.1.1'),
+      'text → array 长出来的首字段留成孩子',
+    ).toBe(true)
+    expect(table['2.4'], '每一项 own 恒空、孩子取第 1 项').toEqual([
+      { id: 'id_1', '2.4.1': { '2.4.1.0': '', '2.4.1.1': '短剑' }, '2.4.2': 1 },
+      { id: 'id_2', '2.4.1': { '2.4.1.0': '', '2.4.1.1': '斗篷' }, '2.4.2': 1 },
+      { id: 'id_3', '2.4.1': { '2.4.1.0': '', '2.4.1.1': '银币' }, '2.4.2': 3 },
     ])
     expect(table).not.toHaveProperty('2.4.1')
   })
@@ -371,7 +383,9 @@ test.describe('存档编辑器：类型锁死（结构冻结）', () => {
       turn: 0,
       tree: {
         0: { year: 2024, month: 2, day: 10, hour: 8, minute: 30 },
+        '1.0': '',
         1.1: 'A1',
+        '2.0': '',
         2.1: '旅人',
         2.2: 80,
         2.3: '正常',

@@ -81,6 +81,11 @@ export function reorderStateWithMapping(
   if (parentOfCode(targetCode) !== parent) {
     throw invalid(t('error.reorderLevel', { source: sourceCode, target: targetCode }))
   }
+  // 字典的字段顺序是「键元素 0 + 模板字段 1..n」的结构，不是作者可排的显示顺序：不参与拖拽
+  const parentElement = parent === undefined ? undefined : card.state.find((item) => item.code === parent)
+  if (parentElement?.type === 'dictionary') {
+    throw invalid(t('error.reorderDictionaryKey', { parent: String(parent) }))
+  }
   // 时间 0 占根层第一位：其它根可以落在它后面，不能落到它前面
   if (targetCode === '0' && placement === 'before') throw invalid(t('error.reorderPinned'))
 
@@ -125,7 +130,7 @@ export function reorderStateWithMapping(
     for (const [path, value] of Object.entries(root.initial)) {
       const owner = card.state.find((item) => item.code === path)
       table[mapping.get(path) ?? path] =
-        owner?.type === 'array'
+        owner?.type === 'array' || owner?.type === 'dictionary'
           ? (remapArrayValue(card.state, path, value as ArrayValue, mapping, new Set()) as TreeValue)
           : (cloneValue(value) as TreeValue)
     }

@@ -8,7 +8,7 @@
  *   · 旧的 code 键照旧收（回归），名字与 code 可以混用；
  *   · 同一字段用名字与 code 各写一次 / 未知键 / 两个字段同名 ⇒ `E_VALIDATION`，
  *     消息点名**写路径 + 出问题的字段**，tree 一个字不动；
- *   · 递归：嵌套 object 字段、嵌套 array 字段、有孩子的标量字段（`自身` ⇒ `<code>.0`）。
+ *   · 递归：嵌套「有孩子的文本」字段、嵌套 array 字段、有孩子的标量字段（`自身` ⇒ `<code>.0`）。
  * 存储层（卡初始值 / 存档）**仍然只认 code** —— 那是另一条负控：本票不把中文名写进盘里。
  */
 import { describe, expect, it } from 'vitest'
@@ -302,7 +302,7 @@ describe('数组 item 写值 · 重复 / 未知 / 歧义（契约 §2–§6）',
 })
 
 describe('数组 item 写值 · 嵌套字段与「自身」（契约 §2–§3）', () => {
-  it('嵌套 object / array 字段：中文名递归映射到各层 code', async () => {
+  it('嵌套文本 / array 字段：中文名递归映射到各层 code', async () => {
     const card = nestedCard()
     const { next, error } = await attempt(card, {
       path: '2.4',
@@ -311,6 +311,7 @@ describe('数组 item 写值 · 嵌套字段与「自身」（契约 §2–§3�
           id: 'id_1',
           ['物品']: '法杖',
           ['属性']: {
+            ['自身']: '',
             ['品质']: '稀有',
             ['附魔']: [
               { ['名称']: '回响', ['强度']: 9 },
@@ -326,6 +327,7 @@ describe('数组 item 写值 · 嵌套字段与「自身」（契约 §2–§3�
         id: 'id_1',
         '2.4.1': '法杖',
         '2.4.2': {
+          '2.4.2.0': '',
           '2.4.2.1': '稀有',
           '2.4.2.2': [
             // 嵌套数组的旧 item 是 id_1 ⇒ 新 item 取旧最大 + 1（id_2 / id_3）
@@ -337,15 +339,16 @@ describe('数组 item 写值 · 嵌套字段与「自身」（契约 §2–§3�
     ])
   })
 
-  it('字段列 2.4.2（object 字段）：每项写中文名对象 ⇒ 映射成 code 对象', async () => {
+  it('字段列 2.4.2（有孩子的文本字段）：每项写中文名对象 ⇒ 映射成 code 对象', async () => {
     const card = nestedCard()
     const { next, error } = await attempt(card, {
       path: '2.4.2',
       writable: ['2.4.2'],
-      value: [{ ['品质']: '稀有', ['附魔']: [{ ['名称']: '初火', ['强度']: 3 }] }],
+      value: [{ ['自身']: '', ['品质']: '稀有', ['附魔']: [{ ['名称']: '初火', ['强度']: 3 }] }],
     })
-    expect(error, 'object 字段列的中文名应当收下').toBeNull()
+    expect(error, '有孩子的文本字段列的中文名应当收下').toBeNull()
     expect(next['2.4'][0]['2.4.2']).toEqual({
+      '2.4.2.0': '',
       '2.4.2.1': '稀有',
       '2.4.2.2': [{ id: 'id_2', '2.4.2.2.1': '初火', '2.4.2.2.2': 3 }],
     })
@@ -420,7 +423,7 @@ describe('数组 item 写值 · 嵌套字段与「自身」（契约 §2–§3�
     ])
   })
 
-  it('「自身」只在有自身值的那一层：无孩子标量 / object 字段都不收，tree 不动', async () => {
+  it('「自身」只在有自身值的那一层：无孩子标量 / array 字段都不收，tree 不动', async () => {
     const flat = holdCard()
     await expectRejected(flat, {
       path: '2.4.1',
@@ -432,12 +435,12 @@ describe('数组 item 写值 · 嵌套字段与「自身」（契约 §2–§3�
 
     const nested = nestedCard()
     await expectRejected(nested, {
-      path: '2.4.2',
-      writable: ['2.4.2'],
-      value: [{ ['自身']: 'X', ['品质']: '稀有', ['附魔']: [] }],
+      path: '2.4.2.2',
+      writable: ['2.4.2.2'],
+      value: [[{ ['自身']: 'X' }]],
       names: ['自身'],
       before: nestedItems(),
-      note: 'object 字段没有自身值',
+      note: 'array 字段没有自身层',
     })
   })
 })

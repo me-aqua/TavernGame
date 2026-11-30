@@ -2,25 +2,27 @@
 /**
  * 中栏 · 选中状态元素时的那张表（CONTRACT §8.2）：类型、名字、备注、类型自己的格子、初始值。
  *
- * 作者能选的类型是**文字 / 数字 / 下拉 / 时间 / 数组**：`object` 是「有子元素」的后台形态，
- * 任何一行都不在类型下拉里出现（导入的卡里真有一个 `object` 元素时，下拉只列作者选项）。
+ * 作者能选的类型是**文字 / 数字 / 下拉 / 数组 / 字典 / 引用**（挑哪几档住在 `state-types.ts`）；
+ * **有孩子的文字**在下拉里显示成「文字 · 结构体」，底层 `type` 仍是 `text`。
  *
  * **第一行「类型」对时间元素就是模式选择器**（CONTRACT §2.6）：选中的是时间元素时它显示
  * 年-分钟 / 年-日期 / 天数-分钟，底层 `type` 永远是 `time`；作者能选哪几个模式只由 `TIME_MODES` 决定。
  *
  * 各类型的格子：
  *   · `text` 初始值一个文本框；`integer` 上下限 + 单次步幅 + 初始值；`enum` 取值白名单（一行一个）+ 初始值下拉；
- *   · `object` 没有自身值（初始值那一格整块不出现）；`time` 是时间值 + 三个节日勾选；
+ *   · `time` 是时间值 + 三个节日勾选；
  *   · `array` 的初始值是一份 item 列表（`ArrayValue` 组件），每项的字段值住在那份 JSON 里；
- *   · `ref` 的结构格子是 `RefForm`（引用自 / 引用字段 / 筛选 / 最少最多），值格子是 `RefValueEditor`
- *     （单引用一行或「选择引用」、多引用行构建器）；它的**关系子元素**在自身值为 `null` 时不渲染。
+ *   · `dictionary` 的初始值是一份**条目列表**（`DictionaryValue` 组件）：键值 + 模板字段、条目可增删；
+ *     它的**键元素** `<D>.0` 是一条普通左栏行（下拉里只列文字 / 整数 / 下拉三种键类型）；
+ *   · `ref` 的结构格子是 `RefForm`（引用自 / 引用字段 / 筛选），值格子是 `RefValueEditor`。
  *
  * 初始值只挂在**根元素**上（CONTRACT §2.2 · A4），所以「初始值块」只在选中的是根元素时渲染：
  *   · 每一行 = 一条值路径（`pathsOf` 顺序），从左到右是**显示编号 → 中文名 → 值控件**；
  *   · 显示编号是存储路径去掉结尾的 `.0`（`1.1.0` 显示 `1.1`），缩进与左栏同一把尺（每层 12px）；
  *   · 根元素自己的那一格带 `[data-field="initial"]`，后代带 `[data-initial-path="<存储路径>"]`；
  *   · integer 行的输入框右边带 `min~max` 小字（生效上下限）；
- *   · 数组路径那一行不是文本框，而是 `[data-array="<数组 code>"]` 的 item 列表编辑块。
+ *   · 数组路径那一行不是文本框，而是 `[data-array="<数组 code>"]` 的 item 列表编辑块；
+ *     字典路径那一行是 `[data-dictionary="<字典 code>"]` 的条目列表编辑块。
  * 编辑初始值只**发起请求**（`initial` 事件）：真正写进所属根那张表的活归 `statetree.setInitial`。
  * 换类型同理 —— 只发 `retype` 请求，整份新元素由 `statetree.setElementType` 产出。
  *
@@ -30,15 +32,17 @@
  */
 import { computed, ref, watch } from 'vue'
 import ArrayValue from './ArrayValue.vue'
+import DictionaryValue from './DictionaryValue.vue'
 import RefForm from './RefForm.vue'
 import RefValueEditor from './RefValueEditor.vue'
-import { blockedByRef, refItemsOf, refUsesOf } from './ref-support'
-import type { RefChange, RefUse } from './ref-support'
+import { refUsesOf } from './ref-support'
+import type { RefUse } from './ref-support'
 import { typeOptionsAt } from './state-types'
 import { HOLIDAY_GROUPS, NO_HOLIDAYS } from '../core/holidays'
 import {
   TIME_MODES,
   cellsOfMode,
+  childrenOf,
   elementOfPath,
   formatTime,
   integerRangeOf,
@@ -80,16 +84,16 @@ const emit = defineEmits<{
   'time-mode': [mode: TimeMode, select: HTMLSelectElement]
   /** 改存档当前值：`path` 是值路径，写进这一份存档的 `save.tree`（卡快照一个字不动） */
   current: [path: string, value: TreeValue]
-  /** 删 item 会清掉引用时要确认：文案 + 确认后才真做的动作（取消 ⇒ 一个字不动） */
-  cascade: [message: string, run: () => void]
 }>()
 
-/** 类型标签住文案表：`editor.typeText` / `editor.typeInteger` / … */
+/** 类型标签住文案表：`editor.typeText` / `editor.typeInteger` / …；有孩子的文字多一个「· 结构体」 */
 function typeLabel(type: StateType): string {
-  return t(`editor.type${type.charAt(0).toUpperCase()}${type.slice(1)}`)
+  const label = t(`editor.type${type.charAt(0).toUpperCase()}${type.slice(1)}`)
+  const struct = type === 'text' && childrenOf(props.state, props.element.code).length > 0
+  return struct ? `${label} \u00b7 ${t('editor.typeObject')}` : label
 }
 
-/** 类型下拉的每一档（规则住在 `state-types.ts`：含「引用只能住在顶层 / 顶层数组的直接字段」） */
+/** 类型下拉的每一档（规则住在 `state-types.ts`：引用可以住在任何标量位置） */
 const typeOptions = computed<StateType[]>(() => typeOptionsAt(props.state, props.element))
 
 function unitLabel(unit: TimeUnit): string {
@@ -125,16 +129,18 @@ const table = computed<InitialTable>(() => {
 /** 这个元素覆盖的值路径（首项 = 它自己的值；`object` 的首项就是第一个孩子的；数组只有它自己） */
 const paths = computed(() => pathsOf(props.state, props.element.code))
 
-/** 标量值路径：一行一个控件（数组路径另有整块编辑组件） */
-const scalarPaths = computed(() => paths.value.filter((path) => ownerOf(path)?.type !== 'array'))
-
-/** 初始值块真正渲染的标量行：ref 还没有目标时，它的关系子元素整块不出现 */
-const initialRows = computed(() =>
-  scalarPaths.value.filter((path) => !blockedByRef(props.state, path, (key) => table.value[key])),
+/** 标量值路径：一行一个控件（数组 / 字典路径另有整块编辑组件） */
+const scalarPaths = computed(() =>
+  paths.value.filter((path) => ownerOf(path)?.type !== 'array' && ownerOf(path)?.type !== 'dictionary'),
 )
 
-/** 数组值路径：初始值块里的 item 列表编辑块（`[data-array]`） */
-const arrayPaths = computed(() => paths.value.filter((path) => ownerOf(path)?.type === 'array'))
+/** 初始值块的标量行：一行一个控件（数组 / 字典路径另有整块编辑组件） */
+const initialRows = computed(() => scalarPaths.value)
+
+/** 容器值路径（数组 + 字典）：初始值块里是整份列表编辑块 */
+const containerPaths = computed(() =>
+  paths.value.filter((path) => ownerOf(path)?.type === 'array' || ownerOf(path)?.type === 'dictionary'),
+)
 
 /** 元素自己的值路径（有孩子的住 `.0`） */
 const ownPath = computed(() => paths.value[0])
@@ -153,12 +159,8 @@ const showsInitial = computed(() => !props.initialLocked && isRoot.value)
 /** 当前值树：只在**存档模式 + 根元素**时渲染（这一局的 `save.tree` 一次列全） */
 const showsCurrentTree = computed(() => Boolean(props.initialLocked && isRoot.value && props.currentTree))
 
-/** 当前值树的行 = 这个根元素覆盖的值路径（顺序同 `pathsOf`；ref 没目标时它的关系子元素不出现） */
-const currentRows = computed(() =>
-  pathsOf(props.state, props.element.code).filter(
-    (path) => !blockedByRef(props.state, path, (key) => props.currentTree?.[key]),
-  ),
-)
+/** 当前值树的行 = 这个根元素覆盖的值路径（顺序同 `pathsOf`） */
+const currentRows = computed(() => pathsOf(props.state, props.element.code))
 
 /** 一条值路径的当前值（读自 `save.tree`） */
 function currentTreeValueOf(path: string): TreeValue | undefined {
@@ -202,14 +204,9 @@ function initialAt(path: string): unknown {
 
 const refsOfArray = (code: string): RefUse[] => refUsesOf(props.state, code, initialAt)
 
-/** 删 item 之后被清掉的引用值：一条条写回所属根元素的初始值表 */
-function applyRefChanges(changes: RefChange[]): void {
-  for (const change of changes) emit('initial', change.path, change.value as TreeValue)
-}
-
-/** 这一行是不是根元素自己的值（`object` 没有自身值；只有自己那一行带 `[data-field="initial"]`） */
+/** 这一行是不是根元素自己的值（只有自己那一行带 `[data-field="initial"]`） */
 function isOwn(path: string): boolean {
-  return props.element.type !== 'object' && path === ownPath.value
+  return path === ownPath.value
 }
 
 /** 屏上显示的编号：存储路径去掉结尾的 `.0`（`1.1.0` ⇒ `1.1`） */
@@ -354,7 +351,7 @@ function requestMode(event: Event): void {
             <option v-for="item in TIME_MODES" :key="item" :value="item">{{ modeLabel(item) }}</option>
           </template>
           <template v-else>
-            <!-- 选项由 `typeOptions` 决定：数组行 / 数组字段各四档（text / integer / enum / array）再各加一档 ref；对象行多一档 object -->
+            <!-- 每一档由 `typeOptions` 决定：普通行 / 数组 / 字典 / 容器字段都是六档；字典键元素只有文字 / 整数 / 下拉 -->
             <option v-for="type in typeOptions" :key="type" :value="type">{{ typeLabel(type) }}</option>
           </template>
         </select>
@@ -479,12 +476,23 @@ function requestMode(event: Event): void {
             disabled
           />
         </div>
-        <!-- ref 的当前值用同一套行构建器改（候选从 `save.tree` 的当前数组现算） -->
+        <div v-else-if="ownerOf(path)?.type === 'dictionary'" class="current-array">
+          <DictionaryValue
+            :state="state"
+            :code="path"
+            :value="currentTreeValueOf(path)"
+            :source-items="(code: string) => currentTree?.[code]"
+            current
+            top
+            disabled
+          />
+        </div>
+        <!-- ref 的当前值用同一套行构建器改（候选从 `save.tree` 的当前值现算） -->
         <RefValueEditor
           v-else-if="ownerOf(path)?.type === 'ref'"
           :state="state"
           :element="ownerOf(path)!"
-          :items="refItemsOf(state, ownerOf(path)!, currentTree)"
+          :items-of="(code: string) => currentTree?.[code]"
           :value="currentTreeValueOf(path)"
           @change="(value) => emit('current', path, value)"
         />
@@ -543,12 +551,12 @@ function requestMode(event: Event): void {
             />
             <span class="initial-range" data-initial-range>{{ rangeOf(path) }}</span>
           </template>
-          <!-- 引用：零条就是 null（没有「选择引用」以外的空态名字），候选按筛选条件从源数组现算 -->
+          <!-- 引用：零条就是 null（没有「选择引用」以外的空态名字），候选按筛选条件从源容器现算 -->
           <RefValueEditor
             v-else-if="ownerOf(path)?.type === 'ref'"
             :state="state"
             :element="ownerOf(path)!"
-            :items="refItemsOf(state, ownerOf(path)!)"
+            :items-of="initialAt"
             :value="valueOfPath(path)"
             @change="(value) => emit('initial', path, value)"
           />
@@ -561,9 +569,9 @@ function requestMode(event: Event): void {
           />
         </div>
 
-        <!-- 数组值：整份 item 列表的编辑块（加 / 删一项、每个字段一个控件） -->
+        <!-- 容器值（数组 / 字典）：整份 item / 条目列表的编辑块（加 / 删、每个字段一个控件） -->
         <div
-          v-for="path in arrayPaths"
+          v-for="path in containerPaths"
           :key="path"
           class="initial-array"
           :data-initial-row="path"
@@ -573,16 +581,24 @@ function requestMode(event: Event): void {
             <span class="initial-code" data-initial-code>{{ displayCode(path) }}</span>
             <span class="initial-name ellipsis" :data-initial-name="path">{{ nameOf(path) }}</span>
           </div>
-          <!-- 删 item 会清掉引用：先按 min 判，能清就弹确认，低于 min 就整笔拒绝 -->
+          <!-- 删条目 / item 先看引用：有引用依赖这一条 ⇒ 整笔拒绝（红字点名），没有 ⇒ 直接删 -->
           <ArrayValue
+            v-if="ownerOf(path)?.type === 'array'"
             :state="state"
             :code="path"
             :value="valueOfPath(path)"
             top
             :refs-of="refsOfArray"
-            :confirm="(message, run) => emit('cascade', message, run)"
             @change="(value) => emit('initial', path, value)"
-            @refs="applyRefChanges"
+          />
+          <DictionaryValue
+            v-else
+            :state="state"
+            :code="path"
+            :value="valueOfPath(path)"
+            top
+            :refs-of="refsOfArray"
+            @change="(value: TreeValue) => emit('initial', path, value)"
           />
         </div>
       </div>

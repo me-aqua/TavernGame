@@ -2,7 +2,7 @@
  * 本票 DOM 判据：**有字段的数组字段**（数组子树里）→ `text` / `integer` / `enum`。
  *
  * 口径见 `.team/test/2026-11-28/契约-数组字段转标量-类型下拉-撤销重做.md` §2：
- *   · 类型下拉给五档（`text` / `integer` / `enum` / `array` / `ref`）；
+ *   · 类型下拉给六档（`text` / `integer` / `enum` / `array` / `dictionary` / `ref`）；
  *   · 丢弃数 > 0 先弹 `[data-confirm]`，文案含丢弃数；取消 ⇒ 草稿不动、下拉回 `array`；
  *   · 确定 ⇒ 每个外层实例取第一个内层 item（字段值成孩子值、自己的默认值写 `<字段>.0`），其余丢弃；
  *   · 0 丢弃不弹确认；enum 的白名单从源元素保留；
@@ -108,17 +108,18 @@ async function stored(page, code) {
 }
 
 test.describe('有字段的数组字段 → text（§2）', () => {
-  test('五档下拉；>0 丢弃先确认（含数字）；取消不动；确定后每个外层实例取第一个内层 item', async ({
+  test('六档下拉；>0 丢弃先确认（含数字）；取消不动；确定后每个外层实例取第一个内层 item', async ({
     page,
   }) => {
     const card = fieldArrayCard({ id: 'c-field-scalar-text' })
     await openEditor(page, card)
 
-    expect(await typeValues(page), '有字段的数组字段也列五档').toEqual([
+    expect(await typeValues(page), '有字段的数组字段也列六档').toEqual([
       'text',
       'integer',
       'enum',
       'array',
+      'dictionary',
       'ref',
     ])
 

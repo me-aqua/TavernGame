@@ -72,7 +72,7 @@ test.describe('C 初始值子树：编号 / 名字 / 值 / 缩进', () => {
     await boot(page, { storage: seeded() })
     await openRoot(page, '2')
 
-    expect(await codesOf(page)).toEqual(['2.1', '2.2'])
+    expect(await codesOf(page)).toEqual(['2', '2.1', '2.2'])
 
     for (const [path, name, value] of [
       ['2.1', '名字', 'HERO'],

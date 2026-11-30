@@ -46,9 +46,12 @@ function advanceTimeShape(units: readonly string[]) {
 const ADVANCE_TIME_SHAPE = advanceTimeShape(TIME_UNITS)
 
 /**
- * `write_state` 的参数：值路径 + 新值。
+ * `write_state` 的参数：值路径 + 新值，外加**按 id 写 / 删**的两格。
  * 标量（文字 / 整数）与**整份 JSON 数组 / 对象**都收：数组元素（`type: 'array'`）的值是一整份
- * item 列表，模型只能整表替换（CONTRACT §6）。
+ * item 列表（整表替换），也可以带 `id` 只换那一条、或带 `id` + `delete: true` 删那一条。
+ *
+ * `path` 恒必填；`value` 在非 delete 形态必填 —— JSON Schema 表达不了这种条件必填，
+ * 由执行器（`engine.applyWrite`）判。
  */
 const WRITE_STATE_SHAPE = {
   path: {
@@ -57,13 +60,22 @@ const WRITE_STATE_SHAPE = {
   },
   value: {
     description:
-      'The new value: a string for text/enum, an integer for a number element, or the whole JSON array for an array element.',
+      'The new value: a string for text/enum, an integer for a number element, the whole JSON array for an array element, the whole entry list for a dictionary element, or one complete item / entry when "id" is given.',
     anyOf: [
       { type: 'string' },
       { type: 'integer', minimum: -INTEGER_LIMIT, maximum: INTEGER_LIMIT },
       { type: 'array' },
       { type: 'object' },
     ],
+  },
+  id: {
+    type: 'string',
+    description:
+      'Update or delete one existing item / entry of the array or dictionary at "path" (the id shown next to each one). Cannot add entries or change ids.',
+  },
+  delete: {
+    type: 'boolean',
+    description: 'With "id": delete that one item / entry. Cannot be combined with "value".',
   },
 } satisfies Record<string, JSONSchema7Definition>
 
@@ -92,7 +104,8 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     inputSchema: {
       type: 'object',
       properties: WRITE_STATE_SHAPE,
-      required: Object.keys(WRITE_STATE_SHAPE),
+      // `value` / `id` / `delete` 的条件必填由执行器判（JSON Schema 表达不了）
+      required: ['path'],
     },
   },
 }

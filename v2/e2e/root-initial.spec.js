@@ -159,6 +159,9 @@ test.describe('A2 增 / 删 / 换类型与根 initial 同步', () => {
     await openEditor(page)
     await selectElement(page, '1.2')
     await page.locator('[data-state-type]').selectOption('integer')
+    if ((await page.locator('[data-confirm]').count()) > 0) {
+      await page.locator('[data-confirm-ok]').click()
+    }
     await page.locator('[data-save-card]').click()
     await expect(page.locator('[data-save-ok]')).toBeVisible()
 

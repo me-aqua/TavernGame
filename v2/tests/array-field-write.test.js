@@ -6,7 +6,7 @@
  *   · 长度 / 类型不对 ⇒ `E_VALIDATION`，tree 一个字不动；没授权 ⇒ `E_CHAIN`（先权限后值）；
  *   · **容器写 ⊇ 字段写**：`writable: ['2.4']` 也授权 `2.4.x` 的整列写（反向不成立）；
  *   · 容器 `2.4` 整表写不变（可增删 item），只由容器引用授权（字段引用不授权整表）；
- *   · 嵌套：object 字段里的 `2.4.2.1` 一层列表；穿 array 字段的 `2.4.2.2.1` 按数组层嵌套
+ *   · 嵌套：有孩子的文本字段里的 `2.4.2.1` 一层列表；穿 array 字段的 `2.4.2.2.1` 按数组层嵌套
  *     （每层长度 = 那一层的当前 item 数）；array 字段本身（`2.4.2.2`）每外层写一份完整嵌套数组。
  *
  * 读字段 / 提示词投影在 `array-field-reads.test.js`；共用夹具在 `support/field-ref-fixtures.js`。
@@ -207,7 +207,7 @@ describe('数组字段 · write_state 整列写（增补 §五）', () => {
     expect(arrayField['2.4'][1]['2.4.2']['2.4.2.2']).toEqual([])
   })
 
-  it('object 字段里的 2.4.2.1：整列替换、兄弟字段不动', async () => {
+  it('有孩子的文本字段里的 2.4.2.1：整列替换、兄弟字段不动', async () => {
     const card = cardWithRefs(twoOuterNestedCard(), { writable: ['2.4.2.1'] })
     const node = card.chain.find((item) => item.id === 'check')
     const tree = holdSave(card).tree

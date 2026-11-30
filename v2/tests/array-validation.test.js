@@ -4,7 +4,7 @@
  * 这一份钉的是「什么算坏值」：
  *   · item 必须是**同构普通对象**：键集合恰好等于字段定义全集（缺 / 多 / 多出 id 都不行）；
  *   · 字段类型递归收：text 字符串 / integer 安全整数且在上下限内 / enum 白名单 /
- *     object 嵌套对象 / array 嵌套数组；数字字符串不做收编；
+ *     有孩子的文本 / array 嵌套都能逐层判；数字字符串不做收编；
  *   · time 不能做 item 字段（直接或嵌套子孙）；标量字段可以有孩子（自身值住 `<code>.0`，2026-11-28 翻面）；
  *     array 字段必须有孩子；
  *   · 初始值表：缺数组路径 / 多字段 code / 多 `2.4.0` / 值形状不对都拦；
@@ -143,11 +143,11 @@ describe('数组 · item 形状（§3.2）', () => {
 
     const missing = JSON.parse(JSON.stringify(good))
     delete missing[0]['2.4.2']['2.4.2.1']
-    expect(await arrayFits(state, '2.4', missing), 'object 字段缺键').toBe(false)
+    expect(await arrayFits(state, '2.4', missing), '嵌套文本字段缺键').toBe(false)
 
     const extra = JSON.parse(JSON.stringify(good))
     extra[0]['2.4.2']['2.4.2.9'] = 'X'
-    expect(await arrayFits(state, '2.4', extra), 'object 字段多键').toBe(false)
+    expect(await arrayFits(state, '2.4', extra), '嵌套文本字段多键').toBe(false)
 
     const wrongNested = JSON.parse(JSON.stringify(good))
     wrongNested[0]['2.4.2']['2.4.2.2'][0]['2.4.2.2.2'] = '2'
@@ -157,8 +157,8 @@ describe('数组 · item 形状（§3.2）', () => {
     notArray[0]['2.4.2']['2.4.2.2'] = 'X'
     expect(await arrayFits(state, '2.4', notArray), '嵌套 array 字段不是数组').toBe(false)
 
-    await expectIssue(withInitialValue(nestedCard(), '2.4', missing), '2.4', '嵌套 object 缺键')
-    await expectReject(withInitialValue(nestedCard(), '2.4', missing), '嵌套 object 缺键')
+    await expectIssue(withInitialValue(nestedCard(), '2.4', missing), '2.4', '嵌套文本缺键')
+    await expectReject(withInitialValue(nestedCard(), '2.4', missing), '嵌套文本缺键')
   })
 
   it('time 不能做 item 字段（直接 / 嵌套子孙都拦）', async () => {
@@ -202,11 +202,7 @@ describe('数组 · item 形状（§3.2）', () => {
     await expectReject(bare, '有孩子的字段仍写裸标量')
   })
 
-  it('object / array 字段必须有孩子', async () => {
-    const emptyObject = nestedCard({
-      state: nestedCard().state.filter((item) => !item.code.startsWith('2.4.2.')),
-    })
-    await expectIssue(emptyObject, '2.4.2', '空 object 字段')
+  it('array 字段必须有孩子（容器字段的 schema 约束）', async () => {
     const emptyArrayField = nestedCard({
       state: nestedCard().state.filter((item) => !item.code.startsWith('2.4.2.2.')),
     })
@@ -217,7 +213,10 @@ describe('数组 · item 形状（§3.2）', () => {
     await expectIssue(tooDeepCard(), '2.4.1.1.1.1', '深度 6')
     expect(
       await arrayFits(deepCard().state, '2.4', [
-        { id: 'id_1', '2.4.1': { '2.4.1.1': { '2.4.1.1.1': 'X' } } },
+        {
+          id: 'id_1',
+          '2.4.1': { '2.4.1.0': '', '2.4.1.1': { '2.4.1.1.0': '', '2.4.1.1.1': 'X' } },
+        },
       ]),
     ).toBe(true)
   })

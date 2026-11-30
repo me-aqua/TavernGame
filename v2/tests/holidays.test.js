@@ -178,7 +178,7 @@ describe('B4 提示词里的节日行', () => {
     expect(withHoliday, '节日这一行必须真的进了提示词（否则下面那条是在空断言）').toContain('节日：元旦')
     expect(JSON.stringify({ card, save }), '生成提示词不许改卡 / 存档').toBe(before)
     expect('节日' in save.tree, '节日不是状态值').toBe(false)
-    expect(Object.keys(save.tree).sort()).toEqual(['0', '1.1.0', '1.1.1', '1.2', '2.1', '2.2'])
+    expect(Object.keys(save.tree).sort()).toEqual(['0', '1.0', '1.1.0', '1.1.1', '1.2', '2.0', '2.1', '2.2'])
   })
 
   it('状态树里的时间元素自己的值是时间值，不被节日污染（同一张卡节日开关下都成立）', async () => {

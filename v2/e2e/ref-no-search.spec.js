@@ -74,9 +74,11 @@ test.describe('引用定义层：没有搜索（§1）', () => {
     // 中栏别的行也不许借道冒出搜索框（引用字段表 / 筛选 / 最少最多都在这块里）
     await expect(page.locator('[data-col="middle"] [placeholder*="搜索"]')).toHaveCount(0)
 
-    // 去掉搜索之后列表照旧可用：源下拉仍是顶层数组（层级路径），字段仍按源的直接标量字段列
+    // 去掉搜索之后列表照旧可用：源下拉是全部容器（含嵌套容器，阶段 5 起），字段仍按源的直接标量字段列
     expect(await sourceCodes(page), '源列表不许跟着一起没了').toEqual(expect.arrayContaining(['1.2', '2.4']))
-    expect(await sourceCodes(page), '嵌套数组字段仍不当源').not.toContain('2.10.5')
+    expect(await sourceCodes(page), '嵌套容器也是合法源（阶段 5：2.4.5 / 2.10.5 都列）').toEqual(
+      expect.arrayContaining(['2.10.5']),
+    )
     await expect(page.locator('[data-ref-field]'), '2.4 的三个直接标量字段照旧').toHaveCount(3)
   })
 })
@@ -85,10 +87,10 @@ test.describe('引用值层：选择器里没有搜索（§1）', () => {
   test('选择器没有搜索框、「搜索」字样；候选照旧列全、点得到、写回初始值', async ({ page }) => {
     await openEditor(page)
     await select(page, '2')
-    const scope = initialRow('2.8')
+    const scope = initialRow('2.6')
     await page.locator(`${scope} [data-ref-choose]`).click()
     const picker = page.locator('[data-ref-picker]')
-    await expect(picker, '空值 + 单引用 ⇒ 点「选择引用」开选择器').toBeVisible()
+    await expect(picker, '有目标 + 恰好一个目标 ⇒ 点「更换引用」开选择器').toBeVisible()
 
     await expect(
       page.locator('[data-ref-picker-search]'),
@@ -104,10 +106,10 @@ test.describe('引用值层：选择器里没有搜索（§1）', () => {
     ).toHaveCount(0)
     expect(await picker.innerText(), '选择器里不许出现「搜索」字样').not.toContain('搜索')
 
-    // 去掉搜索之后候选照旧列全（筛选 2.4.3 = 是：短剑 / 斗篷），并且点得到、写回
-    expect(await candidateIds(page), '候选照旧是筛选后的那两条').toEqual([ID.sword, ID.cloak])
-    await page.locator(`[data-ref-candidate="${ID.cloak}"]`).click()
+    // 去掉搜索之后候选照旧列全（2.6 无筛选：短剑 / 银币；已选中的斗篷不再列），并且点得到、写回
+    expect(await candidateIds(page), '候选照旧是没被选中的那两条').toEqual([ID.sword, ID.coin])
+    await page.locator(`[data-ref-candidate="${ID.coin}"]`).click()
     await expect(page.locator('[data-ref-picker]'), '选完要收起来').toHaveCount(0)
-    await expect(page.locator(`${scope} [data-ref-row]`), '选中即写回来').toContainText('斗篷')
+    await expect(page.locator(`${scope} [data-ref-row]`), '选中即写回来').toContainText('银币')
   })
 })

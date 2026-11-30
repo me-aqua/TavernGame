@@ -78,17 +78,17 @@ test.describe('读眼睛 · 标量只自己 / 容器覆盖孩子', () => {
     await expectEye(page, '1.1.1', 'read', false)
   })
 
-  test('[E3] 读 object 3 ⇒ 3 与它的全部孩子（含数组字段与字段行）都亮', async ({ page }) => {
+  test('[E3] 读有孩子的文本 3 ⇒ 3 亮，孩子全灭（标量只覆盖自己）', async ({ page }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['3'] })
     await openEditor(page, card)
 
     await expectEye(page, '3', 'read', true)
-    await expectEye(page, '3.1', 'read', true)
-    await expectEye(page, '3.2', 'read', true)
-    await expectEye(page, '3.3', 'read', true)
-    await expectEye(page, '3.3.1', 'read', true)
-    await expectEye(page, '3.4', 'read', true)
-    await expectEye(page, '3.4.1', 'read', true)
+    await expectEye(page, '3.1', 'read', false)
+    await expectEye(page, '3.2', 'read', false)
+    await expectEye(page, '3.3', 'read', false)
+    await expectEye(page, '3.3.1', 'read', false)
+    await expectEye(page, '3.4', 'read', false)
+    await expectEye(page, '3.4.1', 'read', false)
   })
 
   test('[E4] 读 array 2.2 ⇒ 容器与所有 item 字段（含嵌套孩子）都亮（回归）', async ({ page }) => {
@@ -111,26 +111,26 @@ test.describe('读眼睛 · 标量只自己 / 容器覆盖孩子', () => {
     await expectEye(page, '2.2.3.1', 'read', false)
   })
 
-  test('[E6] 读 object 字段 2.2.4 ⇒ 自己与孩子 2.2.4.1 都亮（回归）', async ({ page }) => {
+  test('[E6] 读有孩子的文本字段 2.2.4 ⇒ 自己亮，孩子 2.2.4.1 灭', async ({ page }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['2.2.4'] })
     await openEditor(page, card)
 
     await expectEye(page, '2.2.4', 'read', true)
-    await expectEye(page, '2.2.4.1', 'read', true)
+    await expectEye(page, '2.2.4.1', 'read', false)
   })
 })
 
 test.describe('写眼睛 · 与读同一套覆盖口径', () => {
-  test('[E7] 写 object 3 ⇒ 3 与全部孩子（含数组字段与字段行）都亮', async ({ page }) => {
+  test('[E7] 写有孩子的文本 3 ⇒ 3 亮，孩子全灭（标量只覆盖自己）', async ({ page }) => {
     const card = cardWithRefs(coverageCard(), { writable: ['3'] })
     await openEditor(page, card)
 
     await expectEye(page, '3', 'write', true)
-    await expectEye(page, '3.1', 'write', true)
-    await expectEye(page, '3.3', 'write', true)
-    await expectEye(page, '3.3.1', 'write', true)
-    await expectEye(page, '3.4', 'write', true)
-    await expectEye(page, '3.4.1', 'write', true)
+    await expectEye(page, '3.1', 'write', false)
+    await expectEye(page, '3.3', 'write', false)
+    await expectEye(page, '3.3.1', 'write', false)
+    await expectEye(page, '3.4', 'write', false)
+    await expectEye(page, '3.4.1', 'write', false)
   })
 
   test('[E8] 写文字根 1（有孩子）⇒ 1 亮，普通孩子与数组字段全灭（回归）', async ({ page }) => {
@@ -197,18 +197,17 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
     expect(sorted((await storedRefs(page)).reads)).toEqual(['2.2.3', '2.2.3.1'])
   })
 
-  test('[E14] 只开着 object 3 时点孩子 3.1 ⇒ 钉成显式（3 仍 all、3.2 / 3.3 仍覆盖）', async ({ page }) => {
+  test('[E14] 只开着有孩子的文本 3 时点孩子 3.1 ⇒ 钉成显式（3 仍 all、3.2 / 3.3 仍灭）', async ({ page }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['3'] })
     await openEditor(page, card)
 
-    await expectEye(page, '3.1', 'read', true)
+    await expectEye(page, '3.1', 'read', false)
     await page.locator(readEye('3.1')).click()
     await expectEye(page, '3', 'read', true)
     await expectEye(page, '3.1', 'read', true)
     await expect(page.locator(readEye('3.1')), '显式之后角标消失').not.toHaveAttribute('data-covered-by')
-    await expectEye(page, '3.2', 'read', true)
-    await expectEye(page, '3.3', 'read', true)
-    await expect(page.locator(readEye('3.2')), '兄弟仍被容器覆盖').toHaveAttribute('data-covered-by', '3')
+    await expectEye(page, '3.2', 'read', false)
+    await expectEye(page, '3.3', 'read', false)
     await save(page)
     expect(sorted((await storedRefs(page)).reads)).toEqual(['3', '3.1'])
   })
@@ -227,7 +226,7 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
     expect(sorted((await storedRefs(page)).reads)).toEqual(['2.2', '2.2.1'])
   })
 
-  test('[E16] 只开着孩子 3.1 时点 object 3 ⇒ 加父 code 但保留子项显式 E（不 filter 后代）', async ({
+  test('[E16] 只开着孩子 3.1 时点有孩子的文本 3 ⇒ 加父 code 但保留子项显式 E（不 filter 后代）', async ({
     page,
   }) => {
     const card = cardWithRefs(coverageCard(), { reads: ['3.1'] })

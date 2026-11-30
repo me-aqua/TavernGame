@@ -4,8 +4,8 @@
  * 这一份不 import 任何产品代码：它只量「2.2 夹具本身是不是一份合法数据」。
  * 为什么需要它：别的判据红了的时候，要能一眼分清「功能没做 / 改了」还是「夹具有病」。
  *
- * 量的是契约里**不需要实现就能判**的那几条：编号铁律、父子存在、深度 ≤ 5、五种类型各自的字段、
- * `initial` 只挂根元素、根 initial 覆盖自己整棵子树、`object` 没有自身值、链的引用都能解析。
+ * 量的是契约里**不需要实现就能判**的那几条：编号铁律、父子存在、深度 ≤ 5、夹具里各类型的字段、
+ * `initial` 只挂根元素、根 initial 覆盖自己整棵子树、有孩子的标量有 `.0` 自身值、链的引用都能解析。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -19,7 +19,7 @@ import {
   v5Card,
 } from './support/state-fixtures.js'
 
-const TYPES = ['time', 'text', 'integer', 'enum', 'object']
+const TYPES = ['time', 'text', 'integer', 'enum']
 const UNITS_OF_MODE = {
   'year-minute': ['year', 'month', 'week', 'day', 'hour', 'minute'],
   'year-date': ['year', 'month', 'week', 'day'],
@@ -47,10 +47,10 @@ function pathsOf(state, code) {
   const self = state.find((item) => item.code === code)
   const paths = []
   if (kids.length === 0) {
-    if (self && self.type !== 'object') paths.push(code)
+    if (self) paths.push(code)
     return paths
   }
-  if (self && self.type !== 'object') paths.push(`${code}.0`)
+  if (self) paths.push(`${code}.0`)
   for (const kid of kids) paths.push(...pathsOf(state, kid))
   return paths
 }
@@ -79,13 +79,11 @@ function violationsOf(card) {
       problems.push(`${item.code} 是子元素却带 initial`)
     }
     if (item.type === 'object') {
-      if (kids.length === 0) problems.push(`${item.code} 是 object 却没孩子`)
-      // object 没有自身值：根 initial 里不许出现它自己的 code / 它的 .0
-      if (isRoot && item.initial) {
-        if (item.code in item.initial) problems.push(`${item.code} 是 object 却在 initial 里有自己的 code`)
-        if (`${item.code}.0` in item.initial) problems.push(`${item.code} 是 object 却在 initial 里有 .0`)
-      }
+      problems.push(`${item.code} 用了已删除的类型 object`)
     }
+    if (item.type === 'array' && kids.length === 0) problems.push(`${item.code} 是 array 却没字段`)
+    if (item.type === 'dictionary' && !kids.some((kid) => kid.endsWith('.0')))
+      problems.push(`${item.code} 是 dictionary 却没有键元素`)
     if (kids.length > 0) {
       const segments = kids.map((code) => Number(code.split('.').at(-1)))
       const expected = segments.map((_, index) => index + 1)
@@ -130,7 +128,7 @@ function violationsOf(card) {
   for (const root of card.state.filter((item) => !item.code.includes('.'))) {
     const table = initialTableOf(card.state, root)
     for (const item of card.state) {
-      if (item.type === 'object' || item.type === 'time') continue
+      if (item.type === 'time') continue
       const [ownPath] = pathsOf(card.state, item.code)
       const value = table[ownPath]
       if (value === undefined) continue
@@ -163,7 +161,7 @@ describe('夹具自检：正控', () => {
     expect(violationsOf(deepCard())).toEqual([])
   })
 
-  it('五种类型都出场，且 `1.1` 是「enum 自身值 + text 孩子」那个形状', () => {
+  it('夹具里的四种类型都出场，且 `1.1` 是「enum 自身值 + text 孩子」那个形状', () => {
     const state = stateV5()
     expect(new Set(state.map((item) => item.type))).toEqual(new Set(TYPES))
     expect(elementOf(v5Card(), '1.1')).toMatchObject({ type: 'enum', values: ['A1', 'A2'] })
@@ -178,8 +176,9 @@ describe('夹具自检：正控', () => {
     expect(violationsOf(tooDeepCard())).toContain('1.1.1.1.1.1 深度 6 > 5')
   })
 
-  it('扁平树值：有孩子的节点用 .0、object 没有键、叶子用自身 code；时间根是 5 格', () => {
+  it('扁平树值：有孩子的节点用 .0、叶子用自身 code；时间根是 5 格', () => {
     const tree = treeV5()
+    expect(tree['1.0']).toBe('')
     expect(tree['1.1.0']).toBe('A1')
     expect(tree['1.1.1']).toBe('SITE_X')
     expect(tree['1.2']).toBe('MOOD_Y')

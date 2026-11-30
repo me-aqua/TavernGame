@@ -44,7 +44,8 @@ export const ELEMENTS: StateElement[] = [
     stepMax: 10,
     initial: { 3: 80 },
   },
-  { code: '4', name: 'bag', note: '', type: 'object', initial: { '4.1': 'VAL_ITEM_D4' } },
+  // 有孩子的文字就是「结构体」：`type` 仍是 text，自身值住 `4.0`
+  { code: '4', name: 'bag', note: '', type: 'text', initial: { '4.0': '', '4.1': 'VAL_ITEM_D4' } },
   { code: '4.1', name: 'item', note: '', type: 'text' },
 ]
 

@@ -21,17 +21,18 @@
  * **引用（ref）字段**（`2.6.1 来源` 这种）：值格子换成 `RefValueEditor`（别的字段仍是各自的控件），
  * 候选从 `sourceItems` 给的源数组值里现算（卡模式默认读卡里的初始值，跨根按 code 找）。
  *
- * **删 item 会清掉引用**（引用契约 §8.3）：删之前先看有哪些引用指向这个数组 ——
- * 删完都会低于 `min` ⇒ 整笔拒绝（`[data-delete-error]` 点名它们）；都还合法 ⇒ 先弹确认
- * （`confirm` 交给页面那一层），确认后才删 item 并把新引用值交给上层写回。
+ * **删 item 先看引用**（引用契约 §8.3）：一个引用恰好一个目标，所以只要它依赖这一条，
+ * 整笔删除就被拒绝（`[data-delete-error]` 点名那些引用，item 一个都不动）；没有引用依赖 ⇒ 直接删。
+ * ref 没有「最少 / 最多」：拒绝的理由只有「被引用」，不是「会低于某个数量」。
  *
  * `top` 只由初始值块传 true：`[data-array-item]` / `data-array-index` 是**顶层 item 列表**的钩子，
  * 嵌套数组不重复挂它（否则「外层有几个 item」会被内层的 item 数污染）。
  */
 import { ref, computed } from 'vue'
+import DictionaryValue from './DictionaryValue.vue'
 import RefValueEditor from './RefValueEditor.vue'
-import { cascadeOf, initialItemsOf } from './ref-support'
-import type { RefChange, RefUse } from './ref-support'
+import { initialItemsOf, referencesTo } from './ref-support'
+import type { RefUse } from './ref-support'
 import { arrayItemOf, childrenOf, integerRangeOf, isItemId, isRecord, refPointerOf } from '../core/statetree'
 import type { ArrayValue, ItemObject, ItemValue, StateElement } from '../core/types'
 import { t } from '../i18n'
@@ -49,16 +50,12 @@ const props = defineProps<{
   disabled?: boolean
   /** 源数组值的取法（ref 字段的候选）：缺省读卡里的初始值（跨根按 code 找） */
   sourceItems?: (code: string) => unknown
-  /** 有哪些引用直接指向这个数组（删 item 前要按 min 判）：缺省 = 不做引用检查 */
+  /** 有哪些引用直接指向这个数组（删 item 前按「依赖这一条吗」判）：缺省 = 不做引用检查 */
   refsOf?: (code: string) => RefUse[]
-  /** 删 item 会清掉引用时的确认（文案 → 确认后执行）：缺省 = 不弹确认、直接删 */
-  confirm?: (message: string, run: () => void) => void
 }>()
 const emit = defineEmits<{
   /** 这一层的整份值（数组 = item 列表；object = 那个对象） */
   change: [value: ArrayValue | ItemObject]
-  /** 删 item 之后被清掉的引用值（上层按值路径写回初始值表） */
-  refs: [changes: RefChange[]]
 }>()
 
 /** 这个容器的元素类型决定渲染形态（数组 ⇒ item 列表，别的 ⇒ object 字段块） */
@@ -88,21 +85,19 @@ function addItem(): void {
   commit([...items.value, arrayItemOf(props.state, props.code, items.value)])
 }
 
-/** 被删除 item 挡住时的那条红字（点名会掉到 `min` 以下的引用） */
+/** 被删除 item 挡住时的那条红字（点名依赖这一条的引用） */
 const deleteError = ref<string | null>(null)
 
 /**
- * 删掉一项：先看有哪些引用指向这个数组 ——
- *   · 删完会低于 `min` ⇒ 整笔拒绝，红字点名那些引用，item 一个都不动；
- *   · 删完都还合法 ⇒ 有引用就先让页面弹确认（「删除并清空 N 个引用」），确认后才删；
- *   · 没有引用 ⇒ 直接删（`confirm` / `refsOf` 没给也一样）。
+ * 删掉一项：一个引用恰好一个目标，所以只要有引用依赖这一条就整笔拒绝（红字点名它们，item 一个都不动）；
+ * 没有引用依赖 ⇒ 直接删（`refsOf` 没给也一样）。
  */
 function removeItem(index: number): void {
   const list = items.value
   const target = list[index]
   const id = isRecord(target) && isItemId(target.id) ? target.id : undefined
   const uses = id === undefined ? [] : (props.refsOf?.(props.code) ?? [])
-  const { changes, blocked } = cascadeOf(uses, id ?? '')
+  const blocked = referencesTo(uses, id ?? '')
   if (blocked.length > 0) {
     deleteError.value = t('editor.refDeleteBlocked', {
       refs: blocked.map((use) => use.element.code).join(' / '),
@@ -110,16 +105,7 @@ function removeItem(index: number): void {
     return
   }
   deleteError.value = null
-  /** 真做的那一步：先写回被清掉的引用值，再删 item */
-  const remove = (): void => {
-    if (changes.length > 0) emit('refs', changes)
-    commit(list.filter((_, at) => at !== index))
-  }
-  if (changes.length === 0 || props.confirm === undefined) {
-    remove()
-    return
-  }
-  props.confirm(t('editor.refCascadeConfirm', { count: changes.length }), remove)
+  commit(list.filter((_, at) => at !== index))
 }
 
 /** 源数组的 item 列表（ref 字段的候选）：卡模式默认读卡里的初始值，当前值模式由上层给 */
@@ -142,21 +128,18 @@ function hasChildren(field: StateElement): boolean {
 }
 
 /**
- * 这一字段的**关系子行**要不要渲染：引用（任何位置 —— 顶层 / item 级 / 更深都一样）自身指针是 `null` 时，
- * 子元素不展示也不生效（引用契约 §4.3）：先选到目标，再谈这次关系的数据。值仍留在卡里，
- * 重新选中目标之后原样回来。其余字段（标量 / 对象 / 数组）照旧。
+ * 这一字段的**关系子行**要不要渲染：引用（任何位置 —— 顶层 / item 级 / 更深都一样）永远有目标，
+ * 所以有孩子的 ref 字段照常展开子行；其余字段（标量 / 容器）照旧。
+ * **字典字段除外**：它的值是一份条目列表，由 `DictionaryValue` 整块渲染（下面那条 `v-else-if`）。
  */
-function showsChildRows(field: StateElement, raw: ItemValue | undefined): boolean {
-  if (!hasChildren(field)) return false
-  if (field.type !== 'ref') return true
-  return (refPointerOf(props.state, field, raw) ?? null) !== null
+function showsChildRows(field: StateElement): boolean {
+  return hasChildren(field) && field.type !== 'dictionary'
 }
 
 /** 标量字段自己的值：有孩子时是 `{<code>.0>: …, 孩子: …}` 里的那一格，没孩子就是裸值 */
 function ownValue(raw: ItemValue | undefined, field: StateElement): ItemValue {
-  // 引用的指针那一格用数据层同一个函数取（有孩子时在 `<code>.0`，否则就是值本身）；空值统一是 null，
-  // 值编辑器才画「选择引用」而不是一条空引用
-  if (field.type === 'ref') return (refPointerOf(props.state, field, raw) ?? null) as ItemValue
+  // 引用的指针那一格用数据层同一个函数取（有孩子时在 `<code>.0`，否则就是值本身）
+  if (field.type === 'ref') return refPointerOf(props.state, field, raw) as ItemValue
   if (!hasChildren(field)) return (raw ?? '') as ItemValue
   return (isRecord(raw) ? (raw[`${field.code}.0`] ?? '') : '') as ItemValue
 }
@@ -239,12 +222,12 @@ function onInteger(index: number, field: StateElement, event: Event): void {
             :disabled="disabled"
             @input="onText(index, field, $event)"
           />
-          <!-- 引用字段（`2.6.1 来源` 这种）：值格子是同一套行构建器，候选来自它自己的源数组 -->
+          <!-- 引用字段（`2.6.1 来源` 这种）：值格子是同一套行构建器，候选来自它自己的源容器 -->
           <RefValueEditor
             v-else-if="field.type === 'ref'"
             :state="state"
             :element="field"
-            :items="itemsOfSource(field.refSource)"
+            :items-of="itemsOfSource"
             :value="ownValue(item[field.code], field)"
             :disabled="disabled"
             @change="(value) => setOwnValue(index, field, value as ItemValue)"
@@ -264,7 +247,7 @@ function onInteger(index: number, field: StateElement, event: Event): void {
           </button>
         </div>
         <ArrayValue
-          v-if="showsChildRows(field, item[field.code])"
+          v-if="showsChildRows(field)"
           class="field-children"
           :state="state"
           :code="field.code"
@@ -272,9 +255,19 @@ function onInteger(index: number, field: StateElement, event: Event): void {
           :disabled="disabled"
           :source-items="sourceItems"
           :refs-of="refsOf"
-          :confirm="confirm"
           @change="(value) => setField(index, field.code, value)"
-          @refs="(changes) => emit('refs', changes)"
+        />
+        <!-- 字典字段：值是一份**条目列表**（每条 = 键值 + 模板字段），逐 item 各一块 -->
+        <DictionaryValue
+          v-else-if="field.type === 'dictionary'"
+          class="field-children"
+          :state="state"
+          :code="field.code"
+          :value="item[field.code]"
+          :disabled="disabled"
+          :source-items="sourceItems"
+          :refs-of="refsOf"
+          @change="(value) => setField(index, field.code, value as ItemValue)"
         />
       </div>
       <!-- 一个字段都没有的坏卡没有「第一行」可挂：单独给一行，按钮不至于消失 -->
@@ -295,7 +288,7 @@ function onInteger(index: number, field: StateElement, event: Event): void {
     <span v-if="isArray && items.length === 0" class="empty" data-array-empty>{{
       t('editor.arrayEmpty')
     }}</span>
-    <!-- 删除被引用 item 被拒的原因：点名会低于 min 的那些引用，item 一个都不许少 -->
+    <!-- 删除被引用 item 被拒的原因：点名依赖这一条的那些引用（item 一个都不许少） -->
     <span v-if="deleteError !== null" class="delete-error" data-delete-error>{{ deleteError }}</span>
     <button v-if="isArray && !disabled" type="button" class="add" data-array-add @click="addItem">
       {{ t('editor.arrayAdd') }}

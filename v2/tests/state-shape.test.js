@@ -2,9 +2,10 @@
  * 阶段 2.1 · 状态树形状与整卡校验（v5 契约 §1 / §2 / §6.1）。
  *
  * 这一份量三件事：
- *   1. **五种类型**（`time` / `text` / `integer` / `enum` / `object`）各按自己的字段被接受；
+ *   1. **六种类型**（`text` / `integer` / `enum` / `array` / `dictionary` / `ref`，外加只住根的时间）
+ *      各按自己的字段被接受；
  *   2. **编号铁律**：`0` 只给时间、自身值是隐式 `.0`（不进 `state[]`）、孩子从 `.1` 起连续、
- *      父 code 必须存在、深度 ≤ 5、标量节点可以有孩子且**不自动转 object**；
+ *      父 code 必须存在、深度 ≤ 5、标量节点可以有孩子；
  *   3. **保存按钮要用的错误清单**：`cardIssues(card)` 给出「哪一格、什么毛病」的中文清单，
  *      `validateCard(card)` 对同一份卡抛 `E_VALIDATION`（第一个毛病）。
  *
@@ -110,7 +111,7 @@ describe('状态树 v5 · 合法形状', () => {
     await expectReject(tooDeepCard(), '深度 6')
   })
 
-  it('标量节点可以有孩子：type 描述自身值，不自动转成 object', async () => {
+  it('标量节点可以有孩子：type 描述自身值', async () => {
     const { validateCard } = await loadSchema()
     const card = v5Card()
     expect(elementOf(card, '1.1').type, '1.1 是 enum（自身值）').toBe('enum')
@@ -176,7 +177,7 @@ describe('状态树 v5 · 编号铁律', () => {
     const gap = bareCard(
       v5Card().state.map((item) => {
         if (item.code === '1')
-          return { ...item, initial: { '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.3: 'MOOD_Y' } }
+          return { ...item, initial: { '1.0': '', '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.3: 'MOOD_Y' } }
         if (item.code === '1.2') return { ...item, code: '1.3' }
         return item
       }),
@@ -188,7 +189,10 @@ describe('状态树 v5 · 编号铁律', () => {
     const wideGap = bareCard(
       v5Card().state.map((item) => {
         if (item.code === '2')
-          return { ...item, initial: { 2.1: 'HERO', 2.2: 80, 2.3: 'OK', '2.6.1': 'SWORD' } }
+          return {
+            ...item,
+            initial: { '2.0': '', 2.1: 'HERO', 2.2: 80, 2.3: 'OK', '2.6.0': '', '2.6.1': 'SWORD' },
+          }
         if (item.code === '2.4') return { ...item, code: '2.6' }
         if (item.code === '2.4.1') return { ...item, code: '2.6.1' }
         return item
@@ -215,7 +219,7 @@ describe('状态树 v5 · 编号铁律', () => {
 
     const dupRoot = bareCard([
       ...v5Card().state,
-      { code: '2', name: 'dup', note: '', type: 'object', initial: {} },
+      { code: '2', name: 'dup', note: '', type: 'text', initial: { 2: '' } },
     ])
     await expectIssue(dupRoot, '2', '根编号重复')
     await expectReject(dupRoot, '根编号重复')
@@ -251,12 +255,15 @@ describe('状态树 v5 · 编号铁律', () => {
     expect(() => validateCard(roots(['1', '2'])), '0/1/2 是合法的根编号').not.toThrow()
   })
 
-  it('object 必须有孩子，且没有自身值（不带 initial）', async () => {
-    const empty = variant((state) => [...state, { code: '3', name: 'empty', note: '', type: 'object' }])
-    await expectIssue(empty, '3', '空 object')
-    await expectReject(empty, '空 object')
+  it('空文本叶元素合法；子元素带 initial 仍是坏卡', async () => {
+    const empty = variant((state) => [
+      ...state,
+      { code: '3', name: 'empty', note: '', type: 'text', initial: { 3: '' } },
+    ])
+    const { cardIssues } = await loadState()
+    expect(cardIssues(empty), '空文本叶元素').toEqual([])
     const withInitial = variant((state) => patch(state, '2.4', { initial: 'X' }))
-    await expectIssue(withInitial, '2.4', 'object 带 initial')
+    await expectIssue(withInitial, '2.4', '子元素带 initial')
   })
 
   it('2.2：根元素必须有 initial；子元素**不许**带 initial（哪怕它自己有孩子）', async () => {
@@ -391,7 +398,7 @@ describe('状态树 v5 · 错误清单（保存按钮靠它）', () => {
  * `.0` 引用 = 节点自己的值（v5 §4 修订：reads / writable 里可以有 `<code>.0`）。
  *
  * 合法性只有一条：**那个 code 存在、而且它真的有自身值**（有孩子的标量 / 时间 / 叶子都不是 `.0`；
- * 叶子自己的值就是它的 code，object 没有自身值）。`state[]` 里永远没有 `.0` 元素 —— 那是 §1 的事。
+ * 叶子自己的值就是它的 code）。`state[]` 里永远没有 `.0` 元素 —— 那是 §1 的事。
  */
 describe('状态树 v5 · <code>.0 引用（自身值）', () => {
   /** 把 `check` 节点的引用换成给定清单（另一侧清空，避免两条规则互相借力） */
@@ -417,14 +424,18 @@ describe('状态树 v5 · <code>.0 引用（自身值）', () => {
     expect(() => validateCard(card), 'reads / writable 里的 .0 应当被接受').not.toThrow()
   })
 
-  it('`.0` 只给有自身值的节点：object / 叶子 / 不存在的 code / 时间 0 的 .0 都拒', async () => {
+  it('`.0` 只给有自身值的节点：叶子 / 不存在的 code / 时间 0 的 .0 都拒', async () => {
     for (const field of ['reads', 'writable']) {
-      for (const ref of ['2.4.0', '2.1.0', '9.0', '0.0']) {
+      for (const ref of ['2.1.0', '9.0', '0.0']) {
         const error = await refError(ref, field)
         expect(error, `${field} 里的 ${ref} 应当被拒`).not.toBeNull()
         expect(error.code, `${ref} 是结构 / 引用错`).toBe('E_VALIDATION')
         expect(error.message, `${ref} 的报错必须是中文`).toMatch(CJK)
       }
+    }
+    // 正控：有孩子的文本（2.4）自己的值路径 `2.4.0` 是合法引用
+    for (const field of ['reads', 'writable']) {
+      expect(await refError('2.4.0', field), `${field} 里的 2.4.0 应当合法`).toBeNull()
     }
   })
 })

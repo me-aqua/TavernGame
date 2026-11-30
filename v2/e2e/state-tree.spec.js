@@ -88,22 +88,31 @@ async function expectNoWrite(page, card) {
   expect(await readStorage(page, KEYS.cards)).toEqual([card])
 }
 
-test('示例卡：1.1（区域）与 1.1.1（地点）都在，.0 不单独出行，行按深度缩进', async ({ page }) => {
+test('示例卡：1.1（区域）与 1.1.1（地点）都在，标量的 .0 不出行、字典键行出行，行按深度缩进', async ({
+  page,
+}) => {
   await openSample(page)
   await expect(page.locator(row('1'))).toBeVisible()
   await expect(page.locator(row('1.1'))).toBeVisible()
   await expect(page.locator(row('1.1.1'))).toBeVisible()
-  await expect(page.locator(row('1.1.0')), '.0 是自身值的保留槽，不出行').toHaveCount(0)
+  // `.0` 有两条互斥的口径：**标量的自身值槽**（`1.0`）不出行；**字典的键元素**（`1.1.0`）是一条真行
+  await expect(page.locator(row('1.0')), '标量的 .0 是自身值的保留槽，不出行').toHaveCount(0)
+  await expect(page.locator(row('1.1.0')), '字典的键元素是一条真行').toHaveAttribute(
+    'data-dictionary-key',
+    '1.1.0',
+  )
   await expect(page.locator('[data-state-tree] [data-state-value]'), '左栏不显示初始值 / 当前值').toHaveCount(
     0,
   )
 
   await expect(page.locator(row('1'))).toHaveAttribute('data-depth', '1')
   await expect(page.locator(row('1.1'))).toHaveAttribute('data-depth', '2')
+  // 键行与它的容器同一层（键值是容器的第一格，不是更深一层）
+  await expect(page.locator(row('1.1.0'))).toHaveAttribute('data-depth', '2')
   await expect(page.locator(row('1.1.1'))).toHaveAttribute('data-depth', '3')
 })
 
-test('示例卡：新建存档的 tree 就是 §7.2 那张扁平表（.0 与叶子分开）', async ({ page }) => {
+test('示例卡：新建存档的 tree 就是全量契约 §4.3 / §4.4 那张扁平表（容器自己一条路径）', async ({ page }) => {
   await boot(page, { sample: true })
   const cards = await readStorage(page, KEYS.cards)
   await page.locator(`[data-card-id="${cards[0].id}"]`).click()
@@ -112,8 +121,42 @@ test('示例卡：新建存档的 tree 就是 §7.2 那张扁平表（.0 与叶�
   expect(saves.at(-1).tree).toEqual({
     0: { year: 1024, month: 9, day: 17, hour: 18, minute: 30 },
     '1.0': '',
-    '1.1.0': '晨风镇',
-    '1.1.1': '醉猫旅店 · 一楼',
+    // 字典的值就是它的条目列表（键 `1.1` 一条路径；条目的键值是 `1.1.0` 这一格）
+    1.1: [
+      {
+        id: 'id_1',
+        '1.1.0': '晨风镇',
+        '1.1.1': [
+          {
+            id: 'id_1',
+            '1.1.1.0': '醉猫旅店',
+            '1.1.1.1': '壁炉一直烧着，木地板有点潮。',
+            '1.1.1.2': [
+              { id: 'id_1', '1.1.1.2.0': '旅店大堂', '1.1.1.2.1': '几张旧桌子，靠门那张空着。' },
+              { id: 'id_2', '1.1.1.2.0': '二楼客房', '1.1.1.2.1': '走廊尽头那间，窗子关不严。' },
+            ],
+          },
+          {
+            id: 'id_2',
+            '1.1.1.0': '萨伦铁匠铺',
+            '1.1.1.1': '炉火旺，墙上挂满旧铁器。',
+            '1.1.1.2': [{ id: 'id_1', '1.1.1.2.0': '铺面', '1.1.1.2.1': '铁砧边堆着待修的犁头。' }],
+          },
+        ],
+      },
+      {
+        id: 'id_2',
+        '1.1.0': '镇郊',
+        '1.1.1': [
+          {
+            id: 'id_1',
+            '1.1.1.0': '雾林',
+            '1.1.1.1': '树很密，下午也像傍晚。',
+            '1.1.1.2': [{ id: 'id_1', '1.1.1.2.0': '林间空地', '1.1.1.2.1': '地上有旧火堆的痕迹。' }],
+          },
+        ],
+      },
+    ],
     1.2: '雨',
     1.3: '炉火噼啪，麦酒和湿羊毛的味道',
     1.4: [
@@ -134,6 +177,28 @@ test('示例卡：新建存档的 tree 就是 §7.2 那张扁平表（.0 与叶�
       { id: 'id_1', '2.6.1': 'id_1', '2.6.2': '轻' },
       { id: 'id_2', '2.6.1': 'id_2', '2.6.2': '中' },
     ],
+    // 嵌套源的单引用：`scope` 逐层选出区域 / 地点，`id` 是场景
+    2.7: { scope: ['id_1', 'id_1'], id: 'id_2' },
+    3: [
+      {
+        id: 'id_1',
+        '3.0': '萨伦',
+        3.1: '女',
+        3.2: 26,
+        3.3: '红头发，话不多，手稳。',
+        3.4: { scope: ['id_1'], id: 'id_2' },
+        3.5: [{ id: 'id_1', '3.5.1': 'id_3' }],
+      },
+      {
+        id: 'id_2',
+        '3.0': '酒保',
+        3.1: '男',
+        3.2: 40,
+        3.3: '知道很多镇上的旧事。',
+        3.4: { scope: ['id_1'], id: 'id_1' },
+        3.5: [{ id: 'id_1', '3.5.1': 'id_1' }],
+      },
+    ],
   })
 })
 
@@ -150,7 +215,7 @@ test('文字按钮：【读】【写】在每一行都有，父行只有 all / n
   }
 })
 
-test('父【读】只切自己的 code：标量父不吞孩子 ref，容器父只加自己的 code（all / none）', async ({ page }) => {
+test('父【读】只切自己的 code：标量父不吞孩子 ref（all / none）', async ({ page }) => {
   const card = v5Card()
   await openEditor(page, card)
   /** 盘上 `time` 节点的 reads */
@@ -181,14 +246,14 @@ test('父【读】只切自己的 code：标量父不吞孩子 ref，容器父�
   expect(await save(page)).toBe(0)
   expect(await readsOf()).toEqual(['1.1.1'])
 
-  // object 父行 `1` 是容器 ⇒ 只加父自己的 code；子项的显式 E 保留（父在/父走都不改写）
+  // 标量父行 `1`（有孩子）只加自己的 code ⇒ 子行不由父派生，孩子的显式 E 保留
   await page.locator(readEye('1')).click()
   await expect(page.locator(readEye('1'))).toHaveAttribute('data-tri', 'all')
-  await expect(page.locator(readEye('1.1')), '容器覆盖 ⇒ 子行由父派生亮').toHaveAttribute('data-on', 'true')
-  await expect(page.locator(readEye('1.1.1'))).toHaveAttribute('data-on', 'true')
+  await expect(page.locator(readEye('1.1')), '标量父不覆盖子行').toHaveAttribute('data-on', 'false')
+  await expect(page.locator(readEye('1.1.1')), '显式 E 保留').toHaveAttribute('data-on', 'true')
   await expect(page.locator(readEye('1.1.1')), '显式 E 无角标').not.toHaveAttribute('data-covered-by')
   expect(await save(page)).toBe(0)
-  expect([...(await readsOf())].sort(), '容器开 ⇒ 加父 code，子项显式 E 保留').toEqual(['1', '1.1.1'])
+  expect([...(await readsOf())].sort(), '父 code 与孩子显式 E 各是各的').toEqual(['1', '1.1.1'])
 })
 
 test('父眼只认自己的 code：只引用 .0 ⇒ 父 none；.0 不出行', async ({ page }) => {
@@ -391,7 +456,7 @@ test('enum values 改成不含旧值：initial 自动重置为第一项，保存
   expect(saved.state.find((item) => item.code === '1').initial['1.1.0']).toBe('B1')
 })
 
-test('类型下拉五档（无结构体 / 无时间，含引用）；示例卡 1/2 是 text 空自身值；加孩子仍是 text', async ({
+test('类型下拉六档（无结构体 / 无时间，含引用与字典）；示例卡 1/2 是 text 空自身值；加孩子仍是 text', async ({
   page,
 }) => {
   await openSample(page)
@@ -402,11 +467,11 @@ test('类型下拉五档（无结构体 / 无时间，含引用）；示例卡 1
     await expect(page.locator('[data-field="initial"]')).toHaveValue('')
   }
 
-  // 非时间行的类型下拉五档（作者四档 + 引用）：结构体是后台形态，时间只住在根 0（它的类型行是模式选择器）
+  // 非时间行的类型下拉六档（最终 6 型矩阵）：结构体是后台形态，时间只住在根 0（它的类型行是模式选择器）
   const types = await page
     .locator('[data-state-type] option')
     .evaluateAll((options) => options.map((option) => option.getAttribute('value')))
-  expect(types, '非时间行的类型下拉五档').toEqual(['text', 'integer', 'enum', 'array', 'ref'])
+  expect(types, '非时间行的类型下拉六档').toEqual(['text', 'integer', 'enum', 'array', 'dictionary', 'ref'])
   expect(types, '类型下拉不许出现 object / 结构体').not.toContain('object')
   expect(types, '非时间行不许出现 time').not.toContain('time')
 
@@ -520,6 +585,9 @@ test('校验拦截 · 空 enum 取值：不写盘、草稿保留', async ({ page
   await openEditor(page, card)
   await selectElement(page, '1.2')
   await page.locator('[data-state-type]').selectOption('enum')
+  if ((await page.locator('[data-confirm]').count()) > 0) {
+    await page.locator('[data-confirm-ok]').click()
+  }
   await page.locator('[data-field="values"]').fill('')
 
   expect(await save(page)).toBeGreaterThan(0)

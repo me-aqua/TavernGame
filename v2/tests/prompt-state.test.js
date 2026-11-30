@@ -2,7 +2,7 @@
  * 阶段 2.1 · 提示词里的状态段（v5 契约 §5）。
  *
  * 这一份钉的是**玩家模型真正看到的那几行**：
- *   · 读 **object / array** 元素 ⇒ 输出孩子 / item 的 JSON；读**标量**元素（哪怕有孩子）
+ *   · 读 **array / dictionary** 元素 ⇒ 输出 item / 条目的 JSON；读**标量**元素（哪怕有孩子）
  *     ⇒ 只输出它自己的值（要读孩子就单独给孩子的 code）；
  *   · **容器读**里标量孩子的自身值住在 `"自身"` 键（`prompt.ownKey`），孩子键用元素的 `name`；
  *   · 读叶子 code ⇒ 输出该字段；
@@ -55,7 +55,7 @@ describe('提示词 · 状态段（v5 §5）', () => {
     prompt: 'NODE_OUT',
   }
 
-  it('读标量父亲 ⇒ 只有它自己的值；「自身」+ name 的嵌套只在容器读里出现', async () => {
+  it('读标量父亲 ⇒ 只有它自己的值；孩子不跟着进来', async () => {
     const { buildPrompt } = await loadPrompt()
     const prompt = buildPrompt({ card, save: v5Save(card), node, action: 'act one', outputs: {} })
     const lines = stateLines(prompt)
@@ -65,23 +65,6 @@ describe('提示词 · 状态段（v5 §5）', () => {
     const payload = JSON.parse(payloadOf(line, '1.1', 'region'))
     expect(payload, '1.1 是标量（有孩子也一样）⇒ 只出它自己的值').toBe('A1')
     expect(line, '孩子不跟着标量父亲进来').not.toContain('SITE_X')
-
-    // 同样的格子放在 object 容器读里才带出整棵子树：自身值用「自身」、孩子用 name
-    const container = buildPrompt({
-      card,
-      save: v5Save(card),
-      node: { ...node, reads: ['1'] },
-      action: 'act one',
-      outputs: {},
-    })
-    const containerLine = stateLines(container).find((item) => item.startsWith('- 1「'))
-    expect(containerLine, '1 那一行').toBeTruthy()
-    const region = JSON.parse(payloadOf(containerLine, '1', 'world')).region
-    expect(region, 'object 1 覆盖孩子：自身值 + 孩子（键是中文名）').toEqual({
-      ['自身']: 'A1',
-      site: 'SITE_X',
-    })
-    expect(JSON.stringify(region), '不许出现 "0" / "1" 这种 code 键').not.toMatch(/"0"\s*:|"1"\s*:/)
   })
 
   it('读叶子 ⇒ 只有该字段；读时间 ⇒ 公历格式', async () => {
@@ -97,7 +80,7 @@ describe('提示词 · 状态段（v5 §5）', () => {
     expect(payloadOf(time, '0', 'time')).toBe('2024-01-01 08:05（周一）')
   })
 
-  it('读对象 code ⇒ 子树 JSON（相对段，object 没有 "0"）', async () => {
+  it('读有孩子的文本 code ⇒ 只出自身值（不是子树）', async () => {
     const { buildPrompt } = await loadPrompt()
     const prompt = buildPrompt({
       card,
@@ -108,11 +91,11 @@ describe('提示词 · 状态段（v5 §5）', () => {
     })
     const line = stateLines(prompt).find((item) => item.startsWith('- 2.4「'))
     const payload = JSON.parse(payloadOf(line, '2.4', 'bag'))
-    expect(payload).toEqual({ item: 'SWORD' })
-    expect(JSON.stringify(payload), '不许出现 "0" / "1" 这种 code 键').not.toMatch(/"0"\s*:|"1"\s*:/)
+    expect(payload, '标量只出自身值（孩子要单独读）').toBe('')
+    expect(line, '孩子不跟着标量父亲进来').not.toContain('SWORD')
   })
 
-  it('读顶层 object ⇒ 整棵子树的嵌套 JSON', async () => {
+  it('读有孩子的文本根 ⇒ 只出自身值（孩子要单独读）', async () => {
     const { buildPrompt } = await loadPrompt()
     const prompt = buildPrompt({
       card,
@@ -123,8 +106,8 @@ describe('提示词 · 状态段（v5 §5）', () => {
     })
     const line = stateLines(prompt).find((item) => item.startsWith('- 1「'))
     const payload = JSON.parse(payloadOf(line, '1', 'world'))
-    expect(payload).toEqual({ region: { ['自身']: 'A1', site: 'SITE_X' }, mood: 'MOOD_Y' })
-    expect(JSON.stringify(payload), '不许出现 "0" / "1" 这种 code 键').not.toMatch(/"0"\s*:|"1"\s*:/)
+    expect(payload).toBe('')
+    expect(line, '整棵子树的 JSON 不再跟着文本根出来').not.toContain('SITE_X')
   })
 
   it('只读孩子时不带父亲的自身值；读父亲时不把子孙单独列行', async () => {
@@ -299,8 +282,22 @@ describe('提示词 · 示例卡的 JSON 键是中文名', () => {
     }
 
     // 子元素仍然各自出行、值是自己的那一格
-    expect(readLine('1.1').payload, '1.1「区域」是标量，只出自己的值').toBe('晨风镇')
     expect(readLine('1.3').payload).toBe('炉火噼啪，麦酒和湿羊毛的味道')
+
+    // 1.1 是**字典**：投影成条目列表（每条带 id + 键元素的中文名），不是标量、也不是按 x.0 作键的对象
+    const regions = readLine('1.1').payload
+    expect(Array.isArray(regions), '1.1「区域」是字典 ⇒ 条目列表').toBe(true)
+    expect(
+      regions.map((entry) => entry['区域名']),
+      '键值可见（键元素的中文名）',
+    ).toEqual(['晨风镇', '镇郊'])
+    expect(
+      regions.map((entry) => entry.id),
+      'entry id 对模型可见',
+    ).toEqual(['id_1', 'id_2'])
+    expect(regions[0]['地点'].map((place) => place['地点名'])).toEqual(['醉猫旅店', '萨伦铁匠铺'])
+    expect(regions[0]['地点'][0]['场景'].map((scene) => scene['场景名'])).toEqual(['旅店大堂', '二楼客房'])
+    expect(JSON.stringify(regions), '字典条目里不许出现字段 code 键').not.toMatch(/"1\.1\.[0-9.]+"\s*:/)
 
     // 数组 2.4 是容器：整份 item 出来，键是字段的中文名（不是 2.4.1 这种 code，也不是数字键）
     const bag = readLine('2.4').payload
@@ -316,12 +313,17 @@ describe('提示词 · 示例卡的 JSON 键是中文名', () => {
 })
 
 /**
- * F8-①（评审缺口）：真实示例卡的 `check` / `output` 节点，不是合成的「一个读者」。
+ * F8-①（评审缺口）在字典批次之后换了形状：`1.1` 不再是「有孩子的 enum」，而是**字典容器**，
+ * 所以「地点单独一行」这件事不存在了 —— `1.1.1` / `1.1.1.0` 是字典的模板字段（没有值路径），
+ * 它们的内容住在 `1.1` 那一行的条目里。地点 / 场景要进提示词，读 `1.1` 就够了；
+ * 一个 ref 带出三层名字的那一格归 `stage5-dict-prompt.test.js`（`2.7`）。
  *
- * 新读口径下 `1.1「区域」`（enum，有孩子 `1.1.1「地点」`）只出自己的值；地点必须由
- * 自己的 ref 单独成行。删掉示例卡 `reads` 里的 `1.1.1`，这一行就消失 —— 判据必须跟着红。
+ * 这一份现在钉：真实样例卡的 `check` / `output` 两个节点都
+ *   ① 有 `1.1「区域」` 的条目列表行（键值 + id + 嵌套地点 / 场景）；
+ *   ② **没有** `1.1.1` / `1.1.1.0` 这种「模板字段单独一行」；
+ *   ③ 有 `2.7「当前场景」` 行，且三层名字（区域 / 地点 / 场景）与场景描述都在。
  */
-describe('提示词 · 示例卡真实节点的状态段带「地点」', () => {
+describe('提示词 · 示例卡真实节点的状态段（字典形状）', () => {
   async function promptOf(nodeId) {
     const { buildPrompt } = await loadPrompt()
     const { initialTreeOf } = await loadState()
@@ -337,29 +339,38 @@ describe('提示词 · 示例卡真实节点的状态段带「地点」', () => 
     })
   }
 
-  function expectLocationLine(prompt, nodeId) {
+  function expectDictionaryStateLines(prompt, nodeId) {
     const lines = stateLines(prompt)
     expect(lines, `${nodeId} 读了状态，状态块必须在`).not.toBeNull()
     const rows = lines ?? []
-    expect(
-      rows.filter((line) => line.startsWith('- 1.1「区域」：')),
-      `${nodeId} 的 1.1「区域」行：标量有孩子也只出自己的值`,
-    ).toEqual(['- 1.1「区域」："晨风镇"'])
-    expect(
-      rows.filter((line) => line.startsWith('- 1.1.1「地点」：')),
-      `${nodeId} 的 1.1.1「地点」行`,
-    ).toEqual(['- 1.1.1「地点」："醉猫旅店 · 一楼"'])
-    expect(
-      rows.filter((line) => line.includes('醉猫旅店 · 一楼')),
-      `${nodeId} 的地点值只能出现在地点行`,
-    ).toHaveLength(1)
+
+    const regionRows = rows.filter((line) => line.startsWith('- 1.1「区域」：'))
+    expect(regionRows, `${nodeId} 的 1.1「区域」行`).toHaveLength(1)
+    const regions = JSON.parse(regionRows[0].slice(regionRows[0].indexOf('：') + 1))
+    expect(Array.isArray(regions), '1.1 是字典 ⇒ 条目列表').toBe(true)
+    expect(regions.map((entry) => entry['区域名'])).toEqual(['晨风镇', '镇郊'])
+    expect(regions[0]['地点'][0]['场景'][1]['场景名']).toBe('二楼客房')
+
+    // 模板字段没有自己的值路径 ⇒ 不许单独出行（「地点单独一行」是旧 enum 形状的读数）
+    for (const code of ['1.1.1', '1.1.1.0', '1.1.1.2']) {
+      expect(
+        rows.filter((line) => line.startsWith(`- ${code}「`)),
+        `${nodeId} 不该有 ${code} 单独一行（它是字典模板字段，不是值路径）`,
+      ).toEqual([])
+    }
+
+    const sceneRows = rows.filter((line) => line.startsWith('- 2.7「当前场景」：'))
+    expect(sceneRows, `${nodeId} 的 2.7「当前场景」行`).toHaveLength(1)
+    for (const name of ['晨风镇', '醉猫旅店', '二楼客房', '走廊尽头那间，窗子关不严。']) {
+      expect(sceneRows[0], `${nodeId} 的 2.7 投影里必须有「${name}」`).toContain(name)
+    }
   }
 
-  it('check 的状态段：区域只出自己的值，地点单独一行', async () => {
-    expectLocationLine(await promptOf('check'), 'check')
+  it('check 的状态段：1.1 是条目列表、2.7 带三层名字，没有模板字段单独出行', async () => {
+    expectDictionaryStateLines(await promptOf('check'), 'check')
   })
 
-  it('output 的状态段：区域只出自己的值，地点单独一行', async () => {
-    expectLocationLine(await promptOf('output'), 'output')
+  it('output 的状态段：1.1 是条目列表、2.7 带三层名字，没有模板字段单独出行', async () => {
+    expectDictionaryStateLines(await promptOf('output'), 'output')
   })
 })

@@ -2,10 +2,10 @@
  * 阶段 2.1 · 树值、路径与权限（v5 契约 §2.3 / §4 / §5 / §6.1）。
  *
  * 这一份钉四件事：
- *   1. **扁平树值**：有孩子的节点自身值住 `<code>.0`、孩子用自己的 code、`object` 没有键；
+ *   1. **扁平树值**：有孩子的节点自身值住 `<code>.0`、孩子用自己的 code、叶子用自己的 code；
  *      `initialTreeOf(card)` 就是「初始值 → 存档 tree」的那一步；
  *   2. **路径 = 完整 code**：`pathsOf` 给出一个 code 覆盖的所有**值路径**（自身值 + 整棵子树）；
- *      **权限覆盖**走 `refPathsOf`：object / array 元素覆盖后代，**标量元素（哪怕有孩子）只覆盖自己的值**
+ *      **权限覆盖**走 `refPathsOf`：array 元素覆盖 item 字段，**标量元素（哪怕有孩子）只覆盖自己的值**
  *      （`1.1` ⇒ 只有 `1.1.0`，写 `1.1.1` 要 `1` 这种容器 ref 或它自己的 ref）；
  *   3. **`applyWrite` 按类型收值**：文字 / 数字（上下限 + 单次步幅）/ 下拉白名单 / 结构体无自身值；
  *      时间只能走 `advance_time`；
@@ -85,8 +85,8 @@ function nestedSiblingsCard() {
         code: '1',
         name: 'root',
         note: '',
-        type: 'object',
-        initial: { '1.1.0': 'A1', '1.1.1': 'A_CHILD', '1.2.0': 'B1', '1.2.1': 'B_CHILD' },
+        type: 'text',
+        initial: { '1.0': '', '1.1.0': 'A1', '1.1.1': 'A_CHILD', '1.2.0': 'B1', '1.2.1': 'B_CHILD' },
       },
       { code: '1.1', name: 'a', note: '', type: 'enum', values: ['A1', 'A2'] },
       { code: '1.1.1', name: 'a-child', note: '', type: 'text' },
@@ -107,7 +107,7 @@ function nestedSiblingsCard() {
   })
 }
 
-/** 一份「兄弟三个、用来量重排」的卡：object 1 下 1.1 / 1.2 / 1.3 三个文字 */
+/** 一份「兄弟三个、用来量重排」的卡：text 1 下 1.1 / 1.2 / 1.3 三个文字 */
 function siblingsCard() {
   return v5Card({
     id: 'c-siblings',
@@ -121,7 +121,13 @@ function siblingsCard() {
         initial: { ...treeV5()['0'] },
         holidays: { international: false, china: false, traditional: false },
       },
-      { code: '1', name: 'root', note: '', type: 'object', initial: { 1.1: 'A', 1.2: 'B', 1.3: 'C' } },
+      {
+        code: '1',
+        name: 'root',
+        note: '',
+        type: 'text',
+        initial: { '1.0': '', 1.1: 'A', 1.2: 'B', 1.3: 'C' },
+      },
       { code: '1.1', name: 'a', note: '', type: 'text' },
       { code: '1.2', name: 'b', note: '', type: 'text' },
       { code: '1.3', name: 'c', note: '', type: 'text' },
@@ -161,13 +167,13 @@ function siblingsCard() {
   })
 }
 
-/** 断号表：object 1 下只有 1.1 / 1.3（缺 1.2）—— 删掉第一个孩子之后，剩下的要重排成 1 而不是 2 */
+/** 断号表：text 1 下只有 1.1 / 1.3（缺 1.2）—— 删掉第一个孩子之后，剩下的要重排成 1 而不是 2 */
 function gappedSiblingsCard() {
   return v5Card({
     id: 'c-gapped-siblings',
     state: [
       timeElement(),
-      { code: '1', name: 'root', note: '', type: 'object', initial: { 1.1: 'A', 1.3: 'C' } },
+      { code: '1', name: 'root', note: '', type: 'text', initial: { '1.0': '', 1.1: 'A', 1.3: 'C' } },
       { code: '1.1', name: 'a', note: '', type: 'text' },
       { code: '1.3', name: 'c', note: '', type: 'text' },
     ],
@@ -207,11 +213,11 @@ function gappedSiblingsCard() {
 }
 
 describe('树值：扁平完整 code（§2.3 / §5）', () => {
-  it('initialTreeOf：有孩子的节点用 .0、object 没有键、叶子用自身 code', async () => {
+  it('initialTreeOf：有孩子的节点用 .0、叶子用自身 code', async () => {
     const { initialTreeOf } = await loadState()
     expect(initialTreeOf(v5Card())).toEqual(treeV5())
     const tree = initialTreeOf(v5Card())
-    expect(Object.keys(tree), 'object 1 / 2 / 2.4 不该有键').not.toEqual(
+    expect(Object.keys(tree), '容器 1 / 2 / 2.4 不该有容器键').not.toEqual(
       expect.arrayContaining(['1', '2', '2.4']),
     )
   })
@@ -224,7 +230,7 @@ describe('树值：扁平完整 code（§2.3 / §5）', () => {
     expect(card.state.find((item) => item.code === '0').initial.hour).toBe(8)
   })
 
-  it('validateSave 要求 tree 覆盖每个值路径（缺 1.1.0 / 把 1.1 当键 / object 自己当键都被拦）', async () => {
+  it('validateSave 要求 tree 覆盖每个值路径（缺 1.1.0 / 把 1.1 当键 / 把容器自己当键都被拦）', async () => {
     const { validateSave } = await loadSchema()
     const card = v5Card()
     expect(() => validateSave(v5Save(card), card)).not.toThrow()
@@ -268,13 +274,13 @@ describe('树值：扁平完整 code（§2.3 / §5）', () => {
 })
 
 describe('路径与权限：code 覆盖自身值 + 整棵子树（§4）', () => {
-  it('pathsOf：父亲 = 自身值 + 所有孩子；object 只有孩子；叶子只有自己', async () => {
+  it('pathsOf：父亲 = 自身值 + 所有孩子；叶子只有自己', async () => {
     const { pathsOf } = await loadState()
     const state = v5Card().state
     expect(pathsOf(state, '1.1')).toEqual(['1.1.0', '1.1.1'])
-    expect(pathsOf(state, '1')).toEqual(['1.1.0', '1.1.1', '1.2'])
-    expect(pathsOf(state, '2')).toEqual(['2.1', '2.2', '2.3', '2.4.1'])
-    expect(pathsOf(state, '2.4')).toEqual(['2.4.1'])
+    expect(pathsOf(state, '1')).toEqual(['1.0', '1.1.0', '1.1.1', '1.2'])
+    expect(pathsOf(state, '2')).toEqual(['2.0', '2.1', '2.2', '2.3', '2.4.0', '2.4.1'])
+    expect(pathsOf(state, '2.4')).toEqual(['2.4.0', '2.4.1'])
     expect(pathsOf(state, '2.1')).toEqual(['2.1'])
     expect(pathsOf(state, '0')).toEqual(['0'])
   })
@@ -310,9 +316,9 @@ describe('applyWrite：按元素类型收值（§2 / §4）', () => {
     expect(next['2.1']).toBe('MAGE')
     expect((await write('1.1.0', 'A2'))['1.1.0']).toBe('A2')
 
-    // 子孙路径要由 **object 容器** ref 授权：`1` 覆盖整棵子树，所以 `1.1.1` 可写
+    // 子孙路径要由**它自己的 ref** 授权：标量父 code（即便有孩子）不覆盖孩子
     const { applyWrite } = await loadEngine()
-    const card = cardWithWritable(['1'])
+    const card = cardWithWritable(['1.1.1'])
     const descendant = applyWrite({ card, node: card.chain[1], tree, path: '1.1.1', value: 'SITE_Z' })
     expect(descendant['1.1.1']).toBe('SITE_Z')
     expect(descendant['1.1.0'], '写孩子不动父亲的自身值').toBe('A1')
@@ -360,8 +366,8 @@ describe('applyWrite：按元素类型收值（§2 / §4）', () => {
     expect(error.code).toBe('E_CHAIN')
     expect(error.message).toMatch(CJK)
 
-    // 对照：同一格由 **object 容器** `1` 授权时可写（规则是「容器覆盖」，不是「孩子永远不能写」）
-    const containerCard = cardWithWritable(['1'])
+    // 对照：孩子自己的 code 在 writable 里时可写（规则是「自己的 ref」，不是「孩子永远不能写」）
+    const containerCard = cardWithWritable(['1.1.1'])
     const child = applyWrite({
       card: containerCard,
       node: containerCard.chain[1],
@@ -421,13 +427,15 @@ describe('applyWrite：按元素类型收值（§2 / §4）', () => {
     expect(error?.code).toBe('E_VALIDATION')
   })
 
-  it('结构体没有自身值：写 2.4 或 2.4.0 被拒', async () => {
-    for (const path of ['2.4', '2.4.0']) {
-      const error = await writeError(path, 'X')
-      expect(error, `${path} 应当被拒`).not.toBeNull()
-      expect(['E_VALIDATION', 'E_CHAIN']).toContain(error.code)
-      expect(error.message).toMatch(CJK)
-    }
+  it('有孩子的文本：写 code 本身被拒；写 `<code>.0`（自身值）可以', async () => {
+    const { applyWrite } = await loadEngine()
+    const card = cardWithWritable(['2.4'])
+    const own = applyWrite({ card, node: card.chain[1], tree: treeV5(), path: '2.4.0', value: 'X' })
+    expect(own['2.4.0']).toBe('X')
+    const error = await writeError('2.4', 'X')
+    expect(error, '父 code 不是值路径').not.toBeNull()
+    expect(['E_VALIDATION', 'E_CHAIN']).toContain(error.code)
+    expect(error.message).toMatch(CJK)
   })
 
   it('没有权限 / 路径不存在 / 时间 / 父 code 本身 ⇒ E_CHAIN（时间只能走 advance_time）', async () => {
@@ -458,7 +466,7 @@ describe('增删孩子与删除节点（§2.3 · 2.2：值住在根 initial）',
     expect(valueAt(next, '1.2.1'), '新孩子').toBe('')
     expect(valueAt(next, '1.2'), '旧键不在了').toBeUndefined()
     const parent = next.state.find((item) => item.code === '1.2')
-    expect(parent.type, '不自动转 object').toBe('text')
+    expect(parent.type, '标量节点可以有孩子').toBe('text')
     expect(parent, '子元素身上不许有 initial').not.toHaveProperty('initial')
     const child = next.state.find((item) => item.code === '1.2.1')
     expect(child).toMatchObject({ type: 'text' })
@@ -480,10 +488,10 @@ describe('增删孩子与删除节点（§2.3 · 2.2：值住在根 initial）',
     )
   })
 
-  it('给 object 加孩子：不产生 .0（object 没有自身值）', async () => {
+  it('给有孩子的文本根加孩子：own 仍在 .0，新孩子用下一个空位', async () => {
     const { addChild } = await loadState()
     const next = addChild(v5Card(), '2')
-    expect(valueAt(next, '2.0')).toBeUndefined()
+    expect(valueAt(next, '2.0'), '自身值仍在 .0').toBe('')
     expect(valueAt(next, '2.5')).toBe('')
   })
 
@@ -529,22 +537,19 @@ describe('增删孩子与删除节点（§2.3 · 2.2：值住在根 initial）',
     expect(next.chain[1].writable, '.0 引用要收成父 code').toEqual(['1.1'])
   })
 
-  it('删掉 object 的最后一个孩子：草稿允许；保存时被拦（object 必须有孩子）', async () => {
+  it('删掉有孩子的文本的最后一个孩子：自身值从 .0 收回父 code，卡仍合法', async () => {
     const { removeNode, cardIssues } = await loadState()
     const { validateCard } = await loadSchema()
     const next = removeNode(v5Card(), '2.4.1')
     expect(next.state.some((item) => item.code === '2.4.1')).toBe(false)
     expect(
       next.state.some((item) => item.code === '2.4'),
-      'object 本身要留着',
+      '父元素本身要留着',
     ).toBe(true)
-    expect(valueAt(next, '2.4.1')).toBeUndefined()
-    const issues = cardIssues(next)
-    expect(
-      issues.some((issue) => issue.code === '2.4' || issue.path === '2.4'),
-      '空 object 要出现在问题清单里',
-    ).toBe(true)
-    expect(errorOf(() => validateCard(next))?.code).toBe('E_VALIDATION')
+    expect(valueAt(next, '2.4'), '自身值搬回父 code').toBe('')
+    expect(valueAt(next, '2.4.0'), '.0 路径已经不存在').toBeUndefined()
+    expect(cardIssues(next)).toEqual([])
+    expect(errorOf(() => validateCard(next))).toBeNull()
   })
 
   it('删顶层中间元素：0 不动、后面的根重排为 1..n，根 initial 与 reads/writable 跟着映射', async () => {
@@ -572,7 +577,7 @@ describe('增删孩子与删除节点（§2.3 · 2.2：值住在根 initial）',
     const next = removeNode(nestedSiblingsCard(), '1.1')
     expect(next.state.map((item) => item.code)).toEqual(['0', '1', '1.1', '1.1.1'])
     const root = next.state.find((item) => item.code === '1')
-    expect(root.initial, '.0 与孩子键都要跟着改名').toEqual({ '1.1.0': 'B1', '1.1.1': 'B_CHILD' })
+    expect(root.initial, '.0 与孩子键都要跟着改名').toEqual({ '1.0': '', '1.1.0': 'B1', '1.1.1': 'B_CHILD' })
     expect(next.chain[1].reads, 'reads 里的 .0 引用跟着映射').toEqual(['1.1.0', '1.1.1'])
     expect(next.chain[1].writable, 'writable 里的 .0 引用跟着映射').toEqual(['1.1.0', '1.1.1'])
   })
@@ -616,7 +621,7 @@ describe('增删孩子与删除节点（§2.3 · 2.2：值住在根 initial）',
     expect(() => validateCard(next)).not.toThrow()
   })
 
-  it('删 object 节点：整棵子树一起走；时间 0 删不得', async () => {
+  it('删有孩子的文本节点：整棵子树一起走；时间 0 删不得', async () => {
     const { removeNode } = await loadState()
     const next = removeNode(v5Card(), '2')
     expect(next.state.some((item) => item.code.startsWith('2'))).toBe(false)

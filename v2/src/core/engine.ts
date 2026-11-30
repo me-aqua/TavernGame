@@ -22,29 +22,26 @@ import { t } from '../i18n'
 import { PROVIDER_TIMEOUT_MS, startDeadline } from './deadline'
 import { AppError } from './errors'
 import { mockReply } from './mock'
-import { arrayFieldRulesOf, buildPrompt, fieldWriteRuleOf } from './prompt'
+import { buildPrompt } from './prompt'
+import { failureBlockOf } from './retry-prompt'
 import { elementOfPath, toolsForNode, validateCard, validateSave } from './schema'
 import { withTurnSnapshot } from './snapshots'
 import {
   advanceTime,
   arrayRootOf,
   arrayValueFits,
-  canonicalRefValue,
   childrenOf,
-  cloneValue,
-  elementAt,
   enumValueFits,
-  fieldValueFits,
   formatTime,
-  integerRangeOf,
   integerStepFits,
   integerValueFits,
   fieldWriteCoveredBy,
   isFieldRef,
-  isInsideArray,
+  isInsideContainer,
   valueFits,
   isRecord,
   isTimeValue,
+  normalizeItemValue,
   normalizeWriteValue,
   pathsOf,
   WriteValueError,
@@ -53,17 +50,21 @@ import {
   refPathsOf,
   refTreeIssues,
   refValueIssues,
-  refChildOwnerBlocked,
   assignIdsDeep,
   itemIdsOf,
-  unitsOfMode,
 } from './statetree'
+import {
+  patchFieldLayer,
+  dictionaryTableWrite,
+  dictionaryByIdWrite,
+  dictionaryColumnWrite,
+  reorderDictionary,
+} from './state-write'
 import { advanceTimeArgsOf, writeStateArgsOf } from './tool-definitions'
 import type {
   Card,
   ChainNode,
   ItemObject,
-  ItemValue,
   Preset,
   ProviderReply,
   ProviderToolCall,
@@ -142,9 +143,20 @@ function timePathOf(card: Card): string {
  * `<code>.0`、数组容器 `2.4`，或数组字段 `2.4.1`）；其余一律 `E_CHAIN`。时间只能走 `advance_time`；
  * 结构体没有自身值；值的类型由元素决定（文字 / 整数含上下限与单次步幅 / 下拉白名单），不符合 ⇒ `E_VALIDATION`。
  *
- * 数组两种写法（权限引用决定模型能用哪种）：
- *   · 数组容器 `2.4` ⇒ **整表替换**（可增删项目）；
+ * 数组三种写法（权限引用决定模型能用哪种）：
+ *   · 数组容器 `2.4` + 无 id ⇒ **整表替换**（可增删项目，新 item 的 id 由机器生成）；
+ *   · 数组容器 `2.4` + `id` + `value` ⇒ **按 id 写一条**（`value` 是完整 item，只换那一条、不能新增 / 改 id）；
+ *   · 数组容器 `2.4` + `id` + `delete: true` ⇒ **按 id 删一条**（走与整表删 item 同一条引用级联检查）；
  *   · 数组字段 `2.4.1` ⇒ 一个**长度 = 当前项目数**的数组，逐个 item 只改这一格（不增删项目、不动别的字段）。
+ *
+ * 字典（阶段 5）与数组**共用同一个入口**，三种写法形状逐字相同（`x.0` 是键列、条目身份是隐藏 `id`）：
+ *   · 字典容器 `3` + 无 id ⇒ 整表替换；键值必须给、模板字段缺了按类型补默认值；落盘按**键升序**；
+ *   · 字典容器 `3` + `id` + `value` ⇒ 按 id 写一条（换完按键值重排；其余条目原样）；
+ *   · 字典容器 `3` + `id` + `delete: true` ⇒ 按 id 删一条（同一套引用级联）；
+ *   · 字段列 `3.0` / `3.1` ⇒ 按键升序后逐条写这一格（长度 = 条数，不增删条目）。
+ *
+ * 判序：先权限（`E_CHAIN`）再值（`E_VALIDATION`）。按 id 的地址只覆盖容器（数组 / 字典）的值路径，
+ * 而且要求**容器权限**（容器自己的引用，或 object / array / dictionary 祖先容器的引用）—— 只有字段引用时不授权。
  */
 export function applyWrite({
   card,
@@ -152,12 +164,18 @@ export function applyWrite({
   tree,
   path,
   value,
+  id,
+  delete: deleting,
 }: {
   card: Card
   node: ChainNode
   tree: Tree
   path: string
-  value: unknown
+  value?: unknown
+  /** 按 id 写 / 删的地址：容器里一条已存在的 item id（形状由这里判，非字符串 ⇒ `E_VALIDATION`） */
+  id?: unknown
+  /** `true` ⇒ 按 id 删一条（与 `value` 互斥） */
+  delete?: unknown
 }): Tree {
   const element = elementOfPath(card.state, path)
   const field = isFieldRef(card.state, path) ? refElementOf(card.state, path) : undefined
@@ -169,15 +187,17 @@ export function applyWrite({
     })
   }
   const coveredRefs = node.writable.flatMap((ref) => refPathsOf(card.state, ref))
-  /** 写源数组容器 ⇒ 自动获得直接引用者的**自身值**写权限（字段写不传播、反向不传播） */
+  /** 写源容器 ⇒ 自动获得直接引用者的**自身值**写权限（字段写不传播、反向不传播） */
   const derived = new Set<string>()
   for (const element of card.state) {
     if (element.type !== 'ref' || element.refSource === undefined) continue
     if (!coveredRefs.includes(element.refSource)) continue
-    // 顶层 ref：自身值就是它的值路径；item 级 ref：自身值是那个字段列（更深也一样）
-    // 但 item 级 ref 带子元素时不派生：字段列写会连关系子元素一起替换
-    if (isInsideArray(card.state, element.code) && childrenOf(card.state, element.code).length > 0) continue
-    const ownPath = isInsideArray(card.state, element.code)
+    // 顶层 ref：自身值就是它的值路径；容器里的 ref：自身值是那个字段列（更深也一样）
+    // 但容器里的 ref 带子元素时不派生：字段列写会连关系子元素一起替换
+    if (isInsideContainer(card.state, element.code) && childrenOf(card.state, element.code).length > 0) {
+      continue
+    }
+    const ownPath = isInsideContainer(card.state, element.code)
       ? element.code
       : pathsOf(card.state, element.code)[0]
     if (ownPath !== undefined) derived.add(ownPath)
@@ -185,7 +205,7 @@ export function applyWrite({
   const covered =
     derived.has(path) ||
     coveredRefs.includes(path) ||
-    // 字段写：逐字引用，或者它的**数组容器**祖先（容器写 ⊇ 字段写；字段引用不授权整表）
+    // 字段写：逐字引用，或者它的**容器**祖先（容器写 ⊇ 字段写；字段引用不授权整表）
     (field !== undefined && fieldWriteCoveredBy(card.state, node.writable, path))
   if (!covered) {
     throw new AppError('E_CHAIN', {
@@ -204,21 +224,20 @@ export function applyWrite({
       detail: { path },
     })
   }
-  // 关系子元素：ref 自身值为 null 时写它 ⇒ E_VALIDATION（顶层 / item 级 / 更深一律覆盖）
-  const blockedRef = refChildOwnerBlocked(card.state, tree, path)
-  if (blockedRef !== undefined) {
-    throw new AppError('E_VALIDATION', {
-      message: t('error.writeRefChildEmpty', { code: blockedRef }),
-      nextStep: t('next.editor'),
-      detail: { code: blockedRef, path },
-    })
-  }
+  // 关系子元素：ref 恰好一个目标，子元素没有「先有目标」这条前置（写它们只看自己的权限）
   /** 值 / 范围不合就报这一条（中文，带上路径与类型，方便排障） */
   const reject = () =>
     new AppError('E_VALIDATION', {
       message: t('error.valueNotFit', { path }),
       nextStep: t('next.editor'),
       detail: { path, value, type: (element ?? field)?.type },
+    })
+  /** 值层已经给出具体报文（键规则 / 条目形状）：直接用它，不把「坏在键上」压成一句通用的话 */
+  const rejectWithMessage = (message: string) =>
+    new AppError('E_VALIDATION', {
+      message,
+      nextStep: t('next.editor'),
+      detail: { path, type: (element ?? field)?.type },
     })
   /** 归一化失败（未知键 / 同字段写两次 / 同名歧义）：中文消息点名路径与出问题的字段 */
   const rejectNormalize = (problem: WriteValueProblem) =>
@@ -245,27 +264,103 @@ export function applyWrite({
       throw cause
     }
   }
-  // 数组字段（`2.4.1` 这类引用，没有值路径）：整列替换。
-  // 值**按数组层嵌套**：最外层长度 = 外层 item 数；路上每穿过一个 array 字段就多一层数组，
-  // 每层长度 = 那一层的当前 item 数；最内层按字段类型判。形状不对 ⇒ `E_VALIDATION`，tree 不动。
+  /**
+   * 落盘前的最后一道：改完的树必须仍然全树合法（引用指向的 item / entry 要还在）。
+   * 按 id 删的级联检查走这一条；**所有坏掉的引用一起点名**（删一条被多处引用的条目时，
+   * 报的不是「碰巧排在最前」那一个，而是一整份引用者清单）。
+   */
+  const commit = (nextTree: Tree): Tree => {
+    const refIssues = refTreeIssues(card, nextTree)
+    if (refIssues.length > 0) {
+      throw new AppError('E_VALIDATION', {
+        message: refIssues.map((issue) => issue.message).join(t('prompt.fieldSeparator')),
+        nextStep: t('next.editor'),
+        detail: { code: refIssues[0].code, path: refIssues[0].path },
+      })
+    }
+    return nextTree
+  }
+  // 按 id 写 / 删：地址 = 容器（数组 / 字典）的值路径 + 一条已存在的 id（R3 / D9）。
+  // 权限已在上面按容器口径判过（容器自己的引用，或 object / array / dictionary 祖先容器的引用）；这里只判地址与值。
+  if (id !== undefined || deleting !== undefined) {
+    /** 按 id 的地址 / 值不合：中文报文点名路径与 id，detail 至少带 `{ path, id }` */
+    const rejectItem = (key: string, extra: Record<string, unknown> = {}): AppError =>
+      new AppError('E_VALIDATION', {
+        message: t(key, { path, id: String(id), ...extra }),
+        nextStep: t('next.editor'),
+        detail: { path, id, ...extra },
+      })
+    if (
+      (element?.type !== 'array' && element?.type !== 'dictionary') ||
+      isInsideContainer(card.state, path)
+    ) {
+      throw rejectItem('error.writeByIdContainer')
+    }
+    if (typeof id !== 'string') throw rejectItem('error.writeByIdIdMissing')
+    // 容器值一定是 item / entry 列表（卡 / 存档已在入场校验过；这里只判地址）
+    const items: ItemObject[] = Array.isArray(tree[path]) ? (tree[path] as ItemObject[]) : []
+    const at = items.findIndex((item) => isRecord(item) && item.id === id)
+    if (at < 0) throw rejectItem('error.writeByIdUnknown')
+    // `delete` 与 `value` 同时给 ⇒ 歧义不猜；两者都不给 ⇒ 不知道要做什么
+    const wantsDelete = deleting === true
+    if (wantsDelete && value !== undefined) throw rejectItem('error.writeByIdAmbiguous')
+    if (!wantsDelete && value === undefined) throw rejectItem('error.writeByIdPayload')
+    const dictionary = element?.type === 'dictionary'
+    if (wantsDelete) {
+      const nextItems = items.filter((_, index) => index !== at)
+      return commit({ ...tree, [path]: nextItems })
+    }
+    let normalized: ItemObject | undefined
+    try {
+      normalized = normalizeItemValue(card.state, path, value)
+    } catch (cause) {
+      if (cause instanceof WriteValueError) throw rejectNormalize(cause.problem)
+      throw cause
+    }
+    if (normalized === undefined) throw reject()
+    if (normalized.id !== undefined && normalized.id !== id) {
+      throw rejectItem('error.writeByIdIdMismatch', { valueId: normalized.id })
+    }
+    let fixed: ItemObject
+    if (dictionary) {
+      const written = dictionaryByIdWrite(card.state, element, normalized, id, items[at])
+      if ('message' in written) throw rejectWithMessage(written.message)
+      if (!('entry' in written)) throw reject()
+      fixed = written.entry
+    } else {
+      // 与整表写同一套：id 由地址给（键序也照整表写的条目 —— id 在前）、嵌套数组的 id 接着这一条旧值生成
+      const item: ItemObject = { id, ...normalized }
+      const [next] = assignIdsDeep(card.state, element, [item], [items[at]]) as ItemObject[]
+      if (!arrayValueFits(card.state, path, [next])) throw reject()
+      fixed = next
+    }
+    const nextItems = items.map((entry, index) => (index === at ? fixed : entry))
+    // 字典按键值升序落盘（数组保持 item 顺序：顺序是作者 / 模型的语义）
+    return commit({
+      ...tree,
+      [path]: dictionary ? reorderDictionary(card.state, element, nextItems) : nextItems,
+    })
+  }
+  // 字段列（`2.4.1` / `3.0` / `3.1` 这类引用，没有值路径）：整列替换。
+  // 值**按容器层嵌套**：最外层长度 = 容器当前条数；路上每穿过一个 array 字段就多一层数组，
+  // 每层长度 = 那一层的当前条数；最内层按字段类型判。形状不对 ⇒ `E_VALIDATION`，tree 不动。
+  // 字典的字段列写完之后按键值重排（改键值会换顺序）。
   if (element === undefined) {
-    const arrayCode = arrayRootOf(card.state, path) as string
+    const container = arrayRootOf(card.state, path) as string
     const incoming = normalize(value)
     const patched =
       incoming === undefined
         ? undefined
-        : patchFieldLayer(card.state, arrayCode, tree[arrayCode], path, incoming)
+        : patchFieldLayer(card.state, container, tree[container], path, incoming)
     if (patched === undefined) throw reject()
-    const nextTree = { ...tree, [arrayCode]: patched as Tree[string] }
-    const [refIssue] = refTreeIssues(card, nextTree)
-    if (refIssue !== undefined) {
-      throw new AppError('E_VALIDATION', {
-        message: refIssue.message,
-        nextStep: t('next.editor'),
-        detail: { code: refIssue.code, path: refIssue.path },
-      })
+    const containerElement = card.state.find((item) => item.code === container)
+    if (containerElement?.type === 'dictionary') {
+      const written = dictionaryColumnWrite(card.state, containerElement, patched as ItemObject[])
+      if ('message' in written) throw rejectWithMessage(written.message)
+      if (!('entries' in written)) throw reject()
+      return commit({ ...tree, [container]: written.entries })
     }
-    return nextTree
+    return commit({ ...tree, [container]: patched as Tree[string] })
   }
   // 值的类型与范围由元素决定；数字 / 下拉的规矩与卡校验同一份（`statetree`），这里不重写
   if (element.type === 'text') {
@@ -297,9 +392,16 @@ export function applyWrite({
     const withIds = assignIdsDeep(card.state, element, incoming, tree[path])
     if (!arrayValueFits(card.state, path, withIds)) throw reject()
     value = withIds
+  } else if (element.type === 'dictionary') {
+    // 字典整表替换：归一中文字段名 → 旧 id 必须都在、新条目由机器编号 → 按键值升序 → 再过一遍值规则
+    const incoming = normalize(value)
+    if (incoming === undefined || !Array.isArray(incoming)) throw reject()
+    const written = dictionaryTableWrite(card.state, element, incoming as ItemObject[], tree[path])
+    if ('message' in written) throw rejectWithMessage(written.message)
+    if (!('entries' in written)) throw reject()
+    value = written.entries
   } else if (element.type === 'ref') {
-    const sourceItems = element.refSource === undefined ? undefined : tree[element.refSource]
-    const [refIssue] = refValueIssues(card.state, element, value, sourceItems)
+    const [refIssue] = refValueIssues(card.state, element, value, tree)
     if (refIssue !== undefined) {
       throw new AppError('E_VALIDATION', {
         message: refIssue,
@@ -308,80 +410,8 @@ export function applyWrite({
       })
     }
     if (!valueFits(card.state, element, value)) throw reject()
-    // 多引用的顺序不参与语义：落盘前归一成 id 的数字自然序（单引用原样；不改调用方的数组）
-    value = canonicalRefValue(element, value)
   }
-  const nextTree = { ...tree, [path]: value as Tree[string] }
-  const [refIssue] = refTreeIssues(card, nextTree)
-  if (refIssue !== undefined) {
-    throw new AppError('E_VALIDATION', {
-      message: refIssue.message,
-      nextStep: t('next.editor'),
-      detail: { code: refIssue.code, path: refIssue.path },
-    })
-  }
-  return nextTree
-}
-
-/**
- * 按数组层写字段：`container` 是当前这一层数组的 code（最外层容器 / 中间的 array 字段），
- * `current` 是它现在的 item 列表，`incoming` 是「这一层每个 item 的值」。
- * 形状不对返回 `undefined`（调用方转 `E_VALIDATION`，tree 一个字不动）。
- */
-function patchFieldLayer(
-  state: Card['state'],
-  container: string,
-  current: unknown,
-  ref: string,
-  incoming: unknown,
-): unknown[] | undefined {
-  if (!Array.isArray(current) || !Array.isArray(incoming) || current.length !== incoming.length) {
-    return undefined
-  }
-  const next = cloneValue(current) as unknown[]
-  for (let at = 0; at < next.length; at += 1) {
-    const item = next[at]
-    if (!isRecord(item)) return undefined
-    const patched = patchFieldInItem(state, container, item, ref, incoming[at])
-    if (patched === undefined) return undefined
-    next[at] = patched
-  }
-  return next
-}
-
-/**
- * 在一层 item 对象里沿字段 code 下钻：**有孩子的字段**（对象字段、或「自身值 + 孩子」的标量字段）
- * 继续往里走，**array 字段多一层数组**（值继续按层嵌套），到 `ref` 自己那一格就按字段类型判值并写入。
- * 返回新的 item；形状不对 ⇒ `undefined`。
- */
-function patchFieldInItem(
-  state: Card['state'],
-  container: string,
-  item: Record<string, unknown>,
-  ref: string,
-  incoming: unknown,
-): ItemObject | undefined {
-  const nextCode = `${container}.${ref.slice(container.length + 1).split('.')[0]}`
-  const next = { ...item } as ItemObject
-  if (nextCode === ref) {
-    const field = elementAt(state, ref)
-    const fixed = assignIdsDeep(state, field, incoming, item[ref])
-    if (!fieldValueFits(state, field, fixed)) return undefined
-    next[ref] = fixed as ItemValue
-    return next
-  }
-  const field = elementAt(state, nextCode)
-  if (field.type === 'array') {
-    const patched = patchFieldLayer(state, nextCode, item[nextCode], ref, incoming)
-    if (patched === undefined) return undefined
-    next[nextCode] = patched as ItemValue
-    return next
-  }
-  if (childrenOf(state, nextCode).length === 0 || !isRecord(item[nextCode])) return undefined
-  const patched = patchFieldInItem(state, nextCode, item[nextCode], ref, incoming)
-  if (patched === undefined) return undefined
-  next[nextCode] = patched
-  return next
+  return commit({ ...tree, [path]: value as Tree[string] })
 }
 
 /**
@@ -464,7 +494,7 @@ function runTool({
     }
   }
   // 实参名与 provider 声明的 schema 同一份（`tool-definitions.ts`）
-  const { path, value } = writeStateArgsOf(args)
+  const { path, value, id, delete: deleting } = writeStateArgsOf(args)
   if (typeof path !== 'string') {
     throw new AppError('E_VALIDATION', {
       message: t('error.field', { field: 'path' }),
@@ -472,8 +502,8 @@ function runTool({
       detail: { nodeId: node.id, args },
     })
   }
-  const next = applyWrite({ card, node, tree, path, value })
-  // 事件记的是**真正落进 tree 的值**（数字字符串已被收成数字；数组整表就是新列表；
+  const next = applyWrite({ card, node, tree, path, value, id, delete: deleting })
+  // 事件记的是**真正落进 tree 的值**（数字字符串已被收成数字；数组整表 / 按 id 写删就是新列表；
   // 数组字段写的是那一列的值，tree 里没有一条独立路径可以取）
   const written = isFieldRef(card.state, path) ? value : next[path]
   return {
@@ -511,77 +541,6 @@ function failurePathOf(card: Card, node: ChainNode, call: ProviderToolCall): str
   if (call.name === 'advance_time') return timePathOf(card)
   const { path } = writeStateArgsOf(call.args)
   return typeof path === 'string' ? path : t('prompt.retryNone')
-}
-
-/**
- * 「正确值形状」的指引：**从目标元素的类型派生**，不是复述模型的原文。
- *   · 文本 / 整数 / 下拉 ⇒ JSON 值形状（整数带该元素的上下限与步幅）；
- *   · 时间 ⇒ 只能走 `advance_time`，列该时间模式允许的单位；
- *   · 路径不存在 ⇒ 列这个节点可写的值路径；
- *   · 工具名不在工具表里 ⇒ 列这个节点实际允许的工具。
- */
-function guidanceOf(card: Card, node: ChainNode, call: ProviderToolCall): string {
-  const tools = toolsForNode(card, node)
-  const separator = t('prompt.listSeparator')
-  if (!tools.includes(call.name)) {
-    return t('prompt.retryGuidanceTools', { tools: tools.join(separator) })
-  }
-  if (call.name === 'advance_time') {
-    const mode = timeElementOf(card).timeMode as TimeMode
-    return t('prompt.retryGuidanceTime', { units: unitsOfMode(mode).join(separator) })
-  }
-  const { path } = writeStateArgsOf(call.args)
-  // 数组字段引用：写的是「每个 item 一格」，值按数组层嵌套（长度各等于那一层的当前 item 数）
-  if (typeof path === 'string' && isFieldRef(card.state, path)) {
-    return fieldWriteRuleOf(card.state, path)
-  }
-  const element = typeof path === 'string' ? elementOfPath(card.state, path) : undefined
-  if (!element) {
-    return t('prompt.retryGuidancePaths', {
-      paths: [...new Set(node.writable.flatMap((ref) => refPathsOf(card.state, ref)))].join(separator),
-    })
-  }
-  if (element.type === 'time') return t('prompt.retryGuidanceAdvance')
-  if (element.type === 'array') {
-    return t('prompt.retryGuidanceArray', { fields: arrayFieldRulesOf(card.state, element.code) })
-  }
-  if (element.type === 'integer') {
-    const { min, max, stepMin, stepMax } = integerRangeOf(element)
-    return t('prompt.retryGuidanceInteger', { min, max, stepMin, stepMax })
-  }
-  if (element.type === 'enum') {
-    return t('prompt.retryGuidanceEnum', {
-      values: (element.values ?? []).join(separator),
-    })
-  }
-  return t('prompt.retryGuidanceText')
-}
-
-/**
- * 重试时追加到提示词末尾的 `<工具执行失败>` 块：只写**上一轮**那一条错误。
- * 它必须是提示词的最后一个块（`prompt.trimEnd()` 以 `</工具执行失败>` 结尾）。
- */
-function failureBlockOf({
-  card,
-  node,
-  error,
-  call,
-}: {
-  card: Card
-  node: ChainNode
-  error: TraceAttemptError
-  call: ProviderToolCall
-}): string {
-  const block = t('prompt.retryBlock')
-  return [
-    `<${block}>`,
-    t('prompt.retryTool', { tool: error.tool }),
-    t('prompt.retryPath', { path: error.path }),
-    t('prompt.retryCode', { code: error.code }),
-    t('prompt.retryMessage', { message: error.message }),
-    t('prompt.retryGuidance', { guidance: guidanceOf(card, node, call) }),
-    `</${block}>`,
-  ].join('\n')
 }
 
 // 跑一回合：校验 -> 记行动 -> 逐节点调模型与执行工具 -> 收尾（返回新 save）

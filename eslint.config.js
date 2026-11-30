@@ -99,6 +99,26 @@ export default tseslint.config(
   },
 
   {
+    // `v2/e2e/**` 的 Playwright 规格从舞台 5 起有 `.ts` 了，而它们**不在 `v2/tsconfig.json` 的
+    // include 里**：测试侧 `.ts` 的类型收口归测试岗（把 e2e 塞进 v2 的类型工程会把构建期的
+    // `v2:typecheck` 绑到测试代码上 —— 实测一塞进去就有 1 条只有测试侧能修的类型错）。
+    // 所以这一档给它们**单独关掉项目服务**：e2e 仍过全部不依赖类型的规则（未用变量 / 相等 /
+    // 注释规范 / 格式），只有两条类型感知规则不跑 —— 它们的 Promise 语义由 Playwright 自己的
+    // `await` 纪律兜。
+    files: ['v2/e2e/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/no-misused-promises': 'off',
+    },
+  },
+
+  {
     // Node 侧脚本需要 node 全局变量
     files: ['e2e/**/*.mjs', '.githooks/**/*', 'scripts/**/*.mjs', 'tools/**/*.{js,mjs}', '*.config.js'],
     languageOptions: {

@@ -96,41 +96,31 @@ describe('晨风镇补充 · 资产形状（§3）', () => {
     expect(cardIssues(card)).toEqual([])
   })
 
-  it('元素表就是简化后那一棵：没有 2.4.3、没有 2.5', async () => {
+  it('元素表里没有 2.4.3、没有 2.5（全量 code 清单归 sample-card-v5.test.js）', async () => {
     const card = sampleCard()
-    expect(card.state.map((item) => item.code).sort()).toEqual(
-      [
-        '0',
-        '1',
-        '1.1',
-        '1.1.1',
-        '1.2',
-        '1.3',
-        '1.4',
-        '1.4.1',
-        '1.4.2',
-        '2',
-        '2.1',
-        '2.2',
-        '2.3',
-        '2.4',
-        '2.4.1',
-        '2.4.2',
-        '2.6',
-        '2.6.1',
-        '2.6.2',
-      ].sort(),
-    )
+    // 元素 code 全集（19 个）是阶段 4 简化时的读数；字典批次让样例卡变成 34 个 code，
+    // 那份全量清单由 `sample-card-v5.test.js` 的 CODES 负责。这里只留引用相关的两条护栏。
     expect(elementOf(card, '2.4.3'), '2.4.3 可手持 整格删掉').toBeUndefined()
     expect(elementOf(card, '2.5'), '2.5 主手 整格删掉').toBeUndefined()
     const codes = card.state.map((item) => item.code)
     expect(codes.filter((code) => code === '2.5' || code.startsWith('2.5.'))).toEqual([])
+    // 引用相关的元素都还在（字典化之后它们一个都没被搬走）
+    for (const code of ['1.4', '2.6.1', '2.7', '3.4', '3.5.1']) {
+      expect(elementOf(card, code), `${code} 必须还在`).toBeTruthy()
+    }
   })
 
-  it('2 这棵子树只剩名字 / 体力 / 状态 / 背包（物品·数量）/ 当前状态', async () => {
+  it('2 这棵子树只剩名字 / 体力 / 状态 / 背包（物品·数量）/ 当前状态 / 当前场景', async () => {
     const { childrenOf } = await loadState()
     const card = sampleCard()
-    expect(childrenOf(card.state, '2').map((item) => item.code)).toEqual(['2.1', '2.2', '2.3', '2.4', '2.6'])
+    expect(childrenOf(card.state, '2').map((item) => item.code)).toEqual([
+      '2.1',
+      '2.2',
+      '2.3',
+      '2.4',
+      '2.6',
+      '2.7',
+    ])
     expect(
       childrenOf(card.state, '2.4').map((item) => item.code),
       '背包是纯数组：物品 + 数量',
@@ -180,7 +170,7 @@ describe('晨风镇补充 · 资产形状（§3）', () => {
     ])
   })
 
-  it('2.6 改名「当前状态」：来源是 1.4 的 1..1 引用（投影名称 + 描述），严重程度是枚举', async () => {
+  it('2.6 改名「当前状态」：来源是 1.4 的**恰好一个目标**引用（投影名称 + 描述），严重程度是枚举', async () => {
     const card = sampleCard()
     expect(elementOf(card, '2.6')).toMatchObject({ type: 'array', name: '当前状态' })
     expect(elementOf(card, '2.6.1')).toMatchObject({
@@ -188,9 +178,9 @@ describe('晨风镇补充 · 资产形状（§3）', () => {
       name: '来源',
       refSource: '1.4',
       refFields: ['1.4.1', '1.4.2'],
-      min: 1,
-      max: 1,
     })
+    expect(elementOf(card, '2.6.1'), '阶段 5 起 ref 没有 min / max').not.toHaveProperty('min')
+    expect(elementOf(card, '2.6.1')).not.toHaveProperty('max')
     expect(elementOf(card, '2.6.2')).toMatchObject({
       type: 'enum',
       name: '严重程度',

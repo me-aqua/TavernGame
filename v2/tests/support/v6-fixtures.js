@@ -57,11 +57,11 @@ export function timeElementV6({ mode = 'year-minute', time, holidays, over = {} 
  *
  * ```text
  * 0 时间（time，模式由参数给）
- * 1 世界（object，initial 三个键）
+ * 1 世界（text，自身值 + 孩子，initial 四个键）
  *   1.1 区域（enum A1/A2，自身值 + 孩子 ⇒ 自身值住 1.1.0）
  *     1.1.1 地点（text）
  *   1.2 天气（text）
- * 2 玩家（object，initial 两个键）
+ * 2 玩家（text，自身值 + 孩子，initial 三个键）
  *   2.1 名字（text）
  *   2.2 体力（integer 0..100，步幅 1..10）
  * ```
@@ -69,11 +69,13 @@ export function timeElementV6({ mode = 'year-minute', time, holidays, over = {} 
 export function stateV6({ mode = 'year-minute', time, holidays } = {}) {
   return [
     timeElementV6({ mode, time, holidays }),
-    elementV6('1', 'object', { initial: { '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.2: 'MOOD_Y' } }),
+    elementV6('1', 'text', {
+      initial: { '1.0': '', '1.1.0': 'A1', '1.1.1': 'SITE_X', 1.2: 'MOOD_Y' },
+    }),
     elementV6('1.1', 'enum', { values: ['A1', 'A2'] }),
     elementV6('1.1.1', 'text'),
     elementV6('1.2', 'text'),
-    elementV6('2', 'object', { initial: { 2.1: 'HERO', 2.2: 80 } }),
+    elementV6('2', 'text', { initial: { '2.0': '', 2.1: 'HERO', 2.2: 80 } }),
     elementV6('2.1', 'text'),
     elementV6('2.2', 'integer', { min: 0, max: 100, stepMin: 1, stepMax: 10 }),
   ]

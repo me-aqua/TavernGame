@@ -1,20 +1,21 @@
 /**
- * 阶段 4 · 引用（ref）的**值编辑器**（初始值 / 存档当前值，引用契约 §6 / §8.3）。
+ * 阶段 5 · 引用（ref）的**值编辑器**（草案 §5.2 / §5.3；本批契约 R1）。
  *
- * 这一份量的是玩家在界面上点得到的那几件事：
- *   · 单引用：空 = null（没有「空手 / 未持有」这类名字）、行里显示投影字段不是裸 id、× 清空；
- *   · 单引用选择器：只列满足筛选的 item（银币不出现）、选中即写 id
- *     （阶段 4 补充契约 §1 起**没有搜索**，判据在 `ref-no-search.spec.js`）；
- *   · 多引用：`+ 添加引用` 追加一行、不产生空行、已选中的不可再选、行 × 删除、N / max 计数、
- *     到 max 添加禁用、删到最后一条 → null、低于 min 行内红字 + 保存被拦；
- *   · 源数组为空 / 筛选后无候选：min=0 存 null，min>0 保存被拦；
- *   · 存档编辑器：当前值用**当前数组**现算、同一套行构建器；非根没有当前值块；
+ * 一个 ref **恰好一个目标**，所以这一份量的是：
+ *   · 行里显示投影字段（不是裸 id）；行里没有「添加 / 计数 / 清空」——
+ *     `[data-ref-add]` / `[data-ref-count]` / `[data-ref-row-remove]` 一条都不许出现；
+ *   · 「更换引用」的选择器只列满足筛选、且**没被选中**的 item（银币不出现、已选中的不出现）；
+ *   · **多个引用 = 数组装单引用**：`2.7` 两条 item 各一条引用，删掉 item 就少一条引用；
+ *   · 候选为空（源容器里唯一一条已经被选走）⇒ 选择器没有候选 + 一句人话（`[data-ref-empty]`）；
+ *   · **没有 `null` / 没有 `min` / `max`**：ref 元素上没有「零条」这一态，也没有上下限控件；
+ *   · 存档编辑器：当前值用**当前数组**现算（不是卡快照），写 `save.tree` 不动卡快照；
  *   · 筛选 = 是：把已选 item 的可手持改成「否」⇒ 保存被拦、点名引用元素；
- *   · ref 带子元素：自身值住 `<code>.0`、自身为 null 时子元素不展示；
- *   · 删除被引用 item：删完仍合法 ⇒ 必须确认级联；会低于 min ⇒ 整笔拒绝并点名；
- *   · 没有预览面板、没有「空手」字样。
+ *   · 删被引用的源 item ⇒ **删除那一刻整笔拒绝**并点名，item 一个都不许少（没有级联清引用这条路）；
+ *   · ref 带子元素：自身值住 `<code>.0`，子元素是同一张扁平表里的兄弟行；
+ *   · 没有预览面板、没有「空手 / 未持有」字样。
  *
- * 判据只用 `data-*` 钩子（钩子名见 `.team/test/2026-11-28/契约-阶段4-引用-UI.md` §二）。
+ * 钩子全部是既有约定（`[data-ref-*]` / `[data-initial-row]` / `[data-current-tree-row]`），
+ * 不发明选择器；界面文案只钉卡数据里的中文名与值。
  */
 import { expect, test } from '@playwright/test'
 import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
@@ -59,14 +60,6 @@ async function candidateIds(page) {
     .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-ref-candidate')))
 }
 
-/** 打开选择器并选一条（先断言它确实可选） */
-async function pick(page, opener, id) {
-  await page.locator(opener).click()
-  await expect(page.locator('[data-ref-picker]')).toBeVisible()
-  await page.locator(`[data-ref-candidate="${id}"]`).click()
-  await expect(page.locator('[data-ref-picker]'), '选完要收起来').toHaveCount(0)
-}
-
 /** 点保存并等结果出现；返回错误清单条数（0 = 成功） */
 async function save(page) {
   await page.locator('[data-save-card]').click()
@@ -90,14 +83,8 @@ async function initialOf(page, path) {
   return (await initialTable(page))[path]
 }
 
-/** 盘上那张卡的某个元素 */
-async function elementOf(page, code) {
-  const card = (await readStorage(page, KEYS.cards))[0]
-  return card.state.find((item) => item.code === code)
-}
-
-test.describe('单引用（max = 1，§6.2）', () => {
-  test('选中行显示投影字段（不是裸 id）；× 清空成 null', async ({ page }) => {
+test.describe('一个 ref 恰好一个目标（R1）', () => {
+  test('行里显示投影字段（不是裸 id）；没有添加 / 计数 / 清空，也没有 min / max', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const scope = initialRow('2.5')
@@ -106,181 +93,88 @@ test.describe('单引用（max = 1，§6.2）', () => {
     const text = await page.locator(`${scope} [data-ref-row]`).innerText()
     expect(text, '行里要显示投影字段').toContain('短剑')
     expect(text, '不许显示裸 id').not.toContain(ID.sword)
-    await expect(page.locator(`${scope} [data-ref-add]`), 'max=1 没有添加引用').toHaveCount(0)
 
-    await page.locator(`${scope} [data-ref-row-remove]`).click()
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(0)
-    await expect(page.locator(`${scope} [data-ref-choose]`), '空状态是「选择引用」').toBeVisible()
-
-    expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.5'), '删掉最后一条 = null').toBe(null)
+    // 多引用与「零条」都不存在：一个 ref 恒有一个目标
+    await expect(page.locator(`${scope} [data-ref-add]`), '没有添加引用').toHaveCount(0)
+    await expect(page.locator(`${scope} [data-ref-count]`), '没有多引用计数').toHaveCount(0)
+    await expect(page.locator(`${scope} [data-ref-row-remove]`), '没有清空引用').toHaveCount(0)
+    await expect(page.locator(`${scope} [data-ref-min], ${scope} [data-ref-max]`), '没有上下限').toHaveCount(
+      0,
+    )
+    // 有目标时「更换引用」仍在（换目标是唯一的值编辑动作）
+    await expect(page.locator(`${scope} [data-ref-choose]`), '换目标的入口要在').toHaveCount(1)
   })
 
-  test('空状态点选择引用：只列筛选后的 item（银币不在）、选中写 id；没有「空手」', async ({ page }) => {
+  test('换目标：选择器只列满足筛选、且没被选中的 item；选中写回 id', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const scope = initialRow('2.8')
-    await page.locator(`${scope} [data-ref-choose]`).click()
 
+    await page.locator(`${scope} [data-ref-choose]`).click()
     await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    expect(await candidateIds(page), '筛选 2.4.3 = 是：只有短剑 / 斗篷').toEqual([ID.sword, ID.cloak])
+    expect(await candidateIds(page), '筛选 2.4.3 = 是：斗篷已被选中，只剩短剑').toEqual([ID.sword])
     const pickerText = await page.locator('[data-ref-picker]').innerText()
     expect(pickerText, '银币（可手持 = 否）不出现').not.toContain('银币')
-    expect(pickerText, '候选要显示投影字段').toContain('短剑')
+    expect(pickerText, '已选中的斗篷不再列').not.toContain('斗篷')
 
-    await page.locator(`[data-ref-candidate="${ID.cloak}"]`).click()
+    await page.locator(`[data-ref-candidate="${ID.sword}"]`).click()
     await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
-    await expect(page.locator(`${scope} [data-ref-row]`)).toContainText('斗篷')
+    await expect(page.locator(`${scope} [data-ref-row]`)).toContainText('短剑')
 
     const middle = await page.locator('[data-col="middle"]').innerText()
     expect(middle, '不发明「空手 / 未持有」这类名字').not.toMatch(/空手|未持有/)
 
     expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.8'), '选中后直接写 id').toBe(ID.cloak)
+    expect(await initialOf(page, '2.8'), '选中后直接写 id').toBe(ID.sword)
   })
 
-  test('min 改 1 而值还是空：行内红字、保存被拦并点名 2.8', async ({ page }) => {
-    await openCard(page)
-    await select(page, '2.8')
-    await page.locator('[data-ref-min]').fill('1')
-    await select(page, '2')
-
-    const scope = initialRow('2.8')
-    await expectSaveBlocked(page, '2.8')
-    await expect(page.locator(`${scope} [data-ref-error]`), '空值 + min=1 要行内报错').toBeVisible()
-    expect(await initialOf(page, '2.8'), '校验失败不许写盘').toBe(null)
-    expect((await elementOf(page, '2.8')).min, '校验失败不许写盘（定义也不动）').toBe(0)
-  })
-})
-
-test.describe('多引用（max > 1，§6.3）', () => {
-  test('添加引用：追加一行、不产生空行；已选中的不可再选；无筛选时列全部', async ({ page }) => {
+  test('多个引用 = 数组装单引用：2.7 两条 item 各一条引用；删掉一条 item 就少一条引用', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
-    const scope = initialRow('2.6')
-    await expect(page.locator(`${scope} [data-ref-row]`), '2.6 初始值一条').toHaveCount(1)
-    await expect(page.locator(`${scope} [data-ref-count]`)).toHaveText(/^\s*1\s*\/\s*3\s*$/)
+    const chain = '[data-array="2.7"]'
 
-    await page.locator(`${scope} [data-ref-add]`).click()
-    await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    expect(await candidateIds(page), '无筛选：剩下两条都能选（已选中的置灰 / 隐藏）').toEqual([
-      ID.sword,
-      ID.coin,
-    ])
-    await expect(
-      page.locator(`[data-ref-candidate="${ID.cloak}"]:not([disabled])`),
-      '已选中的 item 不许再选',
-    ).toHaveCount(0)
+    await expect(page.locator(`${chain} [data-array-item]`), '2.7 两条 item').toHaveCount(2)
+    await expect(page.locator(`${chain} [data-ref-row]`), '每条 item 恰好一条引用').toHaveCount(2)
+    // 数组里的引用不给「增 / 删 / 计数」——它们归 item 自己的增删
+    await expect(page.locator(`${chain} [data-ref-add]`)).toHaveCount(0)
+    await expect(page.locator(`${chain} [data-ref-count]`)).toHaveCount(0)
 
-    await page.locator(`[data-ref-candidate="${ID.sword}"]`).click()
-    await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(2)
-    const texts = await page
-      .locator(`${scope} [data-ref-row]`)
-      .evaluateAll((rows) => rows.map((item) => item.innerText.trim()))
-    expect(
-      texts.every((text) => text !== ''),
-      '不许出现空行',
-    ).toBe(true)
-    expect(texts[0]).toContain('短剑')
-    expect(texts[1]).toContain('斗篷')
-
+    // 删掉第 2 条 item ⇒ 引用少一条；这不是「清空引用」，是删 item
+    await page.locator(`${chain} [data-array-item][data-array-index="2"] [data-array-remove]`).click()
+    await expect(page.locator(`${chain} [data-array-item]`)).toHaveCount(1)
+    await expect(page.locator(`${chain} [data-ref-row]`)).toHaveCount(1)
     expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.6'), '按 id_N 自然序归一（不保留勾选顺序）').toEqual([ID.sword, ID.cloak])
+    expect(await initialOf(page, '2.7'), '剩一条 item、一个目标').toEqual([{ id: 'id_1', '2.7.1': ID.sword }])
   })
 
-  test('到达 max 时添加禁用；行 × 删到最后一条 → null', async ({ page }) => {
-    await openCard(page)
-    await select(page, '2')
-    const scope = initialRow('2.6')
-
-    for (const id of [ID.sword, ID.coin]) await pick(page, `${scope} [data-ref-add]`, id)
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(3)
-    await expect(page.locator(`${scope} [data-ref-count]`)).toHaveText(/^\s*3\s*\/\s*3\s*$/)
-    await expect(page.locator(`${scope} [data-ref-add]`), '到 max 就停').toBeDisabled()
-
-    // 删中间那条：剩下的顺序是 短剑 / 银币（自然序）
-    await page.locator(`${scope} [data-ref-row="2"] [data-ref-row-remove]`).click()
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(2)
-    const texts = await page
-      .locator(`${scope} [data-ref-row]`)
-      .evaluateAll((rows) => rows.map((item) => item.innerText))
-    expect(texts[0]).toContain('短剑')
-    expect(texts[1]).toContain('银币')
-
-    // 删空
-    await page.locator(`${scope} [data-ref-row="1"] [data-ref-row-remove]`).click()
-    await page.locator(`${scope} [data-ref-row="1"] [data-ref-row-remove]`).click()
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(0)
-    await expect(page.locator(`${scope} [data-ref-add]`), '删空之后又能加').toBeEnabled()
-
-    expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.6'), '零条 = null').toBe(null)
-  })
-
-  test('低于 min：行内红字 + 保存被拦、点名 2.7', async ({ page }) => {
-    await openCard(page)
-    await select(page, '2')
-    const scope = initialRow('2.7')
-    await expect(page.locator(`${scope} [data-ref-row]`), '2.7 初始值两条（min = 2）').toHaveCount(2)
-
-    await page.locator(`${scope} [data-ref-row="1"] [data-ref-row-remove]`).click()
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(1)
-    await expectSaveBlocked(page, '2.7')
-    await expect(page.locator(`${scope} [data-ref-error]`), '少于 min 要行内红字').toBeVisible()
-  })
-})
-
-test.describe('候选为空（§6.3 最后两条）', () => {
-  test('源数组为空：选择器没有候选；min = 0 存 null', async ({ page }) => {
+  test('候选为空（唯一一条已经被选走）：选择器没有候选，并给一句人话', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const scope = initialRow('2.11')
+
+    await expect(page.locator(`${scope} [data-ref-empty]`), '没有候选时要给一句人话').toBeVisible()
     await page.locator(`${scope} [data-ref-choose]`).click()
-    await expect(page.locator('[data-ref-candidate]'), '源数组 2.10 是空的').toHaveCount(0)
+    await expect(page.locator('[data-ref-candidate]'), '源容器 2.10 只剩已被选走的那一条').toHaveCount(0)
     await expect(page.locator('[data-ref-picker-close]'), '选择器要能关掉').toBeVisible()
     await page.locator('[data-ref-picker-close]').click()
     await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
 
     expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.11')).toBe(null)
-  })
-
-  test('筛选后无候选 + min > 0：保存被拦并提示至少需要几个', async ({ page }) => {
-    await openCard(page)
-    await select(page, '2.8')
-    await page.locator('[data-ref-min]').fill('1')
-    await page.locator('[data-ref-filter-field]').selectOption('2.4.2')
-    await page.locator('[data-ref-filter-value]').fill('999')
-    await select(page, '2')
-
-    const scope = initialRow('2.8')
-    await page.locator(`${scope} [data-ref-choose]`).click()
-    await expect(page.locator('[data-ref-candidate]'), '没有数量 = 999 的 item').toHaveCount(0)
-    await page.locator('[data-ref-picker-close]').click()
-
-    await expectSaveBlocked(page, '2.8')
-    await expect(page.locator('[data-save-errors]'), '要提示「没有可选 item / 至少 N 个」').toContainText(
-      /没有可选|至少/,
-    )
+    expect(await initialOf(page, '2.11'), '没换目标 ⇒ 值不动').toBe('id_1')
   })
 })
 
-test.describe('存档编辑器：当前值（§6.4）', () => {
-  test('当前值用当前数组现算；同一套行构建器；写 save.tree 不动卡快照', async ({ page }) => {
+test.describe('存档编辑器：当前值（R1）', () => {
+  test('当前值用当前数组现算；换目标写 save.tree、卡快照一个字不动', async ({ page }) => {
     await openSave(page)
     await select(page, '2')
-    const scope = currentRow('2.6')
+    const scope = currentRow('2.5')
 
-    await expect(page.locator(`${scope} [data-ref-add]`), '当前值也是行构建器').toBeVisible()
-    await expect(page.locator(`${scope} [data-ref-count]`)).toHaveText(/^\s*0\s*\/\s*3\s*$/)
-
-    await page.locator(`${scope} [data-ref-add]`).click()
+    await expect(page.locator(`${scope} [data-ref-row]`)).toContainText('短剑')
+    await page.locator(`${scope} [data-ref-choose]`).click()
     await expect(page.locator('[data-ref-picker]')).toBeVisible()
-    expect(await candidateIds(page), '候选来自当前数组（长弓在、斗篷不在）').toEqual([
-      ID.sword,
+    expect(await candidateIds(page), '候选来自当前数组且过筛选（长弓在；斗篷不在、银币不可手持）').toEqual([
       ID.bow,
-      ID.coin,
     ])
     expect(await page.locator('[data-ref-picker]').innerText(), '卡快照里的斗篷不该出现').not.toContain(
       '斗篷',
@@ -288,17 +182,15 @@ test.describe('存档编辑器：当前值（§6.4）', () => {
 
     await page.locator(`[data-ref-candidate="${ID.bow}"]`).click()
     await expect(page.locator('[data-ref-picker]')).toHaveCount(0)
-    await expect(page.locator(`${scope} [data-ref-row]`)).toHaveCount(1)
     await expect(page.locator(`${scope} [data-ref-row]`)).toContainText('长弓')
 
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
+    expect(await save(page)).toBe(0)
     const saved = (await readStorage(page, KEYS.saves))[0]
-    expect(saved.tree['2.6'], '当前值落到 save.tree').toEqual([ID.bow])
+    expect(saved.tree['2.5'], '当前值落到 save.tree').toBe(ID.bow)
     expect(
-      saved.cardSnapshot.state.find((item) => item.code === '2').initial['2.6'],
+      saved.cardSnapshot.state.find((item) => item.code === '2').initial['2.5'],
       '卡快照的初始值一个字不动',
-    ).toEqual([ID.cloak])
+    ).toBe(ID.sword)
   })
 
   test('选中非根 ref：没有当前值块（规则不变）', async ({ page }) => {
@@ -309,15 +201,14 @@ test.describe('存档编辑器：当前值（§6.4）', () => {
       page.locator('[data-current-tree], [data-current-value], [data-current-array]'),
       '非根元素不许有自己的当前值块',
     ).toHaveCount(0)
-    await expect(
-      page.locator('[data-ref-row], [data-ref-choose], [data-ref-add], [data-ref-error]'),
-      '没有当前值块就没有值编辑器',
-    ).toHaveCount(0)
+    await expect(page.locator('[data-ref-row], [data-ref-choose]'), '没有当前值块就没有值编辑器').toHaveCount(
+      0,
+    )
     await expect(page.locator('[data-ref-source]'), '定义字段照常显示').toHaveCount(1)
   })
 })
 
-test.describe('筛选与保存校验（§8.2 / §8.3）', () => {
+test.describe('筛选与保存校验（R1.4 / R2.7）', () => {
   test('筛选 = 是：把已选 item 的可手持改成否 ⇒ 保存被拦、点名 2.5', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
@@ -331,65 +222,52 @@ test.describe('筛选与保存校验（§8.2 / §8.3）', () => {
     expect(items[0]['2.4.3'], '校验失败不许写盘').toBe('是')
   })
 
-  test('删除被引用 item（删完仍合法）：必须显式确认，确认后清成 null', async ({ page }) => {
+  test('删除被引用的源 item：删除那一刻整笔拒绝、点名 2.5，item 一个都不许少', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     await page.locator(`${bag} [data-array-item][data-array-index="1"] [data-array-remove]`).click()
 
-    await expect(page.locator('[data-confirm]'), '级联清引用要显式确认').toBeVisible()
-    await expect(page.locator('[data-confirm]'), '确认文案要说清有引用被清').toContainText('引用')
-    await page.locator('[data-confirm-ok]').click()
-
-    await expect(page.locator(`${bag} [data-array-item]`)).toHaveCount(2)
-    await expect(page.locator(`${initialRow('2.5')} [data-ref-row]`), '2.5 被清空').toHaveCount(0)
-    expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.5')).toBe(null)
-  })
-
-  test('删除被引用 item（会低于 min）：整笔拒绝并点名 2.7', async ({ page }) => {
-    await openCard(page)
-    await select(page, '2')
-    await page.locator(`${bag} [data-array-item][data-array-index="3"] [data-array-remove]`).click()
-
-    await expect(page.locator('[data-delete-error]'), '拒绝删除要说出原因').toBeVisible()
-    await expect(page.locator('[data-delete-error]')).toContainText('2.7')
-    if ((await page.locator('[data-confirm]').count()) > 0) {
-      await page.locator('[data-confirm-cancel]').click()
-    }
+    // 一个 ref 恰好一个目标 ⇒ 没有「级联清引用」那条路，只能先改引用
+    await expect(page.locator('[data-confirm]'), '没有级联确认这条路').toHaveCount(0)
+    const blocked = page.locator('[data-delete-error]')
+    await expect(blocked, '拒绝删除要说出原因').toBeVisible()
+    await expect(blocked, '拒绝要点名引用它的 2.5').toContainText('2.5')
+    await expect(blocked, 'One-target refs no longer have a minimum count').not.toContainText(
+      /低于最少数量|最少数量|min|max/i,
+    )
     await expect(page.locator(`${bag} [data-array-item]`), '拒绝后 item 一个都不许少').toHaveCount(3)
     expect(await save(page)).toBe(0)
-    expect(await initialOf(page, '2.7'), '引用值也没动').toEqual([ID.cloak, ID.coin])
+    expect(await initialOf(page, '2.5'), '引用值也没动').toBe(ID.sword)
   })
 })
 
-test.describe('ref 带子元素（§4.3 / 验收 #22）', () => {
-  test('自身值住 <code>.0；自身为 null 时子元素不展示；选中后子元素出现', async ({ page }) => {
+test.describe('ref 带子元素（§5.2）', () => {
+  test('自身值住 <code>.0；两个子元素是同一张扁平表里的兄弟行；换目标不动子元素', async ({ page }) => {
     await openCard(page)
     await select(page, '2')
     const own = initialRow('2.9.0')
-    await expect(page.locator(`${own} [data-ref-choose]`), 'ref 自身值在 2.9.0').toBeVisible()
-    await expect(page.locator(initialRow('2.9.1')), '自身为 null 时子元素不展示').toHaveCount(0)
-    await expect(page.locator(initialRow('2.9.2'))).toHaveCount(0)
-    await expect(page.locator(`${own} [data-ref-add]`), 'max=1：子元素不改变单值形状').toHaveCount(0)
+
+    await expect(page.locator(`${own} [data-ref-row]`), 'ref 自身值在 2.9.0').toContainText('短剑')
+    await expect(page.locator(initialRow('2.9.1')), '子元素行在').toHaveCount(1)
+    await expect(page.locator(initialRow('2.9.2'))).toHaveCount(1)
+    await expect(page.locator(`${own} [data-ref-add]`), '子元素不改变单值形状').toHaveCount(0)
 
     await page.locator(`${own} [data-ref-choose]`).click()
-    expect(await candidateIds(page), '筛选照旧（银币不在）').toEqual([ID.sword, ID.cloak])
+    expect(await candidateIds(page), '筛选照旧（银币不在；斗篷可选）').toEqual([ID.cloak])
     await page.locator(`[data-ref-candidate="${ID.cloak}"]`).click()
     await expect(page.locator(`${own} [data-ref-row]`)).toContainText('斗篷')
-    await expect(page.locator(initialRow('2.9.1')), '有目标之后子元素才出现').toBeVisible()
-    await expect(page.locator(initialRow('2.9.2'))).toBeVisible()
+    await expect(page.locator(initialRow('2.9.1')), '换目标不动子元素').toBeVisible()
 
     expect(await save(page)).toBe(0)
     const table = await initialTable(page)
-    // 带子元素的 ref 在初始值表里是**扁平**的（`2.9.0` 自身值 + `2.9.1` / `2.9.2` 子元素）：
-    // 值路径口径就是完整 code，钉「自身值落在 `.0` 上」。
+    // 带子元素的 ref 在初始值表里是**扁平**的（`2.9.0` 自身值 + `2.9.1` / `2.9.2` 子元素）
     expect(table['2.9.0'], 'ref 自身值要落在 2.9.0').toBe(ID.cloak)
-    expect(table['2.9.1'], '子元素仍然是子元素，不会被清掉').toBe('')
+    expect(table['2.9.1'], '子元素仍然是子元素，不会被清掉').toBe('双手')
     expect(table['2.9.2']).toBe('')
   })
 })
 
-test.describe('没有预览、没有业务化空态（§6.1）', () => {
+test.describe('没有预览、没有业务化空态（§5.3）', () => {
   test('卡编辑器里没有预览面板，也没有「空手 / 未持有」字样', async ({ page }) => {
     await openCard(page)
     await select(page, '2')

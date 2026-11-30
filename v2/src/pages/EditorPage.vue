@@ -50,8 +50,8 @@ import type { AppError } from '../core/errors'
 import { validateCard, validateSave } from '../core/schema'
 import {
   addChild,
-  arrayDiscardedCount,
   cardIssues,
+  conversionWarningsOf,
   refChangeIssues,
   removeNode,
   saveTreeIssues,
@@ -100,16 +100,13 @@ const { visible: savedOk, flash: flashSaved } = useFlashMessage()
 const dirty = ref(false)
 
 /**
- * 等着确认的那件事：删元素 / 删提示词 / 换时间模式 / 换类型（数组丢 item 或换成引用）/
- * 删被引用 item 的级联清引用 / 带着改动离开。
+ * 等着确认的那件事：删元素 / 删提示词 / 换时间模式 / 换类型（有一份损失清单时）/ 带着改动离开。
  */
 const pending = ref<
   | { kind: 'state'; code: string }
   | { kind: 'prompt'; id: string }
   | { kind: 'mode'; mode: TimeMode; select: HTMLSelectElement }
-  | { kind: 'convert'; code: string; type: StateType; select: HTMLSelectElement; discarded: number }
-  | { kind: 'ref'; code: string; type: StateType; select: HTMLSelectElement }
-  | { kind: 'cascade'; message: string; run: () => void }
+  | { kind: 'convert'; code: string; type: StateType; select: HTMLSelectElement; warnings: string[] }
   | { kind: 'back' }
   | null
 >(null)
@@ -155,16 +152,14 @@ const middleTitle = computed(() => {
   return t('editor.editTitleEmpty')
 })
 
-/** 确认层的文案与确认按钮：删除说「删除」，换模式 / 换类型 / 清引用 / 离开说「确定」/「离开」 */
+/** 确认层的文案与确认按钮：删除说「删除」，换模式 / 换类型 / 离开说「确定」/「离开」 */
 const pendingMessage = computed(() => {
   if (pending.value?.kind === 'state') return t('editor.deleteStateConfirm')
   if (pending.value?.kind === 'prompt') return t('editor.deletePromptConfirm')
   if (pending.value?.kind === 'mode') return t('editor.timeModeConfirm')
   if (pending.value?.kind === 'convert') {
-    return t('editor.arrayConvertConfirm', { count: pending.value.discarded })
+    return t('editor.convertConfirm', { items: pending.value.warnings.join(t('prompt.fieldSeparator')) })
   }
-  if (pending.value?.kind === 'ref') return t('editor.refConvertConfirm', { code: pending.value.code })
-  if (pending.value?.kind === 'cascade') return pending.value.message
   return t('editor.leaveConfirm')
 })
 const pendingConfirmLabel = computed(() =>
@@ -420,26 +415,17 @@ function removeState(code: string): void {
  * `setElementType` 抛 `E_VALIDATION`。所以这里必须接住 —— 不接就是一次静默的空转（下拉停在新选项上、
  * 草稿没变、一个字都不说）。接住之后：错误进页内 `[data-error]`，下拉拨回这个元素真实的类型。
  *
- * **数组换成任何别的类型都会丢 item**（只留第一个）：多于一项目时先弹确认
- * （`editor.arrayConvertConfirm`），取消 ⇒ 草稿一个字不动、下拉拨回去；确定 ⇒ 走同一条 `setElementType`。
- *
- * **引用（ref）的换入换出都要先弹确认**（引用契约 §九「弹窗警告」）：它会清空这个元素**及子元素**的
- * 初始值、丢弃旧类型专属配置，且不把旧值转换成新值。
+ * **有损失时先弹确认**（组长定稿 §6）：清单由 `statetree.conversionWarningsOf` 给（清空的值、
+ * 丢弃的记录数、待选引用数都在里面），取消 ⇒ 草稿一个字不动、下拉拨回去；确定 ⇒ 走 `applyRetype`。
+ * 无损转换（清单为空）不弹。
  */
 function retypeElement(code: string, type: StateType, select: HTMLSelectElement): void {
   const current = card.value
   if (!current) return
-  const element = current.state.find((item) => item.code === code)
-  if (type === 'ref' || element?.type === 'ref') {
-    pending.value = { kind: 'ref', code, type, select }
+  const warnings = conversionWarningsOf(current, code, type)
+  if (warnings.length > 0) {
+    pending.value = { kind: 'convert', code, type, select, warnings }
     return
-  }
-  if (element?.type === 'array' && type !== 'array') {
-    const discarded = arrayDiscardedCount(current, code)
-    if (discarded > 0) {
-      pending.value = { kind: 'convert', code, type, select, discarded }
-      return
-    }
   }
   applyRetype(code, type, select)
 }
@@ -485,7 +471,7 @@ function cancelPending(): void {
   const target = pending.value
   pending.value = null
   if (target?.kind === 'mode') target.select.value = card.value?.state[0]?.timeMode ?? ''
-  if (target?.kind === 'convert' || target?.kind === 'ref') {
+  if (target?.kind === 'convert') {
     target.select.value = card.value?.state.find((item) => item.code === target.code)?.type ?? ''
   }
 }
@@ -525,7 +511,7 @@ function removePrompt(id: string): void {
   if (selectedPromptId.value === id) selectedPromptId.value = null
 }
 
-/** 确认层的「确定」：删元素 / 删提示词 / 换时间模式 / 换类型 / 清引用 / 带着改动离开 */
+/** 确认层的「确定」：删元素 / 删提示词 / 换时间模式 / 换类型 / 带着改动离开 */
 function confirmPending(): void {
   const target = pending.value
   pending.value = null
@@ -533,9 +519,7 @@ function confirmPending(): void {
   if (target.kind === 'state') removeState(target.code)
   else if (target.kind === 'prompt') removePrompt(target.id)
   else if (target.kind === 'mode') updateCard((current) => setTimeMode(current, target.mode))
-  else if (target.kind === 'convert' || target.kind === 'ref')
-    applyRetype(target.code, target.type, target.select)
-  else if (target.kind === 'cascade') target.run()
+  else if (target.kind === 'convert') applyRetype(target.code, target.type, target.select)
   else location.hash = routeHash({ name: 'home' })
 }
 
@@ -661,7 +645,6 @@ function goBack(): void {
             @initial="setInitialValue"
             @current="setCurrentValue"
             @time-mode="requestTimeMode"
-            @cascade="(message, run) => (pending = { kind: 'cascade', message, run })"
           />
           <PromptForm
             v-else-if="selectedPrompt"

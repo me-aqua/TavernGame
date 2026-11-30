@@ -1,15 +1,16 @@
 /**
- * 阶段 4 · **数组 item 里的引用字段**（`2.6.1 来源`，引用契约 §4.3 / §6 / 验收 #20 / #21）。
+ * 阶段 5 · **数组 item 里的引用字段**（`2.6.1 来源`；全量契约 §5.2 / §5.3）。
  *
  * 这是评审 F7 点名的缺口：实现有（`ArrayValue.vue` 把 ref 字段的值格子换成 `RefValueEditor`），
  * 但常驻判据一条都没有——临时探针验完就删了。这里把它转正，钉住界面上点得到的那几件事：
  *
  *   · item 里的 ref 值渲染成**投影字段**（`1.4` 的「微醺」），不是裸 id；
- *   · `×` 清空 ⇒ 零条 = `null`（`min = 1` 的行内红字同时出现）；
- *   · 「选择引用」的选择器只列**本引用源**（`1.4`）的 item（微醺 / 潮湿 / 受伤），不是 `2.4` 背包；
- *   · 选一条 ⇒ 写回这一格（`2.6.1`），item 的隐藏 `id` 一个字不动，保存 0 错。
+ *   · **一个 ref 恰好一个目标**：item 里那一格没有「添加 / 计数 / 清空」——
+ *     `[data-ref-add]` / `[data-ref-count]` / `[data-ref-row-remove]` 一条都不许出现；
+ *   · 「更换引用」的选择器只列**本引用源**（`1.4`）的 item（微醺 / 潮湿 / 受伤），不是 `2.4` 背包；
+ *   · 换一条 ⇒ 写回这一格（`2.6.1`），item 的隐藏 `id` 一个字不动，保存 0 错。
  *
- * 用内置示例卡（`2.6 当前状态` 的第 1 条，`2.6.1 来源` 引用 `1.4`，`1..1`）——
+ * 用内置示例卡（`2.6 当前状态` 的第 1 条，`2.6.1 来源` 引用 `1.4`）——
  * 它正是验收 #20 / #21 说的那个形状，不另造一份夹具。
  *
  * 判据只用 `data-*` 钩子；界面文案不在这里钉（字段中文名来自卡数据）。
@@ -44,7 +45,7 @@ async function save(page) {
   return page.locator('[data-save-error]').count()
 }
 
-test('item 里的 ref（2.6.1 来源）：投影成一页、× 回 null、选择器只列 1.4、选中写回且 item id 不动', async ({
+test('item 里的 ref（2.6.1 来源）：投影成一页、恰好一个目标、选择器只列 1.4、换目标写回且 item id 不动', async ({
   page,
 }) => {
   await openSampleEditor(page)
@@ -57,23 +58,26 @@ test('item 里的 ref（2.6.1 来源）：投影成一页、× 回 null、选择
   expect(rowText, 'item 里的 ref 也要显示投影字段').toContain('微醺')
   expect(rowText, '不许显示裸 id').not.toContain('id_1')
 
-  // ② × 清空：零条 = null，min=1 的行内红字同时出现
-  await page.locator(`${scope} [data-ref-row-remove]`).click()
-  await expect(page.locator(`${scope} [data-ref-row]`), '× 之后零条').toHaveCount(0)
-  await expect(page.locator(`${scope} [data-ref-choose]`), '空状态是「选择引用」').toBeVisible()
-  await expect(page.locator(`${scope} [data-ref-error]`), 'min=1 的零条要行内报错').toBeVisible()
+  // ② 一个 ref 恰好一个目标：item 里那一格也没有多引用控件，也没有「清空」
+  await expect(page.locator(`${scope} [data-ref-add]`), '没有多引用添加').toHaveCount(0)
+  await expect(page.locator(`${scope} [data-ref-count]`), '没有多引用计数').toHaveCount(0)
+  await expect(page.locator(`${scope} [data-ref-row-remove]`), '没有清空（恰好一个目标）').toHaveCount(0)
+  await expect(
+    page.locator(`${scope} [data-ref-min], ${scope} [data-ref-max]`),
+    '没有 min / max',
+  ).toHaveCount(0)
 
-  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿 / 受伤），不是 2.4 背包
+  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿 / 受伤），不是 2.4 背包；当前目标不列（换目标用）
   await page.locator(`${scope} [data-ref-choose]`).click()
   await expect(page.locator('[data-ref-picker]')).toBeVisible()
   const ids = await page
     .locator('[data-ref-candidate]:not([disabled])')
     .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-ref-candidate')))
-  expect(ids, '候选来自 1.4（三条，按源数组顺序：微醺 / 潮湿 / 受伤）').toEqual(['id_1', 'id_2', 'id_3'])
+  expect(ids, '候选来自 1.4（另外两条：潮湿 / 受伤）').toEqual(['id_2', 'id_3'])
   const pickerText = await page.locator('[data-ref-picker]').innerText()
-  expect(pickerText, '候选显示 1.4 的投影字段').toContain('微醺')
-  expect(pickerText, '另一条也在').toContain('潮湿')
+  expect(pickerText, '候选显示 1.4 的投影字段').toContain('潮湿')
   expect(pickerText, '第三条也在').toContain('受伤')
+  expect(pickerText, '已选中的微醺不再列').not.toContain('微醺')
   expect(pickerText, '不许把 2.4 背包的物品列进来').not.toContain('短剑')
 
   // ④ 选一条 ⇒ 写回这一格

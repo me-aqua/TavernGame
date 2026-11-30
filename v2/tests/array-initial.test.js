@@ -46,13 +46,13 @@ function itemsOf(card) {
 }
 
 describe('数组 · 新 item 的默认值（§1.3）', () => {
-  it('text ⇒ ""；integer ⇒ 0；嵌套 object / array 递归', async () => {
+  it('text ⇒ ""；integer ⇒ 0；有孩子的文本 / array 递归', async () => {
     const arrayItemOf = await fn('arrayItemOf')
     expect(arrayItemOf(holdCard().state, '2.4')).toEqual({ id: 'id_1', '2.4.1': '', '2.4.2': 0 })
     expect(arrayItemOf(nestedCard().state, '2.4')).toEqual({
       id: 'id_1',
       '2.4.1': '',
-      '2.4.2': { '2.4.2.1': '普通', '2.4.2.2': [] },
+      '2.4.2': { '2.4.2.0': '', '2.4.2.1': '普通', '2.4.2.2': [] },
     })
     expect(arrayItemOf(nestedCard().state, '2.4.2.2')).toEqual({
       id: 'id_1',
@@ -138,7 +138,7 @@ describe('数组 · 加字段：默认值补进所有现存 item（§四）', ()
     expect(cardIssues(changed), '加完字段应当仍然合法').toEqual([])
   })
 
-  it('给嵌套 object 字段（2.4.2）加孩子：每个 item 的嵌套对象都补默认值', async () => {
+  it('给嵌套「有孩子的文本」字段（2.4.2）加孩子：每个 item 的嵌套值都补默认值', async () => {
     const addChild = await fn('addChild')
     const cardIssues = await fn('cardIssues')
     const changed = addChild(nestedCard(), '2.4.2')
@@ -213,45 +213,43 @@ describe('数组 · 删字段：所有 item 的键一起摘掉 / 改名（§四�
     expect(cardIssues(changed)).toEqual([])
   })
 
-  it('删嵌套 object 字段里的第一个孩子：内层键重排、值跟着搬', async () => {
+  it('删有孩子的文本字段里的第一个孩子：内层键重排、值跟着搬', async () => {
     const removeNode = await fn('removeNode')
     const cardIssues = await fn('cardIssues')
     const changed = removeNode(nestedCard(), '2.4.2.1')
     const nested = itemsOf(changed)[0]['2.4.2']
-    expect(Object.keys(nested)).toEqual(['2.4.2.1'])
+    expect(Object.keys(nested)).toEqual(['2.4.2.0', '2.4.2.1'])
     expect(nested['2.4.2.1']).toEqual([{ id: 'id_1', '2.4.2.1.1': '锋锐', '2.4.2.1.2': 2 }])
     expect(cardIssues(changed)).toEqual([])
   })
 })
 
 describe('数组 · 换类型', () => {
-  it('text 字段换成 array：item 里那格清成 []；补一个字段后卡重新合法', async () => {
+  it('text 字段换成 array：自动长出首字段 `.1`，值 = 一项；加孩子后成为第二字段', async () => {
     const setElementType = await fn('setElementType')
     const addChild = await fn('addChild')
     const cardIssues = await fn('cardIssues')
     const converted = setElementType(holdCard(), '2.4.1', 'array')
-    expect(itemsOf(converted)[0]['2.4.1']).toEqual([])
-    expect(cardIssues(converted).length, '没有字段的数组是坏卡').toBeGreaterThan(0)
+    expect(itemsOf(converted)[0]['2.4.1']).toEqual([{ id: 'id_1', '2.4.1.1': '短剑' }])
+    expect(cardIssues(converted)).toEqual([])
 
     const withField = addChild(converted, '2.4.1')
-    expect(withField.state.find((item) => item.code === '2.4.1.1')).toMatchObject({ type: 'text' })
+    expect(withField.state.find((item) => item.code === '2.4.1.2')).toMatchObject({ type: 'text' })
     expect(itemsOf(withField)).toEqual([
-      { id: 'id_1', '2.4.1': [], '2.4.2': 1 },
-      { id: 'id_2', '2.4.1': [], '2.4.2': 1 },
-      { id: 'id_3', '2.4.1': [], '2.4.2': 3 },
+      { id: 'id_1', '2.4.1': [{ id: 'id_1', '2.4.1.1': '短剑', '2.4.1.2': '' }], '2.4.2': 1 },
+      { id: 'id_2', '2.4.1': [{ id: 'id_1', '2.4.1.1': '斗篷', '2.4.1.2': '' }], '2.4.2': 1 },
+      { id: 'id_3', '2.4.1': [{ id: 'id_1', '2.4.1.1': '银币', '2.4.1.2': '' }], '2.4.2': 3 },
     ])
     expect(cardIssues(withField)).toEqual([])
   })
 
-  it('从数组换成 object / time：E_VALIDATION，草稿（原卡）一个字不动', async () => {
+  it('从数组换成 time：E_VALIDATION，草稿（原卡）一个字不动', async () => {
     const setElementType = await fn('setElementType')
-    for (const type of ['object', 'time']) {
-      const card = holdCard()
-      const error = errorOf(() => setElementType(card, '2.4', type))
-      expect(error, `array → ${type} 应当被拒`).not.toBeNull()
-      expect(error.code).toBe('E_VALIDATION')
-      expect(error.message).toMatch(CJK)
-      expect(itemsOf(card)).toEqual(holdItems())
-    }
+    const card = holdCard()
+    const error = errorOf(() => setElementType(card, '2.4', 'time'))
+    expect(error, 'array → time 应当被拒').not.toBeNull()
+    expect(error.code).toBe('E_VALIDATION')
+    expect(error.message).toMatch(CJK)
+    expect(itemsOf(card)).toEqual(holdItems())
   })
 })

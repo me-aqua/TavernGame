@@ -111,7 +111,7 @@ describe('数组 · 状态段（§五）', () => {
     expect(payloadOf(arrayLine(lines))).toBe('[]')
   })
 
-  it('嵌套 object / array 字段递归：中文键层层嵌套，没有 code 键', async () => {
+  it('嵌套文本 / array 字段递归：中文键层层嵌套，没有 code 键', async () => {
     const card = nestedCard()
     const prompt = await promptOf(card, reader({ reads: ['2.4'] }))
     const line = arrayLine(stateLines(prompt))
@@ -120,6 +120,7 @@ describe('数组 · 状态段（§五）', () => {
         id: 'id_1',
         ['物品']: '短剑',
         ['属性']: {
+          ['自身']: '',
           ['品质']: '普通',
           ['附魔']: [{ id: 'id_1', ['名称']: '锋锐', ['强度']: 2 }],
         },

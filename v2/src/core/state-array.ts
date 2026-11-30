@@ -1,9 +1,10 @@
 /**
- * 数组值的搬运：初始值表里的数组值怎么跟着「加字段 / 删字段 / 换类型」走。
+ * 数组值的搬运：初始值表里的「子元素列表」怎么跟着「加字段 / 删字段 / 换类型」走。
  *
- * 数组的 item 是**纯 JSON 结构体**（键 = 字段 code），字段定义住在 `state[]`；所以这里只有两组活：
+ * 两种容器的值都是**纯 JSON 结构体列表**（数组 = item、字典 = entry；键 = 字段 code / `<D>.0`），
+ * 字段定义住在 `state[]`；所以这里只有两组活：
  *   · `structsAt`：按字段定义走一遍值树，找到某一层的每个对象；
- *   · `remapArrayValue`：按一张改名表重建数组值 —— 删字段与同层重排时用（键要跟着元素一起改名）。
+ *   · `remapArrayValue`：按一张改名表重建列表值 —— 删字段与同层重排时用（键要跟着元素一起改名）。
  *
  * 所有函数都返回**新值**，不修改传进来的数组 / 对象（草稿是共享的，改到原卡就是「值悄悄丢了」）。
  */
@@ -21,21 +22,24 @@ export function cloneValue<T>(value: T): T {
 }
 
 /**
- * 一个 code 所属的**最外层数组**（值路径就在它身上）：沿祖先往上找，最后一个 `type: 'array'` 的。
- * 不在数组里（含它自己不是数组）⇒ `undefined`。
+ * 一个 code 所属的**最外层容器**（值路径就在它身上）：沿祖先往上找，最后一个
+ * `type: 'array' | 'dictionary'` 的。不在任何容器里（含它自己不是容器）⇒ `undefined`。
+ *
+ * 名字保留 `arrayRootOf`：数组那条路一直在用它，字典是同一形状的第二位成员。
  */
 export function arrayRootOf(state: StateElement[], code: string): string | undefined {
   let found: string | undefined
   for (let at: string | undefined = code; at !== undefined; at = parentOfCode(at)) {
     const element = state.find((item) => item.code === at)
-    if (element?.type === 'array') found = at
+    if (element?.type === 'array' || element?.type === 'dictionary') found = at
   }
   return found
 }
 
-/** code 这一层的对象：数组容器 ⇒ 它的每个 item；`object` 容器 ⇒ 它自己那一个值 */
+/** code 这一层的对象：数组 / 字典容器 ⇒ 它的每个 item / entry */
 function structsOf(state: StateElement[], code: string, value: unknown): Record<string, unknown>[] {
-  if (elementAt(state, code).type !== 'array') return isRecord(value) ? [value] : []
+  const type = elementAt(state, code).type
+  if (type !== 'array' && type !== 'dictionary') return isRecord(value) ? [value] : []
   return Array.isArray(value) ? value.filter((item) => isRecord(item)) : []
 }
 
@@ -61,8 +65,8 @@ export function structsAt(
 }
 
 /**
- * 给数组子树里的 `parent` 加一个子字段：**每个实例**都补上这个键。
- *   · 父是数组容器 / 数组字段 / 对象字段 ⇒ 它的对象值直接多一个键；
+ * 给容器子树里的 `parent` 加一个子字段：**每个实例**都补上这个键。
+ *   · 父是数组容器 / 字典容器 / 对象字段 ⇒ 它的对象值直接多一个键；
  *   · 父是**标量字段**（自身值 + 可能已有孩子）：
  *     - 已经有孩子（值是 `{<code>.0>: 自己, 孩子: …}`）⇒ 直接补键；
  *     - 还没有孩子（值是裸标量）⇒ 先把裸值包成 `{<code>.0>: 旧值, 新键: 默认}`（与普通节点 `.0` 同一口径）。
@@ -78,7 +82,7 @@ export function addChildValue(
 ): ArrayValue {
   const next = cloneValue(value)
   const parent = elementAt(state, parentCode)
-  if (parent.type === 'array' || parent.type === 'object') {
+  if (parent.type === 'array' || parent.type === 'dictionary') {
     for (const object of structsAt(state, arrayRoot, next, parentCode)) object[childCode] = childValue
     return next
   }
@@ -129,8 +133,7 @@ function remapField(
   mapping: Map<string, string>,
   removed: Set<string>,
 ): ItemValue {
-  if (field.type === 'object') return remapStruct(state, field.code, value, mapping, removed)
-  if (field.type === 'array') {
+  if (field.type === 'array' || field.type === 'dictionary') {
     return Array.isArray(value)
       ? value.map((item) => remapStruct(state, field.code, item, mapping, removed))
       : []

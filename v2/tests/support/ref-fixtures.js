@@ -1,31 +1,28 @@
 /**
- * 阶段 4 · 引用（第 2 关）的共用夹具：**只有卡 / 存档数据与纯函数，没有一行产品代码**。
+ * 引用（阶段 4 起草 · 阶段 5 改造后）的共用夹具：**只有卡 / 存档数据与纯函数，没有一行产品代码**。
  *
- * 形状照 `.team/leader/2026-11-28/阶段4-引用-契约草案.md`（下称「引用契约」）：
+ * 形状照 `.team/leader/2026-11-29/阶段5-字典-全量契约草案.md` §5：
  *   · 数组 item 带**隐藏 id**（`id_1` / `id_2`…）：每个数组各自从 `id_1` 起，数组内唯一；
- *   · `type: 'ref'` 的元素有 `refSource`（必须是数组）/ `refFields`（源 item 的直接子字段）/
- *     可选 `refFilter`（单字段等值）/ `min` / `max`；`max = 1` 是单引用，`max > 1` 是多引用；
- *   · 值层存 id：单引用是 `id | null`，多引用是 `null | 不重复的 id[]`（落盘 / 读取按 id 数字自然序，
- *     顺序不参与语义 —— 2026-11-29 补充契约 §2）；零条统一 `null`；
+ *   · `type: 'ref'` 的元素有 `refSource`（容器 code，任意层级）/ `refFields`（源 item 的直接子字段）/
+ *     可选 `refFilter`（单字段等值）；**没有 `min` / `max`**（ref 恰好一个目标）；
+ *   · 值层只存 id：顶层源是单个 `id_N`；嵌套源是 `{ scope, id }`；**没有 `null`、没有 id 数组**；
+ *     「暂时没有」用外层数组为空表达（多个引用 = 数组，item 里放一个单引用）；
  *   · ref 可以带子元素：有子元素时自身值住 `<code>.0`（`2.5.0`），子元素值住 `<code>.<编号>`。
  *
- * 一张卡 `refCard()`（`2.5` 主手 = 带筛选的 0..1 单引用）：
+ * 一张卡 `refCard()`（`2.5` 主手 = 带筛选的单引用）：
  *
  * ```text
  * 0 时间（time, year-minute）
- * 1 世界（object）              initial: 1.1 / 1.2 / 1.3 / 1.4 / 1.5
+ * 1 世界（text，自身值 + 孩子）  initial: 1.0 / 1.1 / 1.2 / 1.3 / 1.4 / 1.5
  *   1.1 区域（enum）· 1.2 天气（enum）· 1.3 氛围（text）
  *   1.4 增益定义（array）        item: id + 1.4.1 名称 / 1.4.2 描述
  *   1.5 角色（array）            item: id + 1.5.1 角色名 / 1.5.2 派系
- * 2 玩家（object）              initial: 2.1 … 2.7
+ * 2 玩家（text，自身值 + 孩子）  initial: 2.0 / 2.1 … 2.7
  *   2.1 名字（text）· 2.2 体力（integer）· 2.3 状态（enum）
  *   2.4 背包（array）            item: id + 2.4.1 物品 / 2.4.2 数量 / 2.4.3 可手持（是/否）
- *   2.5 主手（ref → 2.4，筛选 2.4.3 = 是，投影 2.4.1，0..1）
- *   2.6 当前增益（array）        item: id + 2.6.1 来源（ref → 1.4，1..1）/ 2.6.2 严重程度（enum）
- *   2.7 副手（ref → 2.4，无筛选，投影 2.4.1，0..1）—— 第二个直接引用者
- * 3 编组（object）              initial: 3.1 / 3.2
- *   3.1 名称（text）
- *   3.2 队伍（ref → 1.5，投影 1.5.1，2..4）—— 多引用
+ *   2.5 主手（ref → 2.4，筛选 2.4.3 = 是，投影 2.4.1，恰好一个目标）
+ *   2.6 当前增益（array）        item: id + 2.6.1 来源（ref → 1.4，恰好一个目标）/ 2.6.2 严重程度（enum）
+ *   2.7 副手（ref → 2.4，无筛选，投影 2.4.1）—— 第二个直接引用者
  * ```
  *
  * 两个派生卡：
@@ -34,10 +31,10 @@
  *   · `nestedBagCard()` —— `2.4` 里多一个**嵌套数组字段** `2.4.4 内袋`，另有 `2.8 内袋主手`
  *     引用它 —— **这张卡现在按契约是坏的**（2026-11-28 收敛：嵌套数组不能当引用源）；
  *     留着专门给「嵌套源必须被拒」那条判据用；
- *   · `deepObjectArrayCard()` —— 数组藏在**两层对象**里（`1.6 柜子` → `1.6.1 抽屉`），
+ *   · `deepObjectArrayCard()` —— 数组藏在**两层结构**里（`1.6 柜子` → `1.6.1 抽屉`），
  *     由 `2.8 抽屉主手` 引用 —— 非顶层但**不在数组里**的数组仍是合法引用源；
- *   · `objectFieldBagCard()` —— `2.4` 里多一个**对象字段** `2.4.4 附魔`（测「投影 / 筛选字段只允许
- *     text / integer / enum」）。
+ *   · `dictionaryFieldBagCard()` —— `2.4` 里多一个**字典字段** `2.4.4 附魔`（测「投影 / 筛选字段只允许
+ *     text / integer / enum」）；
  *
  * ⚠️ 这是同一份形状的一份可执行副本，不是第二份真源：判据与契约冲突时先怀疑它。
  * ⚠️ 这里只有纯数据与纯函数：不 import 产品代码、不碰 DOM、不发网络。
@@ -117,27 +114,23 @@ export function activeBuffs() {
 
 /**
  * `2` 这棵子树的初始值（玩家）。
- * `mainHand` / `offHand` 是引用值：单引用是 `id | null`。
+ * `mainHand` / `offHand` 是引用值：顶层源是单个 `id_N`（没有 null）。
  *
  * ⚠️ 初始值是**扁平表**（键是完整 code）：引用带子元素时，自身值住 `2.5.0`、子元素住 `2.5.1` /
  * `2.5.2`，**没有** `2.5` 这个键（与文本节点带子元素时的 `1.1.0` 同一套口径；契约 §三末条）。
  */
 export function playerInitial(over = {}) {
   return {
+    '2.0': '',
     2.1: '旅人',
     2.2: 80,
     2.3: '正常',
     2.4: bagItems(),
     2.5: 'id_1',
     2.6: activeBuffs(),
-    2.7: null,
+    2.7: 'id_2',
     ...over,
   }
-}
-
-/** `3` 这棵子树的初始值（编组）：`3.2 队伍` 是 2..4 的多引用，初始两条 */
-export function partyInitial(over = {}) {
-  return { 3.1: '远征队', 3.2: ['id_1', 'id_2'], ...over }
 }
 
 /**
@@ -163,12 +156,12 @@ export function refChain() {
     node('time', 'time', { name: '时间', writable: ['0'] }),
     node('check', 'normal', {
       name: '判定',
-      reads: ['1.1', '1.4', '1.5', '2.1', '2.4', '2.5', '2.6', '2.7', '3.2'],
-      writable: ['1.1', '1.4', '1.5', '2.1', '2.4', '2.5', '2.6', '2.7', '3.2'],
+      reads: ['1.1', '1.4', '1.5', '2.1', '2.4', '2.5', '2.6', '2.7'],
+      writable: ['1.1', '1.4', '1.5', '2.1', '2.4', '2.5', '2.6', '2.7'],
     }),
     node('output', 'output', {
       name: '输出',
-      reads: ['1.1', '1.4', '2.4', '2.5', '2.6', '3.2'],
+      reads: ['1.1', '1.4', '2.4', '2.5', '2.6'],
       readsUpstream: ['check'],
       historyTurns: 3,
     }),
@@ -193,9 +186,10 @@ export function refState(over = {}) {
     : []
   return [
     timeElement(),
-    element('1', 'object', {
+    element('1', 'text', {
       name: '世界',
       initial: {
+        '1.0': '',
         1.1: '晨风镇',
         1.2: '雨',
         1.3: '炉火噼啪，麦酒和湿羊毛的味道',
@@ -213,7 +207,7 @@ export function refState(over = {}) {
     element('1.5', 'array', { name: '角色' }),
     element('1.5.1', 'text', { name: '角色名' }),
     element('1.5.2', 'enum', { name: '派系', values: ['游侠', '王族', '商队'] }),
-    element('2', 'object', {
+    element('2', 'text', {
       name: '玩家',
       initial: playerInitialOf({ mainHand, mainHandChildren, extra: extraPlayerInitial }),
     }),
@@ -229,17 +223,12 @@ export function refState(over = {}) {
       refSource: '2.4',
       refFields: ['2.4.1'],
       refFilter: { field: '2.4.3', value: '是' },
-      min: 0,
-      max: 1,
     }),
     ...mainHandChildrenState,
     element('2.6', 'array', { name: '当前增益' }),
-    refElement('2.6.1', '来源', { refSource: '1.4', refFields: ['1.4.1', '1.4.2'], min: 1, max: 1 }),
+    refElement('2.6.1', '来源', { refSource: '1.4', refFields: ['1.4.1', '1.4.2'] }),
     element('2.6.2', 'enum', { name: '严重程度', values: ['轻', '中', '重'] }),
-    refElement('2.7', '副手', { refSource: '2.4', refFields: ['2.4.1'], min: 0, max: 1 }),
-    element('3', 'object', { name: '编组', initial: partyInitial() }),
-    element('3.1', 'text', { name: '名称' }),
-    refElement('3.2', '队伍', { refSource: '1.5', refFields: ['1.5.1'], min: 2, max: 4 }),
+    refElement('2.7', '副手', { refSource: '2.4', refFields: ['2.4.1'] }),
     ...extraElements,
   ]
 }
@@ -272,9 +261,9 @@ export function refChildCard(over = {}) {
 }
 
 /**
- * 嵌套数组卡：`2.4 背包` 里多一个数组字段 `2.4.4 内袋`（字段 `2.4.4.1 物品`），
- * 另有 `2.8 内袋主手` 引用 `2.4.4` —— **按 2026-11-28 的收敛这张卡是坏的**
- * （嵌套数组不能当引用源），专门留给「嵌套源必须被拒」那条判据。
+ * 嵌套源卡（阶段 5 起合法）：`2.4 背包` 里多一个数组字段 `2.4.4 内袋`（字段 `2.4.4.1 物品`），
+ * 另有 `2.8 内袋主手` 引用 `2.4.4` —— 源是**静态容器 code**，实例由值的 `scope` 指定
+ * （`{ scope: ['id_1'], id: 'id_1' }` = 背包第 1 件的内袋第 1 条）。
  * 内袋 item 自己也有隐藏 id（嵌套数组是另一个数组，从 `id_1` 起）。
  */
 export function nestedBagCard(over = {}) {
@@ -283,35 +272,33 @@ export function nestedBagCard(over = {}) {
   )
   const state = refState({
     bagFields: [element('2.4.4', 'array', { name: '内袋' }), element('2.4.4.1', 'text', { name: '物品' })],
-    extraElements: [
-      refElement('2.8', '内袋主手', { refSource: '2.4.4', refFields: ['2.4.4.1'], min: 0, max: 1 }),
-    ],
-    extraPlayerInitial: { 2.4: items, 2.8: 'id_1' },
+    extraElements: [refElement('2.8', '内袋主手', { refSource: '2.4.4', refFields: ['2.4.4.1'] })],
+    extraPlayerInitial: { 2.4: items, 2.8: { scope: ['id_1'], id: 'id_1' } },
   })
   return { ...refCard(), id: 'c-ref-nested', name: 'ref nested card', state, ...over }
 }
 
 /**
- * 深嵌对象里的数组仍是合法引用源（2026-11-28 收敛只禁「数组里的数组」）：
- * 根 `1`（对象）→ `1.6 柜子`（对象）→ `1.6.1 抽屉`（数组，字段 `1.6.1.1 名`），
- * `2.8 抽屉主手`（引用 → `1.6.1`，投影 `1.6.1.1`，0..1）。
+ * 深嵌结构里的数组仍是合法引用源（阶段 5 只按「层数」定值形状）：
+ * 根 `1`（有孩子的文本）→ `1.6 柜子`（有孩子的文本）→ `1.6.1 抽屉`（数组，字段 `1.6.1.1 名`），
+ * `2.8 抽屉主手`（引用 → `1.6.1`，投影 `1.6.1.1`；层数 0 ⇒ 值是单个 id）。
  */
 export function deepObjectArrayCard(over = {}) {
   const state = refState({
     extraElements: [
-      element('1.6', 'object', { name: '柜子' }),
+      element('1.6', 'text', { name: '柜子' }),
       element('1.6.1', 'array', { name: '抽屉' }),
       element('1.6.1.1', 'text', { name: '名' }),
-      refElement('2.8', '抽屉主手', { refSource: '1.6.1', refFields: ['1.6.1.1'], min: 0, max: 1 }),
+      refElement('2.8', '抽屉主手', { refSource: '1.6.1', refFields: ['1.6.1.1'] }),
     ],
-    extraRootOneInitial: { '1.6.1': [{ id: 'id_1', '1.6.1.1': '甲' }] },
+    extraRootOneInitial: { '1.6.0': '', '1.6.1': [{ id: 'id_1', '1.6.1.1': '甲' }] },
     extraPlayerInitial: { 2.8: 'id_1' },
   })
   return { ...refCard(), id: 'c-ref-deep-object', name: 'ref deep object card', state, ...over }
 }
 /**
  * 引用藏在**嵌套数组**的 item 里（2026-11-28 重开：任何标量位置都能放 ref）：
- * `2.4 背包`（顶层数组）→ `2.4.4 内袋`（嵌套数组）→ item 里的 `2.4.4.2 内袋来源`（引用 → 1.4，0..1）。
+ * `2.4 背包`（顶层数组）→ `2.4.4 内袋`（嵌套数组）→ item 里的 `2.4.4.2 内袋来源`（引用 → 1.4）。
  */
 export function nestedArrayRefCard(over = {}) {
   const items = bagItems().map((item, index) => ({
@@ -320,44 +307,21 @@ export function nestedArrayRefCard(over = {}) {
   }))
   const state = refState({
     bagFields: [element('2.4.4', 'array', { name: '内袋' }), element('2.4.4.1', 'text', { name: '物品' })],
-    extraElements: [
-      refElement('2.4.4.2', '内袋来源', { refSource: '1.4', refFields: ['1.4.1'], min: 0, max: 1 }),
-    ],
+    extraElements: [refElement('2.4.4.2', '内袋来源', { refSource: '1.4', refFields: ['1.4.1'] })],
     extraPlayerInitial: { 2.4: items },
   })
   return { ...refCard(), id: 'c-ref-nested-array-ref', name: 'ref in nested array card', state, ...over }
 }
 
 /**
- * **父 ref（max 1）带一个多引用孩子（max 2）**：`2.6.1 来源`（→ `1.4`，1..1）挂
- * `2.6.1.1 来源列表`（→ `1.5`，0..2）。用来钉可写结构里孩子那半边的形状：
- * 多引用孩子是**指针列表**（`null | id[]`），不是单个指针。
- */
-export function refChildMultiCard(over = {}) {
-  const items = activeBuffs().map((item) => ({
-    ...item,
-    '2.6.1': { '2.6.1.0': 'id_1', '2.6.1.1': ['id_1', 'id_2'] },
-  }))
-  const state = refState({
-    extraElements: [
-      refElement('2.6.1.1', '来源列表', { refSource: '1.5', refFields: ['1.5.1'], min: 0, max: 2 }),
-    ],
-    extraPlayerInitial: { 2.6: items },
-  })
-  return { ...refCard(), id: 'c-ref-child-multi', name: 'ref child multi card', state, ...over }
-}
-
-/**
  * item 里**没有孩子**的叶子引用/**
- * item 里**没有孩子**的叶子引用：`2.6.3 来源三`（→ `1.4`，0..1）。用来分辨
+ * item 里**没有孩子**的叶子引用：`2.6.3 来源三`（→ `1.4`）。用来分辨
  * 「派生写权限给叶子引用、不给带孩子的引用」。
  */
 export function leafItemRefCard(over = {}) {
   const items = activeBuffs().map((item) => ({ ...item, '2.6.3': 'id_1' }))
   const state = refState({
-    extraElements: [
-      refElement('2.6.3', '来源三', { refSource: '1.4', refFields: ['1.4.1'], min: 0, max: 1 }),
-    ],
+    extraElements: [refElement('2.6.3', '来源三', { refSource: '1.4', refFields: ['1.4.1'] })],
     extraPlayerInitial: { 2.6: items },
   })
   return { ...refCard(), id: 'c-ref-leaf-item', name: 'leaf item ref card', state, ...over }
@@ -365,8 +329,8 @@ export function leafItemRefCard(over = {}) {
 
 /**
  * **ref 的孩子还是 ref**（item 深度）/**
- * **ref 的孩子还是 ref**（item 深度）：`2.6.1 来源`（→ `1.4`，1..1）带一个孩子
- * `2.6.1.1 增益来源`（→ `1.5`，0..1，投影 `1.5.1`）。item 里的值是
+ * **ref 的孩子还是 ref**（item 深度）：`2.6.1 来源`（→ `1.4`）带一个孩子
+ * `2.6.1.1 增益来源`（→ `1.5`，投影 `1.5.1`）。item 里的值是
  * `{ '2.6.1.0': 'id_1', '2.6.1.1': 'id_2' }`。
  */
 export function refChildRefCard(over = {}) {
@@ -375,9 +339,7 @@ export function refChildRefCard(over = {}) {
     '2.6.1': { '2.6.1.0': 'id_1', '2.6.1.1': 'id_2' },
   }))
   const state = refState({
-    extraElements: [
-      refElement('2.6.1.1', '增益来源', { refSource: '1.5', refFields: ['1.5.1'], min: 0, max: 1 }),
-    ],
+    extraElements: [refElement('2.6.1.1', '增益来源', { refSource: '1.5', refFields: ['1.5.1'] })],
     extraPlayerInitial: { 2.6: items },
   })
   return { ...refCard(), id: 'c-ref-child-ref', name: 'ref child ref card', state, ...over }
@@ -386,7 +348,7 @@ export function refChildRefCard(over = {}) {
 /**
  * 第五种位置：引用在数组 item 里**「有孩子的标量字段」**下面/**
  * 第五种位置：引用在数组 item 里**「有孩子的标量字段」**下面
- * （`2.4.1 物品`（text，自身值 + 孩子）→ `2.4.1.1 来源`（引用 → 1.4，投影 1.4.1，0..1））。
+ * （`2.4.1 物品`（text，自身值 + 孩子）→ `2.4.1.1 来源`（引用 → 1.4，投影 1.4.1））。
  * item 里的值是 `{ '2.4.1.0': 自己的值, '2.4.1.1': 指针 }`。
  */
 export function scalarChildRefCard(over = {}) {
@@ -395,9 +357,7 @@ export function scalarChildRefCard(over = {}) {
     '2.4.1': { '2.4.1.0': item['2.4.1'], '2.4.1.1': 'id_1' },
   }))
   const state = refState({
-    extraElements: [
-      refElement('2.4.1.1', '来源', { refSource: '1.4', refFields: ['1.4.1'], min: 0, max: 1 }),
-    ],
+    extraElements: [refElement('2.4.1.1', '来源', { refSource: '1.4', refFields: ['1.4.1'] })],
     extraPlayerInitial: { 2.4: items },
   })
   return {
@@ -410,20 +370,23 @@ export function scalarChildRefCard(over = {}) {
 }
 
 /**
- * 引用藏在数组 item 的**对象字段**里（更深的字段）/**
- * 引用藏在数组 item 的**对象字段**里（更深的字段）：`2.4` → `2.4.4 属性`（object）→
- * `2.4.4.1 属性来源`（引用 → 1.4，0..1）。
+ * 引用藏在数组 item 的**字典字段**里：`2.4` → `2.4.4 属性`（dictionary）→
+ * `2.4.4.1 属性来源`（引用 → 1.4，字典条目的模板字段）。
  */
-export function objectFieldRefCard(over = {}) {
-  const items = bagItems().map((item) => ({ ...item, '2.4.4': { '2.4.4.1': 'id_1' } }))
+export function dictionaryFieldRefCard(over = {}) {
+  const items = bagItems().map((item) => ({
+    ...item,
+    '2.4.4': [{ id: 'id_1', '2.4.4.0': '甲', '2.4.4.1': 'id_1' }],
+  }))
   const state = refState({
-    bagFields: [element('2.4.4', 'object', { name: '属性' })],
-    extraElements: [
-      refElement('2.4.4.1', '属性来源', { refSource: '1.4', refFields: ['1.4.1'], min: 0, max: 1 }),
+    bagFields: [
+      element('2.4.4', 'dictionary', { name: '属性' }),
+      element('2.4.4.0', 'text', { name: '属性名' }),
     ],
+    extraElements: [refElement('2.4.4.1', '属性来源', { refSource: '1.4', refFields: ['1.4.1'] })],
     extraPlayerInitial: { 2.4: items },
   })
-  return { ...refCard(), id: 'c-ref-object-field-ref', name: 'ref in object field card', state, ...over }
+  return { ...refCard(), id: 'c-ref-dict-field', name: 'ref in dictionary field card', state, ...over }
 }
 
 /**
@@ -443,17 +406,23 @@ export function itemRefChildCard(over = {}) {
 }
 
 /**
- * 对象字段卡：/**
- * 对象字段卡：`2.4` 里多一个对象字段 `2.4.4 附魔`（子字段 `2.4.4.1 名`）。
- * 用它测「投影字段只能 text / integer / enum」——对象字段不是可选投影。
+ * 字典字段卡：`2.4` 里多一个字典字段 `2.4.4 附魔`（键 `2.4.4.0`、模板 `2.4.4.1 名`）。
+ * 用它测「投影 / 筛选字段只能 text / integer / enum」——字典字段不是可选投影。
  */
-export function objectFieldBagCard(over = {}) {
-  const items = bagItems().map((item) => ({ ...item, '2.4.4': { '2.4.4.1': '火' } }))
+export function dictionaryFieldBagCard(over = {}) {
+  const items = bagItems().map((item) => ({
+    ...item,
+    '2.4.4': [{ id: 'id_1', '2.4.4.0': '甲', '2.4.4.1': '火' }],
+  }))
   const state = refState({
-    bagFields: [element('2.4.4', 'object', { name: '附魔' }), element('2.4.4.1', 'text', { name: '名' })],
+    bagFields: [
+      element('2.4.4', 'dictionary', { name: '附魔' }),
+      element('2.4.4.0', 'text', { name: '附魔名' }),
+      element('2.4.4.1', 'text', { name: '名' }),
+    ],
     extraPlayerInitial: { 2.4: items },
   })
-  return { ...refCard(), id: 'c-ref-object', name: 'ref object card', state, ...over }
+  return { ...refCard(), id: 'c-ref-dict-field-bag', name: 'ref dictionary field card', state, ...over }
 }
 
 /** 从卡摊平成树（夹具侧的独立算法；数组 / 对象都深拷贝） */

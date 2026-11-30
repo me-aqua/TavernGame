@@ -5,8 +5,7 @@
  *   · 有子元素时，ref 自身值住 `<code>.0`（`2.5.0`），子元素值住 `<code>.<编号>`（`2.5.1` / `2.5.2`）；
  *     没有子元素时自身值住 `<code>`（`2.5`）—— 两套口径由「有没有子元素」决定，不是另开一种节点；
  *   · 子元素属于**这次引用关系**，不属于源 item：改握法不改背包那一格；
- *   · `min` / `max` 只数自身值，**不数子元素**；
- *   · 自身值为 `null` 时子元素不展示、不生效；写子元素前必须先有目标；
+ *   · **恰好一个目标**：自身值永远是一个能解析的 `id_N`；`null` / 不存在 id 都不合法（阶段 5 起没有 `min` / `max`）；
  *   · 投影字段仍是元数据（不进 `state[]`、不是值路径），子元素才是状态树的子元素。
  */
 import { describe, expect, it } from 'vitest'
@@ -16,7 +15,6 @@ import {
   itemRefChildCard,
   lineOf,
   nodeOf,
-  patchElement,
   patchNode,
   payloadOf,
   refCard,
@@ -105,19 +103,18 @@ describe('带子元素的引用 · 值路径（§4.3）', () => {
   })
 })
 
-describe('带子元素的引用 · min / max 只数自身值（§4.3）', () => {
-  it('min = 1 且自身值 null（子元素有值）⇒ 不合法；自身值有 id ⇒ 合法', async () => {
+describe('带子元素的引用 · 恰好一个目标（§4.3）', () => {
+  it('自身值必须是 id：null 不再是合法指针；合法 id 的卡一条问题都没有', async () => {
     const { cardIssues } = await loadState()
-    const required = patchElement(refChildCard(), '2.5', { min: 1 })
-    const nullOwn = withInitialValue(required, '2.5.0', null)
-    expect(cardIssues(nullOwn), '子元素有值不算数 ⇒ 0 < min').not.toHaveLength(0)
-    expect(cardIssues(required), '正控：自身值 id_1 ⇒ 1 ≥ min').toEqual([])
+    const nullOwn = withInitialValue(refChildCard(), '2.5.0', null)
+    expect(cardIssues(nullOwn), 'null 不是值 ⇒ 卡坏了').not.toHaveLength(0)
+    expect(cardIssues(refChildCard()), '正控：自身值 id_1 ⇒ 干净').toEqual([])
   })
 
-  it('子元素不参与数量：多一个子元素不会让 0..1 变成两条引用', async () => {
+  it('对象 / 数组都不是指针：写 { scope, id } 到顶层源 ⇒ 被拦（值形状由源层数决定）', async () => {
     const { cardIssues } = await loadState()
-    const card = withInitialValue(patchElement(refChildCard(), '2.5', { min: 0, max: 1 }), '2.5.2', '冰')
-    expect(cardIssues(card)).toEqual([])
+    const scoped = withInitialValue(refChildCard(), '2.5.0', { scope: [], id: 'id_1' })
+    expect(cardIssues(scoped)).not.toHaveLength(0)
   })
 })
 
@@ -130,25 +127,24 @@ describe('带子元素的引用 · 读取（§4.3 / §7.1）', () => {
     expect(() => JSON.parse(payload), `payload 必须是合法 JSON：${payload}`).not.toThrow()
   })
 
-  it('自身值 null：显示 null，子元素不展示（不展示 = 一个字都不出现）', async () => {
-    const card = withInitialValue(patchElement(refChildCard(), '2.5', { min: 0 }), '2.5.0', null)
-    expect(await mainHandPayload(card), '空引用就是 null').toBe('null')
+  it('自身值指向不存在的 item：卡校验拦下，投影不展示（null）', async () => {
+    const { cardIssues } = await loadState()
+    const card = withInitialValue(refChildCard(), '2.5.0', 'id_99')
+    expect(cardIssues(card), '悬空 id ⇒ 卡坏了').not.toHaveLength(0)
+    expect(await mainHandPayload(card), '解析不了 ⇒ 投影 null').toBe('null')
   })
 })
 
 describe('带子元素的引用 · 写（§4.3）', () => {
-  it('写子元素前必须先有目标：自身值 null 时写 2.5.1 ⇒ E_VALIDATION', async () => {
+  it('写不存在 / 坏形状的指针 ⇒ E_VALIDATION，子元素不动', async () => {
     const { applyWrite } = await loadEngine()
-    const base = patchElement(refChildCard(), '2.5', { min: 0 })
-    const tree = { ...treeOf(base), '2.5.0': null }
-    const node = patchNode(base, 'check', { writable: ['2.5.1'] })
-    const error = errorOf(() =>
-      applyWrite({ card: node, node: nodeOf(node, 'check'), tree, path: '2.5.1', value: '单手' }),
-    )
-    expect(error, '没有目标就写子元素应当被拒').not.toBeNull()
+    const card = refChildCard()
+    const node = { ...nodeOf(card, 'check'), writable: ['2.5'] }
+    const error = errorOf(() => applyWrite({ card, node, tree: treeOf(card), path: '2.5.0', value: 'id_99' }))
+    expect(error, '不存在的目标应当被拒').not.toBeNull()
     expect(error.code).toBe('E_VALIDATION')
     expect(error.message).toMatch(CJK)
-    expect(textOf(error), '报文要点名 2.5 或 2.5.0').toMatch(/2\.5(\.0)?/)
+    expect(textOf(error), '报文要点名 2.5').toMatch(/2\.5(\.0)?/)
   })
 
   it('有目标之后写子元素：成功，且源 item（2.4）一个字不动', async () => {
@@ -162,7 +158,7 @@ describe('带子元素的引用 · 写（§4.3）', () => {
     expect(tree['2.5.1'], '入参 tree 不动').toBe('双手')
   })
 
-  it('ref 自身值写 null：清指针（子元素留着，但从此不生效）', async () => {
+  it('换指针：只改 2.5.0，子元素（握法）留着不动', async () => {
     const { applyWrite } = await loadEngine()
     const card = refChildCard()
     const written = applyWrite({
@@ -170,9 +166,9 @@ describe('带子元素的引用 · 写（§4.3）', () => {
       node: nodeOf(card, 'check'),
       tree: treeOf(card),
       path: '2.5.0',
-      value: null,
+      value: 'id_2',
     })
-    expect(written['2.5.0']).toBeNull()
+    expect(written['2.5.0']).toBe('id_2')
     expect(written['2.5.1'], '子元素值不被顺手清掉（清不清是编辑器的事）').toBe('双手')
   })
 })
@@ -263,15 +259,15 @@ describe('item 级引用带子元素（2026-11-28 重开：任何标量位置都
     expect(tree['2.6'][0]['2.6.1']['2.6.1.1'], '入参 tree 一个字都不改').toBe('单手')
   })
 
-  it('指针为 null ⇒ 写子元素 2.6.1.1 被拒，报文点名 2.6.1', async () => {
+  it('指针指向不存在的 item ⇒ 写子元素 2.6.1.1 被拒，报文点名 2.6.1', async () => {
     const { applyWrite } = await loadEngine()
     const base = itemRefChildCard()
     const card = withInitialValue(
-      patchElement(base, '2.6.1', { min: 0 }),
+      base,
       '2.6',
       [0, 1].map((index) => ({
         id: `id_${index + 1}`,
-        '2.6.1': { '2.6.1.0': null, '2.6.1.1': '单手' },
+        '2.6.1': { '2.6.1.0': 'id_99', '2.6.1.1': '单手' },
         '2.6.2': index === 0 ? '轻' : '中',
       })),
     )
@@ -285,7 +281,7 @@ describe('item 级引用带子元素（2026-11-28 重开：任何标量位置都
         value: ['双手', '双手'],
       }),
     )
-    expect(error, '指针为 null 时写子元素必须被拒').not.toBeNull()
+    expect(error, '指针坏着时写子元素必须被拒').not.toBeNull()
     expect(error.code).toBe('E_VALIDATION')
     expect(error.message).toMatch(CJK)
     expect(`${error.message} ${JSON.stringify(error.detail ?? {})}`, '报文要点名 2.6.1').toContain('2.6.1')

@@ -23,13 +23,17 @@ import { APP_PATH, boot, KEYS, readStorage, route } from './support/app.js'
 /**
  * 内置样例的事实（来自 `v2/src/data/sample-card.json`；文案与结构都在这儿对一遍）。
  *
- * 阶段 4 补充契约 §3（`.team/leader/2026-11-29/阶段4补充-契约.md`）：
+ * 阶段 5 · 全量契约 §4.3 / §4.4（`.team/leader/2026-11-29/阶段5-字典-全量契约草案.md`）：
  * ```text
- * 1 世界          1.4 状态（数组：1.4.1 名称 / 1.4.2 描述；items 微醺 / 潮湿 / 受伤）
- * 2 玩家          2.3 状态（下拉，名字与 1.4 相同、代码不同）/ 2.4 背包（1 物品 / 2 数量）/
- *                 2.6 当前状态（2.6.1 来源 → 1.4，投影名称 + 描述，1..1；2.6.2 严重程度 轻/中/重）
+ * 1 世界          1.1 区域（字典：1.1.0 区域名 / 1.1.1 地点字典 → 1.1.1.2 场景字典）
+ *                 1.4 状态（数组：1.4.1 名称 / 1.4.2 描述；items 微醺 / 潮湿 / 受伤）
+ * 2 玩家          2.3 状态（下拉，名字与 1.4 相同、代码不同）/ 2.4 背包（物品 / 数量）/
+ *                 2.6 当前状态（2.6.1 来源 → 1.4，投影名称 + 描述；2.6.2 严重程度 轻/中/重）/
+ *                 2.7 当前场景（ref → 1.1.1.2，值 `{ scope: [区域 id, 地点 id], id: 场景 id }`）
+ * 3 主要角色      字典：3.0 角色名 / 3.1 性别 / 3.2 年龄 / 3.3 简介 /
+ *                 3.4 当前地点（ref → 1.1.1）/ 3.5 角色状态（数组里放单引用 3.5.1）
  * ```
- * 删掉 `2.4.3 可手持`、删掉 `2.5 主手`（ref 只留 `2.6.1`）。
+ * 阶段 4 补充契约 §3 的删除项（`2.4.3 可手持` / `2.5 主手`）在阶段 5 仍然成立。
  */
 const SAMPLE = {
   name: '晨风镇',
@@ -37,7 +41,13 @@ const SAMPLE = {
     '0',
     '1',
     '1.1',
+    '1.1.0',
     '1.1.1',
+    '1.1.1.0',
+    '1.1.1.1',
+    '1.1.1.2',
+    '1.1.1.2.0',
+    '1.1.1.2.1',
     '1.2',
     '1.3',
     '1.4',
@@ -53,6 +63,15 @@ const SAMPLE = {
     '2.6',
     '2.6.1',
     '2.6.2',
+    '2.7',
+    '3',
+    '3.0',
+    '3.1',
+    '3.2',
+    '3.3',
+    '3.4',
+    '3.5',
+    '3.5.1',
   ],
   nodeIds: ['time', 'check', 'output'],
 }
@@ -109,11 +128,25 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
   expect(stateOf('2'), '玩家是 text + 空自身值 + 子节点').toMatchObject({ type: 'text' })
   expect(stateOf('1').initial['1.0']).toBe('')
   expect(stateOf('2').initial['2.0']).toBe('')
-  expect(stateOf('1.1')).toMatchObject({ type: 'enum', values: ['晨风镇', '镇郊', '地牢', '官道', '码头'] })
+  // 阶段 5：`1.1 区域` 是字典（不是下拉），键元素 `1.1.0`；`1.1.1 地点` 也是字典，`1.1.1.2 场景` 再嵌一层
+  expect(stateOf('1.1'), '1.1 是字典').toMatchObject({ type: 'dictionary', name: '区域' })
   expect(stateOf('1.1')).not.toHaveProperty('initial')
-  expect(stateOf('1').initial['1.1.0']).toBe('晨风镇')
-  expect(stateOf('1.1.1')).toMatchObject({ type: 'text' })
-  expect(stateOf('1').initial['1.1.1']).toBe('醉猫旅店 · 一楼')
+  expect(stateOf('1.1.0'), '字典的键元素').toMatchObject({ type: 'text', name: '区域名' })
+  expect(stateOf('1.1.1'), '1.1.1 是地点字典').toMatchObject({ type: 'dictionary', name: '地点' })
+  expect(stateOf('1.1.1.0')).toMatchObject({ type: 'text', name: '地点名' })
+  expect(stateOf('1.1.1.1')).toMatchObject({ type: 'text', name: '描述' })
+  expect(stateOf('1.1.1.2'), '1.1.1.2 是场景字典').toMatchObject({ type: 'dictionary', name: '场景' })
+  expect(stateOf('1.1.1.2.0')).toMatchObject({ type: 'text', name: '场景名' })
+  expect(stateOf('1.1.1.2.1')).toMatchObject({ type: 'text', name: '描述' })
+  const regions = stateOf('1').initial['1.1']
+  expect(
+    regions.map((entry) => entry['1.1.0']),
+    '1.1 两条区域',
+  ).toEqual(['晨风镇', '镇郊'])
+  for (const entry of regions) {
+    expect(entry.id, '每条都带隐藏 id').toMatch(/^id_\d+$/)
+    expect(Array.isArray(entry['1.1.1']), '每个区域自己的地点字典').toBe(true)
+  }
   expect(stateOf('2.3')).toMatchObject({ type: 'enum', values: ['正常', '受伤', '疲惫', '中毒'] })
   expect(stateOf('2').initial['2.3']).toBe('正常')
   // §3：1.4 原「增益定义」改名「状态」；2.3 与 1.4 **同名不同码**
@@ -147,17 +180,50 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
       'id',
     ])
   }
-  // §3：2.6 改名「当前状态」；ref 只留 2.6.1（→ 1.4，投影名称 + 描述，1..1）
+  // §3：2.6 改名「当前状态」；`2.6.1 来源` 是一个 ref（→ 1.4，投影名称 + 描述；**没有 min / max**）
   expect(stateOf('2.6')).toMatchObject({ type: 'array', name: '当前状态' })
   expect(stateOf('2.6.1')).toMatchObject({
     type: 'ref',
     name: '来源',
     refSource: '1.4',
     refFields: ['1.4.1', '1.4.2'],
-    min: 1,
-    max: 1,
   })
+  expect(stateOf('2.6.1'), '阶段 5：ref 不再有 min / max').not.toHaveProperty('min')
+  expect(stateOf('2.6.1')).not.toHaveProperty('max')
   expect(stateOf('2.6.2')).toMatchObject({ type: 'enum', values: ['轻', '中', '重'] })
+  // 阶段 5 §4.3：`2.7 当前场景` 是**嵌套源**的单引用（源 = 场景字典 `1.1.1.2`），值带两层 scope
+  expect(stateOf('2.7')).toMatchObject({
+    type: 'ref',
+    name: '当前场景',
+    refSource: '1.1.1.2',
+    refFields: ['1.1.1.2.0', '1.1.1.2.1'],
+  })
+  expect(stateOf('2').initial['2.7'], '一个 ref 带出区域 / 地点 / 场景三层名字').toEqual({
+    scope: ['id_1', 'id_1'],
+    id: 'id_2',
+  })
+  // 阶段 5 §4.4：根 `3 主要角色` 是字典（不动已有编号），字段 3.1 … 3.5
+  expect(stateOf('3'), '3 是主要角色字典').toMatchObject({ type: 'dictionary', name: '主要角色' })
+  expect(stateOf('3.0')).toMatchObject({ type: 'text', name: '角色名' })
+  expect(stateOf('3.1')).toMatchObject({ type: 'enum', values: ['男', '女'] })
+  expect(stateOf('3.2')).toMatchObject({ type: 'integer', name: '年龄' })
+  expect(stateOf('3.3')).toMatchObject({ type: 'text', name: '简介' })
+  expect(stateOf('3.4'), '3.4 当前地点 → 地点字典').toMatchObject({
+    type: 'ref',
+    refSource: '1.1.1',
+    refFields: ['1.1.1.0', '1.1.1.1'],
+  })
+  expect(stateOf('3.5'), '3.5 是数组，item 里放单引用').toMatchObject({ type: 'array' })
+  expect(stateOf('3.5.1')).toMatchObject({ type: 'ref', refSource: '1.4', refFields: ['1.4.1', '1.4.2'] })
+  const roles = stateOf('3').initial['3']
+  expect(
+    roles.map((entry) => entry['3.0']),
+    '3 两条角色',
+  ).toEqual(['萨伦', '酒保'])
+  for (const entry of roles) {
+    expect(entry['3.4'], '3.4 的 scope 只到区域这一层').toHaveProperty('scope')
+    expect(Array.isArray(entry['3.5']), '3.5 是数组（可以为空）').toBe(true)
+  }
   // §3：chain 的 reads / writable / 文案同步 —— 去掉 2.5，文案改「当前状态」
   for (const node of cards[0].chain) {
     expect(node.reads, `节点 ${node.id} 的 reads 不许再点名已删掉的 2.5`).not.toContain('2.5')

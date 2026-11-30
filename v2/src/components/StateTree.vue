@@ -2,7 +2,9 @@
 /**
  * 左栏 · 状态树（CONTRACT §8.2）：按 code 缩进的一棵扁平树，一行一个**可见**元素。
  *
- * 一条铁律：**`.0` 不单独出行** —— 它是节点自身值的保留槽，属于父行那一行。
+ * 一条铁律：**隐式的 `.0` 不单独出行** —— 它是节点自身值的保留槽，属于父行那一行。
+ * 唯一的例外是**字典的键元素** `<D>.0`：它是 `state[]` 里的一条真实元素（schema-only），
+ * 在左栏按普通行显示（`data-dictionary-key`），只是**不能拖、不能删、不能加孩子**。
  * 行里只有 **编号 / 名字 / 读 / 写 / 加子元素 / 删除**：初始值与当前值不在这里显示
  * （初始值在中栏下半部分改，当前值在存档编辑器里看）。
  *
@@ -49,9 +51,9 @@ import {
   MAX_DEPTH,
   childrenOf,
   codeDepth,
-  isInsideArray,
+  isDictionaryKeyElement,
+  isInsideContainer,
   parentOfCode,
-  refBoundsOf,
   refCoveredBy,
   refPathsOf,
 } from '../core/statetree'
@@ -81,9 +83,21 @@ const emit = defineEmits<{
 /** 置顶的根：时间 `0` 不参与拖拽，别的行也不能插到它前面（core 里判） */
 const PINNED_CODE = '0'
 
-/** 这一行能不能当拖源：置顶的时间行、以及结构锁死（存档编辑器）都不行 */
+/** 这一行能不能当拖源：置顶的时间行、结构锁死（存档编辑器）、字典的键元素 `<D>.0` 都不行 */
 function draggableOf(code: string): boolean {
-  return props.structureLocked !== true && code !== PINNED_CODE
+  return props.structureLocked !== true && code !== PINNED_CODE && !isKeyElement(code)
+}
+
+/** 这一行能不能删：时间不能删、字典的键元素也不能删（数据层同样拒） */
+function canDelete(code: string): boolean {
+  const element = props.elements.find((item) => item.code === code)
+  return element !== undefined && element.type !== 'time' && !isKeyElement(code)
+}
+
+/** 这一行是不是某个字典的键元素：`x.0` 只在这一位合法（不能拖、不能删、不能加孩子） */
+function isKeyElement(code: string): boolean {
+  const element = props.elements.find((item) => item.code === code)
+  return element !== undefined && isDictionaryKeyElement(props.elements, element)
 }
 
 /** 正在拖的行 code（`dragstart` 记下，`drop` / `dragend` 清掉） */
@@ -229,14 +243,16 @@ function triOf(field: 'read' | 'write', code: string): 'all' | 'none' {
 }
 
 /**
- * 这一行能不能「加子元素」：时间不能、第 5 层不能、**多引用（`max > 1`）不能** —— 关系子元素描述的是一对一
- * 的那次关系（「这只手怎么握」），多引用没有「那一次」；**单引用照旧能加**。数组子树里的字段也能加
+ * 这一行能不能「加子元素」：时间不能、第 5 层不能；**引用照旧能加** —— 一个引用恰好一个目标，
+ * 子元素描述的是那次一对一关系（「这只手怎么握」），数组子树里的字段也能加
  * （item 级引用有孩子时自身值住 `<code>.0`）。
  */
 function showsAddChild(element: StateElement): boolean {
-  if (element.type === 'time' || codeDepth(element.code) >= MAX_DEPTH) return false
-  if (element.type === 'ref' && refBoundsOf(element).max > 1) return false
-  return true
+  return (
+    element.type !== 'time' &&
+    !isDictionaryKeyElement(props.elements, element) &&
+    codeDepth(element.code) < MAX_DEPTH
+  )
 }
 
 /**
@@ -253,7 +269,10 @@ const derivedWrites = computed(() => {
   for (const element of props.elements) {
     if (element.type !== 'ref' || element.refSource === undefined) continue
     if (!covered.includes(element.refSource)) continue
-    if (isInsideArray(props.elements, element.code) && childrenOf(props.elements, element.code).length > 0) {
+    if (
+      isInsideContainer(props.elements, element.code) &&
+      childrenOf(props.elements, element.code).length > 0
+    ) {
       continue
     }
     map.set(element.code, element.refSource)
@@ -277,14 +296,16 @@ function writeTitle(code: string): string {
 }
 
 /**
- * 清单里**覆盖这一格的最近容器祖先**（object / array；标量祖先不覆盖子行，与 `refCoveredBy` 同一把尺）。
+ * 清单里**覆盖这一格的最近容器祖先**（array / dictionary；标量祖先不覆盖子行，与 `refCoveredBy` 同一把尺）。
  * 没有 ⇒ `undefined`。
  */
 function coveringAncestorOf(list: string[], code: string): string | undefined {
   for (let at = parentOfCode(code); at !== undefined; at = parentOfCode(at)) {
     const element = props.elements.find((item) => item.code === at)
     if (element === undefined) continue
-    if ((element.type === 'object' || element.type === 'array') && list.includes(at)) return at
+    if ((element.type === 'array' || element.type === 'dictionary') && list.includes(at)) {
+      return at
+    }
   }
   return undefined
 }
@@ -370,6 +391,7 @@ function toggleWrite(code: string): void {
         :data-state-item="element.code"
         :data-selected="element.code === selectedCode ? 'true' : 'false'"
         :data-depth="codeDepth(element.code)"
+        :data-dictionary-key="isKeyElement(element.code) ? element.code : undefined"
         :data-state-drag="draggableOf(element.code) ? element.code : undefined"
         :data-drop-caret="caret !== null && caret.code === element.code ? caret.placement : undefined"
         :draggable="draggableOf(element.code) ? true : undefined"
@@ -426,7 +448,7 @@ function toggleWrite(code: string): void {
           +
         </button>
         <button
-          v-if="!structureLocked && selectedCode !== null && element.type !== 'time'"
+          v-if="!structureLocked && selectedCode !== null && canDelete(element.code)"
           type="button"
           class="icon"
           data-delete-state
