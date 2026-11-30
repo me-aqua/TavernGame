@@ -107,8 +107,8 @@ test('示例卡：1.1（区域）与 1.1.1（地点）都在，标量的 .0 不�
 
   await expect(page.locator(row('1'))).toHaveAttribute('data-depth', '1')
   await expect(page.locator(row('1.1'))).toHaveAttribute('data-depth', '2')
-  // 键行与它的容器同一层（键值是容器的第一格，不是更深一层）
-  await expect(page.locator(row('1.1.0'))).toHaveAttribute('data-depth', '2')
+  // 键行画在容器下一层：键值是容器的第一格，视觉上必须与条目里的模板字段同一档
+  await expect(page.locator(row('1.1.0'))).toHaveAttribute('data-depth', '3')
   await expect(page.locator(row('1.1.1'))).toHaveAttribute('data-depth', '3')
 })
 

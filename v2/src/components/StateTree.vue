@@ -5,6 +5,7 @@
  * 一条铁律：**隐式的 `.0` 不单独出行** —— 它是节点自身值的保留槽，属于父行那一行。
  * 唯一的例外是**字典的键元素** `<D>.0`：它是 `state[]` 里的一条真实元素（schema-only），
  * 在左栏按普通行显示（`data-dictionary-key`），只是**不能拖、不能删、不能加孩子**。
+ * 它画在容器**下一层**（`displayDepth`），与条目里其它模板字段的缩进一致。
  * 行里只有 **编号 / 名字 / 读 / 写 / 加子元素 / 删除**：初始值与当前值不在这里显示
  * （初始值在中栏下半部分改，当前值在存档编辑器里看）。
  *
@@ -98,6 +99,16 @@ function canDelete(code: string): boolean {
 function isKeyElement(code: string): boolean {
   const element = props.elements.find((item) => item.code === code)
   return element !== undefined && isDictionaryKeyElement(props.elements, element)
+}
+
+/**
+ * 左栏的**显示层级**：普通行就是 `codeDepth`；字典的键元素 `<D>.0` 多算一层。
+ * 数据模型里键元素与容器同层（`codeDepth` 不计 `.0` 段），但它是容器里的第一格，
+ * 视觉上必须缩进到容器下一层 —— 只影响 `data-depth` 与 `marginLeft`，
+ * 深度上限 / 数据语义仍用 `codeDepth`。
+ */
+function displayDepth(code: string): number {
+  return codeDepth(code) + (isKeyElement(code) ? 1 : 0)
 }
 
 /** 正在拖的行 code（`dragstart` 记下，`drop` / `dragend` 清掉） */
@@ -390,12 +401,12 @@ function toggleWrite(code: string): void {
         :class="{ selected: element.code === selectedCode }"
         :data-state-item="element.code"
         :data-selected="element.code === selectedCode ? 'true' : 'false'"
-        :data-depth="codeDepth(element.code)"
+        :data-depth="displayDepth(element.code)"
         :data-dictionary-key="isKeyElement(element.code) ? element.code : undefined"
         :data-state-drag="draggableOf(element.code) ? element.code : undefined"
         :data-drop-caret="caret !== null && caret.code === element.code ? caret.placement : undefined"
         :draggable="draggableOf(element.code) ? true : undefined"
-        :style="{ marginLeft: `${(codeDepth(element.code) - 1) * 12}px` }"
+        :style="{ marginLeft: `${(displayDepth(element.code) - 1) * 12}px` }"
         @click="$emit('select', element.code)"
         @dragstart="onDragStart(element.code, $event)"
         @dragover="onDragOver(element.code, $event)"
@@ -479,8 +490,15 @@ function toggleWrite(code: string): void {
   gap: 4px;
 }
 
+/*
+ * 行高固定 `--row-h`，且**不许被纵向压缩**：`.rows` 是列向 flex，内容一超出现高，
+ * 默认的 `flex-shrink: 1` 会把每一行都往下压；带 28px 控件的行压到 36 就到底，
+ * 没有控件的行（时间 `0` / 字典键行 `<D>.0`）会缩得更矮 —— 于是相邻两行不一样高。
+ * `flex: 0 0 auto` 让行保持 36，超出的部分交给 `.rows` 自己滚。
+ */
 .state-row {
   display: flex;
+  flex: 0 0 auto;
   gap: 4px;
   align-items: center;
   min-width: 0;

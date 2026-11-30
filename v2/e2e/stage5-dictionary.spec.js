@@ -31,6 +31,7 @@ import {
   tracePrompt,
 } from './support/app.js'
 import { element, timeElement } from '../tests/support/array-fixtures.js'
+import { stage5Card } from '../tests/support/dict-fixtures.js'
 import { makeNode } from '../tests/support/fixtures.js'
 
 const CARD_ID = 'c-stage5-dict-e2e'
@@ -422,5 +423,39 @@ test.describe('空字典（草案 §2 / D6）', () => {
     await select(page, '1')
     await expect(page.locator(`${DICT_BLOCK} [data-dictionary-entry]`)).toHaveCount(0)
     await expect(page.locator(`${DICT_BLOCK} [data-dictionary-empty]`)).toBeVisible()
+  })
+})
+
+/** 量一行：显示层级 / 缩进 / 行高 / 两个结构钩子（键行必须没有后两个） */
+async function rowMetrics(locator) {
+  return {
+    depth: Number(await locator.getAttribute('data-depth')),
+    marginLeft: Number.parseFloat(await locator.evaluate((node) => node.style.marginLeft)),
+    height: await locator.evaluate((node) => node.getBoundingClientRect().height),
+    addChild: (await locator.locator('[data-add-child]').count()) > 0,
+    deleteState: (await locator.locator('[data-delete-state]').count()) > 0,
+  }
+}
+
+test.describe('字典键行的缩进与行高（样例卡 3 主要角色）', () => {
+  test('选中 3 主要角色：键行 3.0 比容器深一层（12px）、与容器等高，且没有 + / ×', async ({ page }) => {
+    await openEditor(page, stage5Card())
+    await select(page, '3')
+
+    const parent = await rowMetrics(page.locator(row('3')))
+    const key = await rowMetrics(page.locator(row('3.0')))
+
+    // 一条对象断言把三格读数一起报出来：缩进一级 + 12px + 等高
+    expect(
+      {
+        depthStep: key.depth - parent.depth,
+        marginStep: key.marginLeft - parent.marginLeft,
+        sameHeight: key.height === parent.height,
+      },
+      `读数：3 = ${JSON.stringify(parent)}；3.0 = ${JSON.stringify(key)}`,
+    ).toEqual({ depthStep: 1, marginStep: 12, sameHeight: true })
+
+    expect(key.addChild, '键行不能有 +').toBe(false)
+    expect(key.deleteState, '键行不能有 ×').toBe(false)
   })
 })
