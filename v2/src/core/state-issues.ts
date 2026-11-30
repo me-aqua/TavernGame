@@ -453,7 +453,7 @@ function enumIssues(element: StateElement): CardIssue[] {
   return []
 }
 
-/** 链的规矩（`CONTRACT §6.1`）：输出个数与位置、时间个数、id 唯一、上游只能往前读、引用必须存在 */
+/** 链的规矩（`CONTRACT §6.1`）：输出个数与位置、时间个数、id 非空且唯一、上游只能往前读、引用必须存在 */
 function chainIssues(card: Card): CardIssue[] {
   const issues: CardIssue[] = []
   const add = (message: string, errorCode: ErrorCode) =>
@@ -463,6 +463,11 @@ function chainIssues(card: Card): CardIssue[] {
     add(t('error.chainEmpty'), 'E_CHAIN')
     return issues
   }
+  // C6：id 是 `readsUpstream` 的身份，空串 / 全空白都不行（非字符串形状由 `validateNode` 先拦）
+  chain.forEach((node, index) => {
+    if (typeof node.id === 'string' && node.id.trim() !== '') return
+    add(t('error.chainIdEmpty', { index: index + 1 }), 'E_CHAIN')
+  })
   const ids = chain.map((node) => node.id)
   const duplicate = ids.find((id, index) => ids.indexOf(id) !== index)
   if (duplicate !== undefined) add(t('error.chainDuplicate', { node: duplicate }), 'E_CHAIN')

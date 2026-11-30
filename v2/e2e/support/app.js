@@ -160,16 +160,21 @@ export async function saveCard(page) {
  */
 export async function saveDraft(page) {
   await page.locator('[data-save-card]').click()
-  // 上一次的硬错误清单可能还在页面上（成功后才清）—— 三个标记里先出现的那个就是这次的结果
-  await expect(page.locator('[data-save-warning], [data-save-ok], [data-save-errors]').first()).toBeVisible({
-    timeout: 5_000,
-  })
-  if ((await page.locator('[data-save-warning]').count()) > 0) {
+  // 等这一次保存「有结果」：三态里任意一个出现即可；随后再断言它们互斥
+  await page.waitForFunction(
+    `() => document.querySelector('[data-save-warning], [data-save-ok], [data-save-errors]') !== null`,
+    null,
+    { timeout: 5_000 },
+  )
+  const warning = page.locator('[data-save-warning]')
+  const errors = page.locator('[data-save-errors]')
+  if ((await warning.count()) > 0) {
+    // 硬校验通过了才会弹警告层 ⇒ 上一次的硬错误清单到这一刻必须已经清掉（不许两态并存）
+    await expect(errors, '警告层出现时硬错误清单必须已经清空').toHaveCount(0)
     await page.locator('[data-warning-save]').click()
-    // 警告层只在硬校验通过后出现 ⇒ 确认「仍然保存」必然走到成功
     await expect(page.locator('[data-save-ok]')).toBeVisible()
   }
-  return page.locator('[data-save-error]').count()
+  return errors.count()
 }
 
 /** 当前 localStorage 用到的键（看有没有往 tg2.* 之外写） */

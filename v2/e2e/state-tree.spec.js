@@ -614,7 +614,12 @@ test('校验拦截 · 初始值越界：不写盘；改回合法值后能保存'
   await expect(page.locator('[data-initial-path="2.2"]'), '草稿保留').toHaveValue('999')
 
   await page.locator('[data-initial-path="2.2"]').fill('90')
-  expect(await save(page)).toBe(0)
+  // 第二次保存：硬校验通过、警告层出现 —— 上一次的红色错误清单到这一刻必须已经清掉
+  await page.locator('[data-save-card]').click()
+  await expect(page.locator('[data-save-warning]')).toBeVisible()
+  await expect(page.locator('[data-save-errors]'), '硬校验通过后旧错误清单必须清掉').toHaveCount(0)
+  await page.locator('[data-warning-save]').click()
+  await expect(page.locator('[data-save-ok]')).toBeVisible()
   const saved = (await readStorage(page, KEYS.cards))[0]
   expect(saved.state.find((item) => item.code === '2').initial['2.2']).toBe(90)
 })

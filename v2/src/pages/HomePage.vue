@@ -50,11 +50,12 @@ const selectedCardId = ref<string | null>(null)
 const renaming = ref<{ kind: 'card' | 'save'; id: string } | null>(null)
 const renameValue = ref('')
 /**
- * 等着确认的删除：合法项按 `id` 认人，**坏项按那一行的 `raw` 引用认人**
- * （坏项没有合法对象，id 可能缺失 / 不是字符串，不能拿它当身份）。
+ * 等着确认的删除：合法项按 `id` 认人；**坏项按那一行的下标认人**
+ * （坏项没有合法对象，`id` 可能缺失 / 不是字符串；`raw` 还可能重复 —— 例如盘上就是 `[42, 42]`，
+ * 按 raw 值比会把两条一起删掉，所以只认下标）。
  */
 const confirming = ref<
-  { kind: 'card' | 'save'; id: string } | { kind: 'invalid'; list: 'card' | 'save'; raw: unknown } | null
+  { kind: 'card' | 'save'; id: string } | { kind: 'invalid'; list: 'card' | 'save'; index: number } | null
 >(null)
 
 /** 元素上的 `id` / `name`：坏项不过校验，所以只按形状取（拿不到就不显示） */
@@ -181,12 +182,12 @@ function confirmDelete(): void {
   if (!target) return
   try {
     if (target.kind === 'invalid') {
-      // 坏项：只删这一条 raw，不修它、不归一化它；别的项（含别的坏项）原样留着
+      // 坏项：只删**下标那一条**，不修它、不归一化它；别的项（含别的坏项、值相同的重复项）原样留着
       if (target.list === 'card') {
-        cardEntries.value = cardEntries.value.filter((entry) => entry.raw !== target.raw)
+        cardEntries.value = cardEntries.value.filter((_, at) => at !== target.index)
         writeCards()
       } else {
-        saveEntries.value = saveEntries.value.filter((entry) => entry.raw !== target.raw)
+        saveEntries.value = saveEntries.value.filter((_, at) => at !== target.index)
         writeSaves()
       }
       return
@@ -314,7 +315,7 @@ function go(hash: string): void {
                 <button
                   type="button"
                   data-invalid-card-delete
-                  @click.stop="confirming = { kind: 'invalid', list: 'card', raw: entry.raw }"
+                  @click.stop="confirming = { kind: 'invalid', list: 'card', index }"
                 >
                   {{ t('common.delete') }}
                 </button>
@@ -396,7 +397,7 @@ function go(hash: string): void {
                 <button
                   type="button"
                   data-invalid-save-delete
-                  @click.stop="confirming = { kind: 'invalid', list: 'save', raw: entry.raw }"
+                  @click.stop="confirming = { kind: 'invalid', list: 'save', index }"
                 >
                   {{ t('common.delete') }}
                 </button>

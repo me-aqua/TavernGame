@@ -83,7 +83,7 @@ v2/
 
 - 新建卡 `state = [{ code:'0', name:'时间', note:'', type:'time', timeMode:'year-minute', initial:{year:1024,month:1,day:1,hour:8,minute:0}, holidays:{international:false,china:false,traditional:false} }]`，`prompts = [{ id:'opening', title:'开场', body:'' }]`；每张卡都带 `opening`（新建 / 删不掉 / 排第一，标题来自 `card.openingTitle`）。
 - 新增状态元素 / 提示词块不自动进入任何节点的 `reads` / `writable`，作者用眼睛打开。
-- **新增工作流节点**（阶段 6）：只能加**普通节点**（时间 / 输出各恰好一个，由硬约束守），id 取链上未用的最小编号 `node-1`…（`time` / `output` 的 id 固定），默认字段逐字 `{ id:'node-N', type:'normal', name:'新节点', reads:[], writable:[], readsUpstream:[], historyTurns:0, retryCount:0, prompt:'' }`，插在输出节点前一个位置。节点 id 是 `readsUpstream` 的身份：重命名节点不改 id，删节点时该 id 从每个节点的 `readsUpstream` 里清掉。没有类型下拉（`time` / `normal` / `output` 创建后不能互转）。
+- **新增工作流节点**（阶段 6）：只能加**普通节点**（时间 / 输出各恰好一个，由硬约束守），id 取链上未用的最小编号 `node-1`…（新建卡用 `time` / `output` 这两个名字，手写卡的节点 id 只要非空且唯一即可，硬校验不强制这两个名字），默认字段逐字 `{ id:'node-N', type:'normal', name:'新节点', reads:[], writable:[], readsUpstream:[], historyTurns:0, retryCount:0, prompt:'' }`，插在输出节点前一个位置。节点 id 是 `readsUpstream` 的身份：重命名节点不改 id，删节点时该 id 从每个节点的 `readsUpstream` 里清掉。没有类型下拉（`time` / `normal` / `output` 创建后不能互转）。
 - **不做旧卡兼容 / 迁移**：没有 `normalizeCard`；`type:'string'`、`{day,hour}` 时间、缺 `opening`、带 `proof`、`readsUpstream` 是布尔的老卡，`validateCard` 直接报中文 `E_VALIDATION`（链规矩坏了是 `E_CHAIN`），不补字段。
 - `readsUpstream` 是节点 id 数组，只能引用链上排在它前面的节点（自己与下游 ⇒ `E_CHAIN`）；空数组 = 不读上游。
 - `historyTurns`：最近 N 条叙事 + 最近 N 条行动（含本回合）；本回合输入恒为历史块最后一个 `<第{save.turn + 1}轮·玩家输入>` 块（详见 §5）。
@@ -392,7 +392,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 命中就抛 `E_CHAIN`，`message` 里必须写出**节点 id** 或**规则名**：
 
 - `chain` 至少 1 个节点；`type === 'output'` 恰好 1 个（0 个 / ≥2 个都错）；`type === 'time'` **恰好 1 个**（0 个 / ≥2 个都错）；**`output` 必须在数组最后一位**（它后面还有节点 ⇒ `E_CHAIN`），其余节点全部是 `normal`（0..n 个）。
-- 节点 `type` 只能是 `'time' | 'normal' | 'output'`（别的值 ⇒ `E_VALIDATION`）；节点 `id` 唯一；`historyTurns` 是 ≥0 的整数；`retryCount` 缺省合法（按 0），给了就必须是 `0..5` 的整数（`-1` / `6` / `1.5` / `'1'` ⇒ `E_CHAIN`，`detail = { nodeId, retryCount }`，`message` 点名节点 id 与区间）。
+- 节点 `type` 只能是 `'time' | 'normal' | 'output'`（别的值 ⇒ `E_VALIDATION`）；节点 `id` **非空**（空串 / 全空白 ⇒ `E_CHAIN`，`message` 点名第几个节点）且**全链唯一**（重复 ⇒ `E_CHAIN`）；`historyTurns` 是 ≥0 的整数；`retryCount` 缺省合法（按 0），给了就必须是 `0..5` 的整数（`-1` / `6` / `1.5` / `'1'` ⇒ `E_CHAIN`，`detail = { nodeId, retryCount }`，`message` 点名节点 id 与区间）。`time` / `output` 的 id **不强制**固定成 `time` / `output`（新建卡与新建节点用这两个名字，手写卡别的名字也合法）。
 - `readsUpstream` 里的每个 id 都必须在链上，且**排在它前面**（首节点只能为空）。
 - `reads` 引用必须存在（提示词 id、元素 code、合法的 `<code>.0` 自身值路径，或**数组字段引用** `2.4.1` / `2.4.2.2.1`）；`writable` 引用必须是元素 code、合法的 `<code>.0` 或数组字段引用；悬空 / 叶子 `.0` / 时间 `0.0` / `2.4.0` / 字段的 `.0`（`2.4.1.0`）⇒ `E_VALIDATION`（点名那个引用）。
 - **写权限只由 `writable` 决定**：`time` / `normal` 都可以写任意 code（含 `'0'` 与数组容器 code），工具按 code 覆盖到的值路径派生；`output` 的必须是 `[]`。
@@ -440,7 +440,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 存档行：`[data-save-id="<id>"]`（点击进对话页）、`[data-save-name]`、`[data-save-meta]`（含卡名与回合数数字）、`[data-save-edit]`（在改名 / 删除左边，进 `#/edit-save/:saveId`）、`[data-save-rename]`、`[data-save-delete]`。
 - 删除确认：`[data-confirm]`，只有 `[data-confirm-ok]` 真删、`[data-confirm-cancel]` 取消；删卡只删 `tg2.cards` 这一张（存档全留、`tg2.nodeModels[cardId]` 保留，确认文案说存档保留）；删存档只删那一份（确认文案说不能撤销）。
 - 空态：无卡 `[data-empty-cards]` 可见（「还没有游戏卡」），无存档 `[data-empty-saves]` 可见。
-- 坏项逐行标记：非法行带 `[data-invalid-card]` / `[data-invalid-save]` + `[data-invalid-badge]` + `[data-invalid-name]` + `[data-invalid-reason]`（中文 `error.message`），**正常入口一个都不给**（不选中 / 不编辑 / 不改名 / 不删除 / 点了不跳页），只留一颗删除 `[data-invalid-card-delete]` / `[data-invalid-save-delete]`（与合法行的 `[data-card-delete]` / `[data-save-delete]` **不同名**）。删坏项走同一套 `[data-confirm]` 确认层，确认后**只从 entries 里滤掉这一条 raw**（坏项没有合法对象、`id` 可能缺失或不是字符串 ⇒ 认人用那一行的 raw 引用 / 下标，不靠 id）；删非法卡不级联存档、不动 `tg2.nodeModels`，删非法存档不动卡。合法行照旧。
+- 坏项逐行标记：非法行带 `[data-invalid-card]` / `[data-invalid-save]` + `[data-invalid-badge]` + `[data-invalid-name]` + `[data-invalid-reason]`（中文 `error.message`），**正常入口一个都不给**（不选中 / 不编辑 / 不改名 / 不删除 / 点了不跳页），只留一颗删除 `[data-invalid-card-delete]` / `[data-invalid-save-delete]`（与合法行的 `[data-card-delete]` / `[data-save-delete]` **不同名**）。删坏项走同一套 `[data-confirm]` 确认层，确认后**只从 entries 里删掉那一行**（坏项没有合法对象、`id` 可能缺失或不是字符串；`raw` 的值还可能重复——盘上就是 `[42, 42]` 时按 raw 值比会删掉两条 ⇒ 坏项按**行下标**认人，dialog 打开时记下目标，写回时只滤掉那一个下标）；删非法卡不级联存档、不动 `tg2.nodeModels`，删非法存档不动卡。合法行照旧。
 - 写走宽松写：只替换合法项，坏项 **JSON 值**不变；存档卡名按「现存卡名 → 快照名 → 中性回退」；快照缺名字 / 快照本身不是合法卡 ⇒ 坏项；整表坏 JSON / 顶层不是数组 ⇒ 错误页，且不渲染列表与新建按钮。
 - 列表三态（首页卡行 / 存档行 / 状态行 / 提示词块共用）：默认浅底（`--panel`）+ 深字（`--ink`）、悬停只把边框变深（不铺底色）、选中 = 深底浅字（浅色主题 `--active-bg` #927049 / `--active-ink` #fff，深色主题反过来用 `--accent` / `--accent-ink`）+ 字重 600，对比度 ≥4.5；坏项虚线 danger 边框。
 - 判据：`lists.spec.js` / `empty.spec.js` / `snapshot.spec.js` / `invalid-items.spec.js` / `list-styles.spec.js`。

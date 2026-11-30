@@ -86,6 +86,10 @@ export function useEditorChain(options: EditorChainOptions): {
       options.fail(cause)
       return
     }
+    // 落点就是它原来的位置（例如「拖到前一个兄弟的后面」）：零写入 —— 不压撤销栈、不标脏
+    const before = current.chain.map((node) => node.id).join('\n')
+    const after = result.card.chain.map((node) => node.id).join('\n')
+    if (before === after) return
     options.update(result.card)
     if (result.removedUpstream > 0) {
       cleanedText.value = t('editor.chainCleaned', { count: result.removedUpstream })

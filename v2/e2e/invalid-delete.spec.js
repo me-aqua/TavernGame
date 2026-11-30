@@ -15,7 +15,7 @@
  * 所以存活项用「两边 `JSON.parse` 之后深相等」量；取消那一格要求**一个字节都不写**，才用原始字符串比。
  */
 import { expect, test } from '@playwright/test'
-import { boot, CJK, KEYS, makeCard, makeSave, MOCK_PRESET, readRaw } from './support/app.js'
+import { boot, CJK, KEYS, makeCard, makeSave, MOCK_PRESET, nodeModelsFor, readRaw } from './support/app.js'
 
 const CARD_ID = 'c1'
 const SAVE_ID = 's1'
@@ -51,10 +51,17 @@ test('非法卡可以删：不靠 id、只删那一条；取消不写盘；合�
   const badNoId = badCard('BAD_CARD_NO_ID', undefined)
   const badNumericId = badCard('BAD_CARD_NUMERIC_ID', 42)
   await boot(page, {
-    storage: { [KEYS.cards]: [card, badNoId, badNumericId], [KEYS.presets]: [MOCK_PRESET] },
+    storage: {
+      [KEYS.cards]: [card, badNoId, badNumericId],
+      [KEYS.saves]: [makeSave(card)],
+      [KEYS.presets]: [MOCK_PRESET],
+      [KEYS.nodeModels]: { [card.id]: nodeModelsFor(card) },
+    },
   })
   const rawBefore = await readRaw(page, KEYS.cards)
   const before = JSON.parse(rawBefore)
+  const savesBefore = await readRaw(page, KEYS.saves)
+  const modelsBefore = await readRaw(page, KEYS.nodeModels)
   const homeUrl = page.url()
 
   await expect(page.locator('[data-invalid-card]'), '两条坏卡各一行').toHaveCount(2)
@@ -103,6 +110,10 @@ test('非法卡可以删：不靠 id、只删那一条；取消不写盘；合�
     after.some((entry) => entry.name === 'BAD_CARD_NO_ID'),
     '被删的坏卡还留在盘上',
   ).toBe(false)
+  // 不级联：删非法卡不动存档 / 不动模型映射
+  expect(await readRaw(page, KEYS.saves), '删非法卡不许动存档').toBe(savesBefore)
+  expect(await readRaw(page, KEYS.nodeModels), '删非法卡不许动模型映射').toBe(modelsBefore)
+  await expect(page.locator(`[data-save-id="${SAVE_ID}"]`), '合法存档不能被级联删掉').toBeVisible()
 
   // 刷新后：被删那一行不再出现，另一条坏卡与合法卡照旧
   await page.reload()
@@ -126,6 +137,7 @@ test('非法存档可以删：不靠 id、只删那一条；取消不写盘；�
   })
   const rawBefore = await readRaw(page, KEYS.saves)
   const before = JSON.parse(rawBefore)
+  const cardsBefore = await readRaw(page, KEYS.cards)
   const homeUrl = page.url()
 
   await expect(page.locator('[data-invalid-save]'), '两条坏存档各一行').toHaveCount(2)
@@ -173,6 +185,8 @@ test('非法存档可以删：不靠 id、只删那一条；取消不写盘；�
     after.some((entry) => entry.name === 'BAD_SAVE_NO_ID'),
     '被删的坏存档还留在盘上',
   ).toBe(false)
+  // 不级联：删非法存档不动卡
+  expect(await readRaw(page, KEYS.cards), '删非法存档不许动卡').toBe(cardsBefore)
 
   // 刷新后：被删那一行不再出现，另一条坏存档与合法存档照旧
   await page.reload()
@@ -181,4 +195,46 @@ test('非法存档可以删：不靠 id、只删那一条；取消不写盘；�
   await expect(invalidSaveRow(page, 'BAD_SAVE_NO_ID')).toHaveCount(0)
   await expect(invalidSaveRow(page, 'BAD_SAVE_NUMERIC_ID')).toHaveCount(1)
   await expect(page.locator(`[data-save-id="${SAVE_ID}"]`)).toBeVisible()
+})
+
+test('重复的坏 raw（卡：42 / 42）：删第一行只少一条，另一条原样留着', async ({ page }) => {
+  const card = makeCard()
+  await boot(page, { storage: { [KEYS.cards]: [card, 42, 42], [KEYS.presets]: [MOCK_PRESET] } })
+  await expect(page.locator('[data-invalid-card]'), '两条坏 raw 各一行').toHaveCount(2)
+
+  await page.locator('[data-invalid-card]').first().locator('[data-invalid-card-delete]').click()
+  await expect(page.locator('[data-confirm]')).toBeVisible()
+  await page.locator('[data-confirm-ok]').click()
+  await expect(page.locator('[data-confirm]')).toHaveCount(0)
+  await expect(page.locator('[data-invalid-card]'), '只删掉一条').toHaveCount(1)
+
+  const after = await parsed(page, KEYS.cards)
+  expect(after, '合法卡 + 剩下的那条坏 raw').toHaveLength(2)
+  expect(after[0]).toEqual(card)
+  expect(after[1], '值相同的另一条不许被一起删掉').toBe(42)
+
+  await page.reload()
+  await expect(page.locator('[data-invalid-card]')).toHaveCount(1)
+})
+
+test('重复的坏 raw（存档：42 / 42）：删第一行只少一条，另一条原样留着', async ({ page }) => {
+  const card = makeCard()
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card), 42, 42], [KEYS.presets]: [MOCK_PRESET] },
+  })
+  await expect(page.locator('[data-invalid-save]'), '两条坏 raw 各一行').toHaveCount(2)
+
+  await page.locator('[data-invalid-save]').first().locator('[data-invalid-save-delete]').click()
+  await expect(page.locator('[data-confirm]')).toBeVisible()
+  await page.locator('[data-confirm-ok]').click()
+  await expect(page.locator('[data-confirm]')).toHaveCount(0)
+  await expect(page.locator('[data-invalid-save]'), '只删掉一条').toHaveCount(1)
+
+  const after = await parsed(page, KEYS.saves)
+  expect(after, '合法存档 + 剩下的那条坏 raw').toHaveLength(2)
+  expect(after[0]).toEqual(makeSave(card))
+  expect(after[1], '值相同的另一条不许被一起删掉').toBe(42)
+
+  await page.reload()
+  await expect(page.locator('[data-invalid-save]')).toHaveCount(1)
 })

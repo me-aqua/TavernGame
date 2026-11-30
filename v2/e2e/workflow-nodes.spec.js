@@ -77,6 +77,18 @@ function idleNodeCard() {
   return { ...base, chain: [...chain.slice(0, -1), makeNode('idle', 'normal'), chain.at(-1)] }
 }
 
+/** 零警告基线 + 一个整数根（把它的初始值改成越界，就得到一条硬错误） */
+function hardErrorCard() {
+  const base = threeNodeCard()
+  return {
+    ...base,
+    state: [
+      ...base.state,
+      { code: '3', name: 'score', note: '', type: 'integer', min: 0, max: 10, initial: { 3: 5 } },
+    ],
+  }
+}
+
 async function openEditor(page, card = flowCard()) {
   await boot(page, { storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] } })
   await page.goto(`${APP_PATH}${route.edit(CARD_ID)}`)
@@ -157,8 +169,9 @@ test('标题行：＋ 在「工作流」右边；点一下在 output 前加普�
   expect(saved.chain.map((item) => item.id)).toEqual(['time', 'check', 'extra', 'node-1', 'output'])
   expect(
     saved.chain.find((item) => item.id === 'node-1'),
-    '新节点字段逐字落盘',
-  ).toMatchObject({
+    '新节点字段逐字落盘（整条对象，不是包含匹配）',
+  ).toEqual({
+    id: 'node-1',
     type: 'normal',
     name: '新节点',
     reads: [],
@@ -409,8 +422,23 @@ test('保存警告：节点没有读 / 没有写 —— 同层聚合、取消不
 test('正向控制：零警告的卡保存不弹警告层', async ({ page }) => {
   await openEditor(page, threeNodeCard())
 
-  await saveCard(page)
+  // 直接点保存：不许用 saveCard 之类的助手（那会把警告点掉，判据就成了假绿）
+  await page.locator('[data-save-card]').click()
+  await expect(page.locator('[data-save-ok]'), '零警告 ⇒ 直接保存成功').toBeVisible()
   await expect(page.locator('[data-save-warning]'), '没有可警告的东西 ⇒ 不弹').toHaveCount(0)
+  await expect(page.locator('[data-save-errors]')).toHaveCount(0)
+  expect((await storedCard(page)).chain.map((item) => item.id)).toEqual(['time', 'check', 'output'])
+})
+
+test('硬校验失败：只出错误清单，不弹警告层（§8.3.6）', async ({ page }) => {
+  await openEditor(page, hardErrorCard())
+  await page.locator('[data-state-item="3"]').click()
+  await page.locator('[data-field="initial"]').fill('999')
+
+  await page.locator('[data-save-card]').click()
+  await expect(page.locator('[data-save-errors]'), '越界是硬错误').toBeVisible()
+  await expect(page.locator('[data-save-warning]'), '硬校验失败时警告层不许出现').toHaveCount(0)
+  await expect(page.locator('[data-save-ok]')).toHaveCount(0)
 })
 
 test('细条宽度固定：拖左栏 / 右栏分隔条都不改变细条宽度', async ({ page }) => {

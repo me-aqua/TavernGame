@@ -36,8 +36,8 @@
   容器只要任一后代被用也算用到，`<code>.0` 只覆盖自身值，字典字段引用不覆盖键列）。
 - **非法卡 / 非法存档也能删（2026-11-30 追加）**：首页的坏项行右侧多一颗删除
   （`[data-invalid-card-delete]` / `[data-invalid-save-delete]`，与合法行的删除钩子不同名），
-  走同一套 `[data-confirm]` 确认；确认后**只删那一条 raw**（按 raw 引用认人，坏项没有 id 或 id 不是字符串也删得掉），
-  合法项与另一条坏项的值一个字不改。删非法卡不级联存档、不动 `tg2.nodeModels`；删非法存档不动卡。
+  走同一套 `[data-confirm]` 确认；确认后**只删那一行**（按行下标认人：坏项没有 id 或 id 不是字符串也删得掉，
+  raw 值重复时也只删点中的那一条），合法项与另一条坏项的值一个字不改。删非法卡不级联存档、不动 `tg2.nodeModels`；删非法存档不动卡。
   编辑 / 改名 / 选中 / 进游戏这些入口在坏项行上照旧没有。
 - **判据**：新增 `v2/tests/chain-edit.test.js`（17 条）+ `v2/tests/save-warnings.test.js`（11 条）+
   `v2/e2e/workflow-nodes.spec.js`（9 条）+ `v2/e2e/invalid-delete.spec.js`（2 条）；硬约束收紧为

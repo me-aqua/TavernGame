@@ -83,6 +83,8 @@ export function useEditorSave(options: EditorSaveOptions): {
       savedOk.value = false
       return
     }
+    // 硬校验过了：上一次的红色错误清单到这一刻已经过期 —— 警告层弹出来时它不许还挂在页上
+    saveIssues.value = []
     const warnings = saveWarnings(draft)
     if (warnings.length > 0) {
       pendingWarnings.value = warnings

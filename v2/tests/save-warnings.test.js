@@ -120,12 +120,13 @@ describe('unused-state：状态元素没有被任何节点读或写（契约 §5
     expect(saveWarnings(dictCard(['1'], ['1.1']))).toEqual([])
   })
 
-  it('只读字典字段列 ⇒ 键元素 .0 仍报 unused，兄弟字段也仍报', async () => {
+  it('只读字典字段列 ⇒ 容器本身不报、键元素 .0 与兄弟字段仍报', async () => {
     const { saveWarnings } = await loadChainEdit()
     // 写权限挂在时间元素 0 上（普通节点也能写时间），让「只读字段列」这件事单独成立
     const warnings = saveWarnings(dictCard(['1.1'], ['0']))
     const codes = unusedCodes(warnings)
 
+    expect(codes, '读的是它的后代 ⇒ 字典容器本身算被用到（反向祖先规则）').not.toContain('1')
     expect(codes, '键元素 .0 不由模板字段覆盖').toContain('1.0')
     expect(codes, '字段引用不覆盖兄弟字段 1.2').toContain('1.2')
     expect(codes, '读到的字段 1.1 不算 unused').not.toContain('1.1')
