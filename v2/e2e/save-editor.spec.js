@@ -10,6 +10,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  saveCard,
   APP_PATH,
   boot,
   createSave,
@@ -139,8 +140,7 @@ test.describe('存档编辑器：禁用项', () => {
     }
 
     // 不做初始值编辑也要能正常保存
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
   })
 })
 
@@ -172,8 +172,7 @@ test.describe('存档编辑器：允许的编辑落到快照', () => {
     await page.locator('[data-state-item="2"] [data-eyes="read"]').click()
 
     // 存档编辑器与卡编辑器同一套语义：点【保存】才校验 + 落盘
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const saved = (await readStorage(page, KEYS.saves))[0]
     expect(saved.cardSnapshot.prompts.find((prompt) => prompt.id === 'pr1').body).toBe('SAVE_BODY_EDIT')

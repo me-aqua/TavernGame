@@ -21,6 +21,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  saveDraft,
   KEYS,
   MOCK_PRESET,
   boot,
@@ -122,9 +123,7 @@ async function select(page, code) {
 
 /** 点保存并等结果出现；返回中文错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 左栏当前行清单：`[code, name]` 按 DOM 顺序 */

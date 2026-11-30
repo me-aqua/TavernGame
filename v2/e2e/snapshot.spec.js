@@ -7,6 +7,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  saveCard,
   APP_PATH,
   boot,
   createSave,
@@ -43,8 +44,7 @@ test('改初值与节点提示词之后：旧存档仍按旧卡跑，新存档�
   await page.locator('[data-field="initial"]').fill('VAL_PLACE_NEW')
   await page.locator('[data-node-id="output"]').click()
   await page.locator('[data-node-prompt]').fill('NODE_OUT_EDITED')
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible()
+  await saveCard(page)
 
   // ---- 旧存档：跑一回合，prompt 里还是旧卡（trace 卡片按节点分 ⇒ 读输出节点那一张）
   await openStory(page, CARD_ID, 's1', { debug: true })

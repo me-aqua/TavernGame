@@ -31,7 +31,7 @@
  *    只有保存那一步说得清。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { refCard, refSave } from './support/ref-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -73,9 +73,7 @@ async function select(page, code) {
 
 /** 点保存并等结果出现；返回错误清单条数（0 = 存下去了） */
 async function savePage(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 保存被拦，且错误清单点名：存档 id / 引用元素 / 当前值 / 新约束（§4 末条） */

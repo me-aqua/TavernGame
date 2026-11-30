@@ -10,7 +10,7 @@
  * 判据只认契约 §2.2 的 data-* 钩子；界面文案（「当前值」这类）不在这里钉。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveCard, APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { holdCard, holdItems, holdSave } from '../tests/support/array-fixtures.js'
 
 const SAVE_ID = 's-root-current'
@@ -148,8 +148,7 @@ test('A3 当前值树只读；保存前后 save.tree 逐字段不变', async ({ 
   await expect(block.locator('[data-array-remove]')).toHaveCount(0)
 
   const before = (await readStorage(page, KEYS.saves))[0].tree
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible()
+  await saveCard(page)
   const after = (await readStorage(page, KEYS.saves))[0].tree
   expect(after, '当前值树是只读的：保存不许改 save.tree').toEqual(before)
 })

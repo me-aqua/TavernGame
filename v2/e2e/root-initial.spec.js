@@ -12,7 +12,7 @@
  * ⚠️ 种子数据是新形状（`v6-fixtures`）；功能没做时应用打不开它 ⇒ 这一份全红。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
+import { saveCard, APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
 import { elementOf, v6Card, v6Save } from '../tests/support/v6-fixtures.js'
 
 const CARD_ID = 'c-v6'
@@ -81,8 +81,7 @@ test.describe('A4 初始值块跟着「根」走', () => {
     await selectElement(page, '1')
 
     await page.locator('[data-initial-path="1.1.1"]').fill('NEW_SITE')
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const card = await readCard(page)
     expect(card.state.find((item) => item.code === '1').initial['1.1.1']).toBe('NEW_SITE')
@@ -98,8 +97,7 @@ test.describe('A4 初始值块跟着「根」走', () => {
     await page.locator('[data-state-type]').selectOption('text')
     // 自己那一格走 `[data-field="initial"]`（后代才走 `[data-initial-path]`）
     await page.locator('[data-field="initial"]').fill('WORLD_OWN')
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const card = await readCard(page)
     expect(elementOf(card, '1').initial['1.0']).toBe('WORLD_OWN')
@@ -112,8 +110,7 @@ test.describe('A2 增 / 删 / 换类型与根 initial 同步', () => {
     await openEditor(page)
     await selectElement(page, '1.1')
     await page.locator('[data-add-child="1.1"]').click()
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const card = await readCard(page)
     const root = elementOf(card, '1')
@@ -127,8 +124,7 @@ test.describe('A2 增 / 删 / 换类型与根 initial 同步', () => {
     await openEditor(page)
     await selectElement(page, '2.1')
     await page.locator('[data-add-child="2.1"]').click()
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const card = await readCard(page)
     const root = elementOf(card, '2')
@@ -143,8 +139,7 @@ test.describe('A2 增 / 删 / 换类型与根 initial 同步', () => {
     await selectElement(page, '1')
     await page.locator('[data-state-item="1.1.1"] [data-delete-state]').click()
     await page.locator('[data-confirm-ok]').click()
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const card = await readCard(page)
     const root = elementOf(card, '1')
@@ -162,8 +157,7 @@ test.describe('A2 增 / 删 / 换类型与根 initial 同步', () => {
     if ((await page.locator('[data-confirm]').count()) > 0) {
       await page.locator('[data-confirm-ok]').click()
     }
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const card = await readCard(page)
     expect(elementOf(card, '1.2').type).toBe('integer')

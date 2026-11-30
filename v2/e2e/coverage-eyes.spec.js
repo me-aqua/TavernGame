@@ -11,7 +11,7 @@
  * 判据只用既有 `data-*` 钩子：`[data-state-item] [data-eyes="read"|"write"]` 的 `data-on`。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveCard, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { cardWithRefs, coverageCard } from '../tests/support/coverage-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -31,10 +31,7 @@ async function openEditor(page, card) {
 
 /** 点保存并等结果出现 */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]'), '保存应当成功（权限引用都合法）').toBeVisible({
-    timeout: 5_000,
-  })
+  await saveCard(page)
 }
 
 /** 盘上这张卡 `check` 节点的两面眼睛 */

@@ -11,7 +11,16 @@
  * ⚠️ 种子数据是新形状；功能没做时应用打不开它 ⇒ 这一份全红。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, MOCK_PRESET, playTurn, openStory, readStorage } from './support/app.js'
+import {
+  saveCard,
+  APP_PATH,
+  boot,
+  KEYS,
+  MOCK_PRESET,
+  playTurn,
+  openStory,
+  readStorage,
+} from './support/app.js'
 import { cardWithTime, holidaysV6, v6Save } from '../tests/support/v6-fixtures.js'
 
 /** 一张卡 + 一份存档 + mock 预设 */
@@ -117,8 +126,7 @@ test.describe('B4 勾选 → 保存 → 提示词（整条 UI 链路）', () => 
     const checkbox = page.locator('[data-holiday="international"]')
     await expect(checkbox).not.toBeChecked()
     await checkbox.check()
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     // 2) 落盘的是卡的 holidays（不是只改了界面）
     const cards = await readStorage(page, KEYS.cards)

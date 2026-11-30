@@ -392,40 +392,40 @@ describe('引擎：同一回合内的写入立刻可见（P2）', () => {
     expect(result.save.tree['1']).toBe('mock-t1')
   })
 
-  it('写入发生在下游：把写元素的节点挪到输出节点之后，输出节点看到的是初值', async () => {
+  it('把写元素的节点挪到输出节点之后 ⇒ 新契约下链非法：output 必须最后，runTurn 抛 E_CHAIN', async () => {
     const base = makeCard()
     const chain = base.chain.map((node) =>
       node.id === 'output' ? { ...node, reads: ['1'], readsUpstream: [] } : node,
     )
-    // 把判定节点挪到输出节点后面：于是输出节点看到的是**初值**（还没人写）
+    // 旧形状（判定节点排在输出节点后面）在阶段 6 已非法（§2.1 C4）—— 这里钉的是「引擎直接拒」
     const card = { ...base, chain: [chain[0], chain[2], chain[3], chain[1]] }
-    const result = await turn({ card, save: makeSave(card), action: 'act one' })
-    expect(traceOf(result, 'output').prompt).toContain('VAL_PLACE_A1')
-    expect(result.save.tree['1']).toBe('mock-t1')
+    await expect(turn({ card, save: makeSave(card), action: 'act one' })).rejects.toMatchObject({
+      code: 'E_CHAIN',
+    })
   })
 })
 
-describe('引擎：上游输出按节点名单取', () => {
-  it('点名的上游把**它这一回合的输出**交给下游的提示词（链顺序即执行顺序）', async () => {
+describe('引擎：上游输出按节点名单取（output 固定最后后，output 不能排在别的节点前面）', () => {
+  it('把输出节点放到链首 ⇒ 新契约下链非法，runTurn 抛 E_CHAIN（§2.1 C4）', async () => {
     const base = makeCard()
-    // 把输出节点放到链首：它先跑，正文已经产出；后面的普通节点点名读它 ⇒ 拿到的是本回合正文
     const output = { ...base.chain[3], reads: [], readsUpstream: [], prompt: '' }
     const reader = {
       ...makeNode('reader', 'normal', { readsUpstream: ['output'], prompt: 'NODE_READER' }),
     }
     const card = { ...base, chain: [output, reader] }
-    const result = await turn({ card, save: makeSave(card), action: 'act one' })
-    expect(traceOf(result, 'reader').prompt).toContain('[mock] turn 1: act one')
-    expect(traceOf(result, 'reader').prompt).toContain('NODE_READER')
+    await expect(turn({ card, save: makeSave(card), action: 'act one' })).rejects.toMatchObject({
+      code: 'E_CHAIN',
+    })
   })
 
-  it('没点名上游的节点：即使前面节点有输出，提示词里也一个字都没有', async () => {
+  it('链里有节点排在 output 之后（即使它不点名上游）⇒ 同样 E_CHAIN', async () => {
     const base = makeCard()
     const output = { ...base.chain[3], reads: [], readsUpstream: [], prompt: '' }
     const reader = { ...makeNode('reader', 'normal', { readsUpstream: [], prompt: 'NODE_READER' }) }
     const card = { ...base, chain: [output, reader] }
-    const result = await turn({ card, save: makeSave(card), action: 'act one' })
-    expect(traceOf(result, 'reader').prompt).not.toContain('[mock] turn 1')
+    await expect(turn({ card, save: makeSave(card), action: 'act one' })).rejects.toMatchObject({
+      code: 'E_CHAIN',
+    })
   })
 })
 

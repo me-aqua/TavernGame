@@ -19,8 +19,9 @@ v2/
   tsconfig.json  strict + include src/**/*.ts|vue + stories/**/*.ts + .storybook/**/*.ts
   scripts/check-lines.mjs  v2 文件长度闸（800 行）
   src/  main.ts  router.ts  i18n.ts  env.d.ts
-    core/  storage.ts errors.ts prompt.ts engine.ts schema.ts statetree.ts mock.ts tool-definitions.ts (+ provider.ts deadline.ts types.ts)
+    core/  storage.ts errors.ts prompt.ts engine.ts schema.ts statetree.ts chain-edit.ts mock.ts tool-definitions.ts (+ provider.ts deadline.ts types.ts)
        statetree 的活按种类分在 state-codes / state-values / state-array / state-data / state-issues（statetree 只留导出面）
+       chain-edit 管工作流节点的增删 / 换序 / 保存警告（纯函数，不碰 DOM）
     components/*.vue  pages/ HomePage.vue EditorPage.vue PlayPage.vue SettingsPage.vue  locales/zh-CN.json  data/sample-card.json  styles/*.css
   tests/  vitest（node，被测 src/core/**）  e2e/  Playwright（dist/v2）  stories/ .storybook/  组件故事与巡检
 ```
@@ -82,6 +83,7 @@ v2/
 
 - 新建卡 `state = [{ code:'0', name:'时间', note:'', type:'time', timeMode:'year-minute', initial:{year:1024,month:1,day:1,hour:8,minute:0}, holidays:{international:false,china:false,traditional:false} }]`，`prompts = [{ id:'opening', title:'开场', body:'' }]`；每张卡都带 `opening`（新建 / 删不掉 / 排第一，标题来自 `card.openingTitle`）。
 - 新增状态元素 / 提示词块不自动进入任何节点的 `reads` / `writable`，作者用眼睛打开。
+- **新增工作流节点**（阶段 6）：只能加**普通节点**（时间 / 输出各恰好一个，由硬约束守），id 取链上未用的最小编号 `node-1`…（`time` / `output` 的 id 固定），默认字段逐字 `{ id:'node-N', type:'normal', name:'新节点', reads:[], writable:[], readsUpstream:[], historyTurns:0, retryCount:0, prompt:'' }`，插在输出节点前一个位置。节点 id 是 `readsUpstream` 的身份：重命名节点不改 id，删节点时该 id 从每个节点的 `readsUpstream` 里清掉。没有类型下拉（`time` / `normal` / `output` 创建后不能互转）。
 - **不做旧卡兼容 / 迁移**：没有 `normalizeCard`；`type:'string'`、`{day,hour}` 时间、缺 `opening`、带 `proof`、`readsUpstream` 是布尔的老卡，`validateCard` 直接报中文 `E_VALIDATION`（链规矩坏了是 `E_CHAIN`），不补字段。
 - `readsUpstream` 是节点 id 数组，只能引用链上排在它前面的节点（自己与下游 ⇒ `E_CHAIN`）；空数组 = 不读上游。
 - `historyTurns`：最近 N 条叙事 + 最近 N 条行动（含本回合）；本回合输入恒为历史块最后一个 `<第{save.turn + 1}轮·玩家输入>` 块（详见 §5）。
@@ -389,7 +391,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 
 命中就抛 `E_CHAIN`，`message` 里必须写出**节点 id** 或**规则名**：
 
-- `chain` 至少 1 个节点；`type === 'output'` 恰好 1 个（0 个 / ≥2 个都错）；`type === 'time'` 最多 1 个。
+- `chain` 至少 1 个节点；`type === 'output'` 恰好 1 个（0 个 / ≥2 个都错）；`type === 'time'` **恰好 1 个**（0 个 / ≥2 个都错）；**`output` 必须在数组最后一位**（它后面还有节点 ⇒ `E_CHAIN`），其余节点全部是 `normal`（0..n 个）。
 - 节点 `type` 只能是 `'time' | 'normal' | 'output'`（别的值 ⇒ `E_VALIDATION`）；节点 `id` 唯一；`historyTurns` 是 ≥0 的整数；`retryCount` 缺省合法（按 0），给了就必须是 `0..5` 的整数（`-1` / `6` / `1.5` / `'1'` ⇒ `E_CHAIN`，`detail = { nodeId, retryCount }`，`message` 点名节点 id 与区间）。
 - `readsUpstream` 里的每个 id 都必须在链上，且**排在它前面**（首节点只能为空）。
 - `reads` 引用必须存在（提示词 id、元素 code、合法的 `<code>.0` 自身值路径，或**数组字段引用** `2.4.1` / `2.4.2.2.1`）；`writable` 引用必须是元素 code、合法的 `<code>.0` 或数组字段引用；悬空 / 叶子 `.0` / 时间 `0.0` / `2.4.0` / 字段的 `.0`（`2.4.1.0`）⇒ `E_VALIDATION`（点名那个引用）。
@@ -438,14 +440,14 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 存档行：`[data-save-id="<id>"]`（点击进对话页）、`[data-save-name]`、`[data-save-meta]`（含卡名与回合数数字）、`[data-save-edit]`（在改名 / 删除左边，进 `#/edit-save/:saveId`）、`[data-save-rename]`、`[data-save-delete]`。
 - 删除确认：`[data-confirm]`，只有 `[data-confirm-ok]` 真删、`[data-confirm-cancel]` 取消；删卡只删 `tg2.cards` 这一张（存档全留、`tg2.nodeModels[cardId]` 保留，确认文案说存档保留）；删存档只删那一份（确认文案说不能撤销）。
 - 空态：无卡 `[data-empty-cards]` 可见（「还没有游戏卡」），无存档 `[data-empty-saves]` 可见。
-- 坏项逐行标记：非法行带 `[data-invalid-card]` / `[data-invalid-save]` + `[data-invalid-badge]` + `[data-invalid-name]` + `[data-invalid-reason]`（中文 `error.message`），**没有任何入口**（不选中 / 不编辑 / 不改名 / 不删除 / 点了不跳页）；合法行照旧。
+- 坏项逐行标记：非法行带 `[data-invalid-card]` / `[data-invalid-save]` + `[data-invalid-badge]` + `[data-invalid-name]` + `[data-invalid-reason]`（中文 `error.message`），**正常入口一个都不给**（不选中 / 不编辑 / 不改名 / 不删除 / 点了不跳页），只留一颗删除 `[data-invalid-card-delete]` / `[data-invalid-save-delete]`（与合法行的 `[data-card-delete]` / `[data-save-delete]` **不同名**）。删坏项走同一套 `[data-confirm]` 确认层，确认后**只从 entries 里滤掉这一条 raw**（坏项没有合法对象、`id` 可能缺失或不是字符串 ⇒ 认人用那一行的 raw 引用 / 下标，不靠 id）；删非法卡不级联存档、不动 `tg2.nodeModels`，删非法存档不动卡。合法行照旧。
 - 写走宽松写：只替换合法项，坏项 **JSON 值**不变；存档卡名按「现存卡名 → 快照名 → 中性回退」；快照缺名字 / 快照本身不是合法卡 ⇒ 坏项；整表坏 JSON / 顶层不是数组 ⇒ 错误页，且不渲染列表与新建按钮。
 - 列表三态（首页卡行 / 存档行 / 状态行 / 提示词块共用）：默认浅底（`--panel`）+ 深字（`--ink`）、悬停只把边框变深（不铺底色）、选中 = 深底浅字（浅色主题 `--active-bg` #927049 / `--active-ink` #fff，深色主题反过来用 `--accent` / `--accent-ink`）+ 字重 600，对比度 ≥4.5；坏项虚线 danger 边框。
 - 判据：`lists.spec.js` / `empty.spec.js` / `snapshot.spec.js` / `invalid-items.spec.js` / `list-styles.spec.js`。
 
 ### 8.2 编辑器
 
-- 四区一行排开：`[data-col="left"]` · `[data-workflow-strip]` · `[data-col="middle"]` · `[data-col="right"]`；左 / 右可拖，细条固定 96px，中栏恒为余量。
+- 四区一行排开：`[data-col="left"]` · `[data-workflow-strip]` · `[data-col="middle"]` · `[data-col="right"]`；左 / 右可拖，细条固定 132px（放得下「读 / 节点名 / ×」三件套；判据只钉「拖左右栏时宽度不变」），中栏恒为余量。
 - 四个面板标题共用 `.col-title` 同版式（41px = `--control-h` + 13px、`padding: 6px 8px`、1px 实线下边框），各带 `data-panel-title`；加号按钮在标题条外（绝对定位）；中栏标题：节点 / 元素 / 提示词 → `编辑·<name>`，没选 → `编辑`；中栏字段表不自带标题。
 - 分隔条：`[data-splitter="left"]` 在左栏右缘（往右拖 = 左栏变宽），`[data-splitter="right"]` 在右栏左缘（往左拖 = 右栏变宽）；双击恢复默认 280 / 320；夹取左 `[200, 480]`、右 `[240, 560]`，中栏不得小于 320；拖完落盘 `tg2.settings.editorColumns`（整数 px），刷新保留。
 - 选中态互斥：S0 什么都没选 · S1 选中工作流节点 · S2 选中状态元素 · S3 选中公共提示词块；两个 `ref` 互相清空，任一时刻最多一格。
@@ -470,7 +472,8 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - **换时间模式（只在卡模式）**：改 `[data-field="type"]`（时间元素的这一行就是模式选择器）⇒ 先弹 `[data-confirm]`（`editor.timeModeConfirm`），**草稿此刻不动**；取消 ⇒ 模式与时间初始值都不变（下拉拨回当前模式）；确定 ⇒ `setTimeMode` 把时间初始值重置成新模式的默认值、天数模式删掉 `holidays`（切回年份模式补一份三个都是 `false` 的）；底层 `state[0].type` 永远是 `time`。
 - 中栏 S3：`[data-prompt-title]` + `[data-prompt-body]`（textarea）；没选：`[data-empty-middle]`（空壳，不写句子）。
 - `[data-node-preset]`：选项 = `tg2.presets` 全部；当前值 = 这个节点解析出的预设 id（映射没有就是 `presets[0].id`）；改动写 `tg2.nodeModels[cardId][nodeId]`，**不动卡**；一个预设都没有时为空、`aria-disabled="true"`（不另挂提示）。
-- 工作流细条 `[data-workflow-strip]`：每节点 `[data-node-id="<id>"]`（点击选中，带 `data-selected`）；选中节点时，排在它前面的每个节点旁有 `[data-read-upstream][data-upstream-id="<id>"]`（带 `data-on`，切换 `readsUpstream`）；自己与下游没有。**细条不参与拖拽**（链的骨架由节点增删与上游眼睛维护）。
+- 工作流细条 `[data-workflow-strip]`（阶段 6 契约 §4）：标题行是 `工作流` + 右侧 `[data-node-add]`（新增普通节点，`+`）；每行从左到右固定三件套 **`[data-read-upstream]`（可能不存在）· `[data-node-id="<id>"]`（点击选中，带 `data-selected`）· `[data-node-remove="<id>"]`（只有所选的那一个是普通节点时才有）**。行容器带 `data-node-type`（`time|normal|output`）、`data-node-order`（数组下标，`"0"…"n"`）、可拖时 `data-node-drag="<id>"`（输出节点恒无）与拖拽插入线 `data-node-drop-caret="before|after"`。**读上游按钮在节点左边**，只有排在**所选节点前面**的节点才有（自己与下游没有），点击只翻 `readsUpstream`、不改选中。**删除**只有 `normal` 能删（`time` / `output` 不渲染、数据层也拒 `E_CHAIN`）：先弹确认 `[data-node-remove-confirm]`（沿用 `[data-confirm]` 的 `[data-confirm-ok]` / `[data-confirm-cancel]`），确认后把该 id 从**每个节点**的 `readsUpstream` 里清掉，选中回退到前一个 `time` / `normal`（没有就 `time`，再没有就 `output`）；`reads` / `writable` 一个字不动。**新增**：id 取链上未用的最小编号 `node-1`…，字段逐字 `{ type:'normal', name:'新节点', reads:[], writable:[], readsUpstream:[], historyTurns:0, retryCount:0, prompt:'' }`，插在输出节点前一个位置并当场选中。**拖拽**只换 `chain` 数组顺序（节点字段一个不动）：时间 / 普通节点任意换序，落点按目标行中线判 `before` / `after`；**输出节点既不是拖源也不是落点**（非法落点没有插入线、`dropEffect='none'`、链不动）；合法性预判用 `canReorderChainNode`（与 `reorderChainNode` 同一份规则）。换序可能让「A 读的上游被甩到 A 后面」⇒ **自动清掉失效的 `readsUpstream`**、不拦拖拽，清掉的条数 >0 时页栏弹一条非阻塞提示 `[data-chain-note]`。存档编辑器结构锁死 ⇒ 细条不渲染 `+` / `×` / 拖拽。
+- **保存警告（阶段 6 契约 §5）**：硬校验清单空之后才看 `saveWarnings(card)` —— **没人读写的状态元素**（覆盖语义与权限同一把尺：容器 code 覆盖全部后代含字典键 `<D>.0`、容器只要任一后代被用也算用到、`<code>.0` 只覆盖自身值、字段引用只覆盖那一列、字典字段引用不覆盖键列、标量父不因孩子被读而算用到）、**没有读的节点**（`reads` 与 `readsUpstream` 都空，`time` / `normal` / `output` 都报，无豁免）、**没有写的节点**（`writable` 空，只有 `output` 豁免）。非空 ⇒ 弹 `[data-save-warning]`（草稿不动、盘上不写），分段 `[data-warning-kind="unused-state|node-no-reads|node-no-writes"]`，条目 `[data-warning-code="<code>"]` / `[data-warning-node="<id>"]`；`[data-warning-cancel]` 只关层，`[data-warning-save]` 走**与原来完全相同**的写盘路径。零警告 ⇒ 直接保存。警告**永远不进** `cardIssues`、**永远不阻止保存**，也不持久化（下次保存重算）；卡模式与存档模式同一套。
 - 右栏 `[data-prompt-list]`：每块 `[data-prompt-block="<id>"]`（点击选中，带 `data-selected`）、`[data-prompt-name]`、`[data-delete-prompt]`（裸 `×`）；`[data-add-prompt]`（裸 `+`，新 id 由创建方生成并当场选中）；选中节点时每块有 `[data-prompt-read][data-prompt-id="<id>"]`（带 `data-on`，切换 `reads`）；没选节点时它不出现；右栏没有输入框。
 - **右栏拖拽换序（2026-11-29）**：可拖的块带 `[data-prompt-drag="<id>"]`；**`opening` 不是拖源**（没有钩子），别的块也**不能被插到它前面**。整个 `prompts` 数组换序、落点按**目标块中线**判 `before` / `after`，**id 与正文一字不动**。卡模式与存档模式都可拖（提示词顺序不是结构）。**被拒（拖 `opening` / 插到它前面 / 自己拖自己 / 目标不存在）⇒ 中文 `E_VALIDATION`、零写入**；合法性预判用 `canReorderPrompt`（与 `reorderPrompt` 同一份规则，供 UI 判 `dragover` / `dropEffect`）。
 - 每张卡都有一块 `id: 'opening'`（标题「开场」）：新建卡自带、示例卡也有一份；右栏不给它 `[data-delete-prompt]`。
@@ -478,7 +481,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - **确认**：删状态元素、删公共提示词都先弹 `[data-confirm]`（`[data-confirm-ok]` 才真删，`[data-confirm-cancel]` 取消 = 草稿一个字不动）；有未保存改动点 `[data-back]` 也先确认（取消 = 留在编辑器）。
 - 不挂教程提示：中栏空态、没有预设时、设置页没有预设时、首页改名框上都没有 `.hint` / 教程文案。
 - 只按 id 校验目标卡：`#/edit/:cardId` 用 `loadCardById()` 打开 —— 盘上别的坏卡不挡；目标自己坏了照样中文 `E_VALIDATION`；保存时只替换这一张（`saveCardsLoose()`），盘上别的卡（含坏卡）原样保留。
-- 存档模式 `#/edit-save/:saveId`（同一份 `EditorPage`）：编辑目标是这一份存档的 `cardSnapshot`（深拷贝）与 `save.nodeModels`，写回只替换 `tg2.saves` 那一行、`tg2.cards` 一个字节不动；**结构锁死** —— 没有 `[data-add-state]` / `[data-add-child]` / `[data-delete-state]`（不渲染，不是禁用）、没有节点增删排序、卡名不改，其余字段（名字 / 备注 / 提示词块 / 节点名字 / 节点提示词 / 历史轮数 / 眼睛 / 模型预设）照常可改；**初始值整块不渲染**（存档模式不显示也不判初始值，当前值住在 `save.tree`）。保存时校验**新的快照容得下这一份存档的当前树**（`saveTreeIssues`：每条值路径都还在、值仍合类型与上下限，**不判初始值**），再看 **ref 定义只许放宽**（2026-11-29 补充契约 §4，`refChangeIssues(save.cardSnapshot, draft, save)`）：改 `refSource` / `refFields` / ref 类型 / 子元素 schema ⇒ 拒绝；**移除 `refFilter` 永远允许**，新增或改筛选字段 / 值要当前每一条引用仍满足（ref 没有 `min` / `max`，所以没有「放宽 / 收紧数量」那一族）—— 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**，不写盘、草稿保留；卡模式（活卡）**不并入这份清单**（改活卡只影响新存档）。不兼容 ⇒ 不写盘、草稿保留、错误点名路径；卡模式仍按整卡（含初始值）校验。
+- 存档模式 `#/edit-save/:saveId`（同一份 `EditorPage`）：编辑目标是这一份存档的 `cardSnapshot`（深拷贝）与 `save.nodeModels`，写回只替换 `tg2.saves` 那一行、`tg2.cards` 一个字节不动；**结构锁死** —— 没有 `[data-add-state]` / `[data-add-child]` / `[data-delete-state]`（不渲染，不是禁用）、没有节点增删排序（细条不渲染 `[data-node-add]` / `[data-node-remove]` / `[data-node-drag]`，`saveWarnings` 照常适用）、卡名不改，其余字段（名字 / 备注 / 提示词块 / 节点名字 / 节点提示词 / 历史轮数 / 眼睛 / 模型预设）照常可改；**初始值整块不渲染**（存档模式不显示也不判初始值，当前值住在 `save.tree`）。保存时校验**新的快照容得下这一份存档的当前树**（`saveTreeIssues`：每条值路径都还在、值仍合类型与上下限，**不判初始值**），再看 **ref 定义只许放宽**（2026-11-29 补充契约 §4，`refChangeIssues(save.cardSnapshot, draft, save)`）：改 `refSource` / `refFields` / ref 类型 / 子元素 schema ⇒ 拒绝；**移除 `refFilter` 永远允许**，新增或改筛选字段 / 值要当前每一条引用仍满足（ref 没有 `min` / `max`，所以没有「放宽 / 收紧数量」那一族）—— 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**，不写盘、草稿保留；卡模式（活卡）**不并入这份清单**（改活卡只影响新存档）。不兼容 ⇒ 不写盘、草稿保留、错误点名路径；卡模式仍按整卡（含初始值）校验。
 - 存档模式打开时 `save.nodeModels` 缺省先按卡级映射显示，玩家真改了某一格才把整片写进存档（不迁移、不补写）；模型映射不属于卡草稿，所以它**即时写**（卡模式写 `tg2.nodeModels`，存档模式只换 `save.nodeModels`、快照不动）。
 - 控件 / 行高：`--control-h: 28px` 用于 button / input / select / `.icon` / `.chip` / 工作流 `.node`；`--row-h: 36px` 用于 `[data-prompt-block]` / `[data-state-item]` / 首页卡行 / 存档行 / 设置页预设字段行；行内控件仍 28 且垂直居中；多行编辑器不在这一档（行动输入 44 / 节点提示词 120 / 提示词正文 160）。
 - 圆角只有 `--radius: 6px`（button 与 `.chip` 共用）；读 / 写 chip 三处（状态树、细条上游、右栏提示词）共用 `.chip`：关着也有底色（`--panel-2`）与边框，开着 = 深底浅字（浅色主题 `--active-bg` #927049 / `--active-ink` #fff、字重 600，深色主题反过来用 `--accent` / `--accent-ink`）、边框 `--accent`；悬停只换边框、不铺底色；高度 `--control-h`；文字「读 / 写」保留；按钮 / chip 里不再有 999px 或 3px 档。
@@ -601,6 +604,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 | 数组字段换类型：逐 item 套 6 型矩阵（0 项 ⇒ 只改 schema）；有损失时确认层                                  | `v2/tests/array-field-scalar-conversion.test.js` + `v2/e2e/array-field-conversion.spec.js`                                           |
 | 非时间元素类型下拉六档（无 time / 无 object）· 键元素只列三档 · 时间行模式选择器                           | `v2/e2e/type-options.spec.js`                                                                                                        |
 | 撤销 / 重做：顶栏顺序 / 无历史禁用 / Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / 新改动清重做 / 保存不清洁 / 脏与提示 | `v2/e2e/undo-redo.spec.js`                                                                                                           |
+| 工作流节点：增删 / id 与默认字段 / 换序（输出固定最后）/ 失效上游自动清理 / 保存警告层                     | `v2/tests/chain-edit.test.js` + `v2/tests/save-warnings.test.js` + `v2/e2e/workflow-nodes.spec.js`                                   |
 | 组件故事 / 像素基线（另两层，不属本文行为判据）                                                            | `npm run v2:stories` / `npm run v2:visual`                                                                                           |
 
 ### 9.5 历史决定
@@ -609,5 +613,5 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 
 ### 9.6 本契约不覆盖
 
-- 组件故事 / 像素基线（`v2:stories` / `v2:visual` 是另外两层）· 导入导出 · 节点增删排序 · **字典 / 键字段 / item 排序拖动 / 每项不同字段 / ref 的写穿与嵌套投影**（已做：数组容器值与整表 / 整列替换、编辑器增删 item 与字段、类型转换、**所有 item 的隐藏 id**、**`ref` 引用类型及其读写 / 删除 / 转换**）· **数组 ⇄ 时间 / 数组 → 结构体 / 数组子树里的对象字段换类型**· 存档编辑器的结构修改 · 重生成 · 连接测试 · token 费用 · 多语言 · 自定义主题色 · 显示面板。
+- 组件故事 / 像素基线（`v2:stories` / `v2:visual` 是另外两层）· 导入导出 · 节点类型切换 / 节点复制 / 每节点自定义工具 · **字典 / 键字段 / item 排序拖动 / 每项不同字段 / ref 的写穿与嵌套投影**（已做：数组容器值与整表 / 整列替换、编辑器增删 item 与字段、类型转换、**所有 item 的隐藏 id**、**`ref` 引用类型及其读写 / 删除 / 转换**）· **数组 ⇄ 时间 / 数组 → 结构体 / 数组子树里的对象字段换类型**· **未使用状态元素按语义判断（只看有没有读写覆盖）** · 存档编辑器的结构修改 · 重生成 · 连接测试 · token 费用 · 多语言 · 自定义主题色 · 显示面板。
 - 线上 `/v2/` 可打开、旧站根路径仍可用：人工 + 发布流程，不属本文行为判据。

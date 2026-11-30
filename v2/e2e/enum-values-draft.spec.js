@@ -10,7 +10,7 @@
  * 判据只认契约 §3 的钩子与 `values` 数据；界面文案不在这里钉。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveCard, saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { element, v5Card, v5Save } from '../tests/support/state-fixtures.js'
 
 const TEXTAREA = '[data-field="values"]'
@@ -32,9 +32,7 @@ async function selectElement(page, code) {
 
 /** 点保存并等结果；返回中文错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 根元素是 enum 的卡：用来观察「打字期间初始值不许重置」 */
@@ -123,8 +121,7 @@ test('B5 保存路径：textarea 还带焦点时点保存，落盘 values 已归
   const values = page.locator(TEXTAREA)
   await values.fill('A1\n\n  \nA2\n')
   // 真实鼠标点击：mousedown 先 blur（提交），再 click（保存）
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible()
+  await saveCard(page)
   await expect(values).toHaveValue('A1\nA2')
 
   const saved = (await readStorage(page, KEYS.cards))[0]
@@ -172,8 +169,7 @@ test('B7 存档模式：白名单写进快照，save.tree 逐字段不变', asyn
 
   const values = page.locator(TEXTAREA)
   await values.fill('A1\n\nB2\n')
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible()
+  await saveCard(page)
   await expect(values).toHaveValue('A1\nB2')
 
   const saved = (await readStorage(page, KEYS.saves))[0]

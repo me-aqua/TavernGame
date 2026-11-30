@@ -12,7 +12,7 @@
  * 判据只用 `data-*` 钩子；按钮文案不在这里钉。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveCard, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { holdCard, holdSave } from '../tests/support/array-fixtures.js'
 
 const NAME_ROW = '[data-state-item="2.1"] [data-state-name]'
@@ -60,8 +60,7 @@ async function blur(page) {
 
 /** 点保存并等成功提示 */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible()
+  await saveCard(page)
 }
 
 /**

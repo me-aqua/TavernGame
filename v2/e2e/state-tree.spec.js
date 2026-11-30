@@ -13,7 +13,7 @@
  * 判据只用契约 §8 的数据钩子；界面文案不在这里钉。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveCard, saveDraft, APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { deepCard, v5Card } from '../tests/support/state-fixtures.js'
 
 /** 选中一行（状态树的行只做选择；眼睛 / 加孩子 / 删除都是行内按钮） */
@@ -78,9 +78,7 @@ async function selectElement(page, code) {
 
 /** 点保存并等结果出现；返回中文错误清单的条数（0 = 保存成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 草稿没写盘：`tg2.cards` 与种下去的那张卡逐字相等（JSON 值） */
@@ -574,8 +572,7 @@ test('有未保存改动点返回：先弹确认；取消留在编辑器', async
 
 test('保存成功提示 3 秒后消失', async ({ page }) => {
   await openEditor(page, v5Card())
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible()
+  await saveCard(page)
   await page.waitForTimeout(3200)
   await expect(page.locator('[data-save-ok]'), '【已保存】3 秒后应当消失').toHaveCount(0)
 })

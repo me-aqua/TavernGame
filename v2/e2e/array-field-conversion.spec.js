@@ -11,7 +11,7 @@
  * 判据只用 `data-*` 钩子；界面文案不在这里钉（只钉「是中文」与数字）。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { holdCard, withInitialValue } from '../tests/support/array-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -91,9 +91,7 @@ async function typeValues(page) {
 
 /** 点保存并等结果出现；返回中文错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 盘上第一张卡的某个元素 / 根初始值表 */

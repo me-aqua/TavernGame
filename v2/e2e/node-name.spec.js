@@ -9,7 +9,17 @@
  * 状态树的 code 列表、提示词的 id 列表 —— 全部与改名前逐字段相同。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, makeCard, makeSave, MOCK_PRESET, readRaw, readStorage, route } from './support/app.js'
+import {
+  saveCard,
+  boot,
+  KEYS,
+  makeCard,
+  makeSave,
+  MOCK_PRESET,
+  readRaw,
+  readStorage,
+  route,
+} from './support/app.js'
 
 const CARD_ID = 'c1'
 const SAVE_ID = 's1'
@@ -53,8 +63,7 @@ test.describe('节点显示名：卡带编辑器', () => {
     await expect(input, '输入框里应该是节点当前的显示名').toHaveValue('check')
     await input.fill('CHECK_RENAMED')
     // v5：编辑只改草稿 ⇒ 点【保存】才写 tg2.cards
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const after = (await readStorage(page, KEYS.cards))[0]
     const node = after.chain.find((item) => item.id === 'check')
@@ -81,8 +90,7 @@ test.describe('节点显示名：存档编辑器', () => {
     await expect(input).toHaveValue('check')
     await input.fill('SAVE_NODE_NAME')
     // 存档编辑器同样是草稿 + 保存
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const after = (await readStorage(page, KEYS.saves))[0]
     const node = after.cardSnapshot.chain.find((item) => item.id === 'check')

@@ -14,8 +14,19 @@ const LEFT = { min: 200, max: 480 }
 const RIGHT = { min: 240, max: 560 }
 /** 中栏的最小宽度：两条分隔条都夹着它，先扣掉再谈左右能多宽 */
 const MIDDLE_MIN = 320
-const STRIP_WIDTH = 96
 const SPLITTER_WIDTH = 6
+
+/**
+ * 细条的**实宽**：量 DOM（`offsetWidth` = 边框盒宽，含它左右各 1px 边框）——
+ * 宽度唯一真源是 `WorkflowStrip.vue` 的 `.strip`，这里不存第二份数字。
+ */
+function stripWidth(rowEl: Ref<HTMLElement | null>): number {
+  const strip = rowEl.value?.querySelector('[data-workflow-strip]')
+  if (strip == null) {
+    throw new Error('workflow strip not rendered: the editor row must contain [data-workflow-strip]')
+  }
+  return (strip as HTMLElement).offsetWidth
+}
 
 /** 编辑器栏宽的状态与动作；`rowEl` 是页面那一条四栏横带，`setError` 由页面给（落盘失败进页内错误条） */
 export function useEditorColumns(rowEl: Ref<HTMLElement | null>, setError: (error: AppError) => void) {
@@ -47,7 +58,7 @@ export function useEditorColumns(rowEl: Ref<HTMLElement | null>, setError: (erro
   function roomFor(which: 'left' | 'right'): number {
     const width = rowEl.value?.clientWidth ?? 0
     const other = which === 'left' ? columns.right : columns.left
-    return width - other - STRIP_WIDTH - MIDDLE_MIN - SPLITTER_WIDTH * 2
+    return width - other - stripWidth(rowEl) - MIDDLE_MIN - SPLITTER_WIDTH * 2
   }
 
   /** 栏宽落盘（拖拽松手与双击复位各一次；拖动过程里不写，免得每次 pointermove 都刷 localStorage） */

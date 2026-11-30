@@ -12,7 +12,7 @@
  * `perm-states.spec.js` 的计算样式判据钉）。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { refCard } from './support/ref-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -41,9 +41,7 @@ async function openEditor(page, writable) {
 
 /** 点保存并等结果出现；返回错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 盘上这张卡 `check` 节点的 `writable` */

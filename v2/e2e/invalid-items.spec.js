@@ -253,6 +253,8 @@ test.describe('写回只替换这一条：改合法项之后，坏项的值不�
     await page.locator('[data-node-prompt]').fill('WRITE_BACK_LEG')
     await expect(page.locator('[data-node-prompt]')).toHaveValue('WRITE_BACK_LEG')
     await page.locator('[data-save-card]').click()
+    // 阶段 6：这张卡有「节点没有读 / 没有写」的非阻塞警告 —— 确认「仍然保存」才写盘（不是硬错误）
+    await page.locator('[data-warning-save]').click()
     await expect(page.locator('[data-save-ok]')).toBeVisible()
 
     const after = await readArray(page, KEYS.cards)

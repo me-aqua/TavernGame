@@ -14,7 +14,7 @@
  * 判据只用 `data-*` 钩子；界面文案只钉「文字 / 不再含结构体」，不抄编辑器自己的措辞。
  */
 import { expect, test } from '@playwright/test'
-import { CJK, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, CJK, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import {
   arrayWithFirstValues,
   fieldArrayCard,
@@ -62,9 +62,7 @@ async function chooseType(page, type) {
 
 /** 点保存并等结果出现；返回中文错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 盘上那张卡 */

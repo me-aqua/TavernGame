@@ -9,7 +9,7 @@
  *   5. 存档模式类型行锁死（select disabled）、初始值块不渲染。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
+import { saveCard, APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
 import { cardWithTime, v6Save } from '../tests/support/v6-fixtures.js'
 
 const YEAR_MINUTE = 'c-year-minute'
@@ -151,8 +151,7 @@ test.describe('B5 切换模式：确认与重置', () => {
     await expect(page.locator('[data-field="time-day"]')).toHaveValue('1')
     await expect(page.locator('[data-field="time-hour"]')).toHaveCount(0)
 
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     const cards = await readStorage(page, KEYS.cards)
     const card = cards.find((item) => item.id === YEAR_MINUTE)
     expect(card.state[0].timeMode).toBe('year-date')
@@ -170,8 +169,7 @@ test.describe('B5 切换模式：确认与重置', () => {
     await expect(timeUnits(page)).toHaveCount(3)
     await expect(page.locator('[data-holiday]')).toHaveCount(0)
 
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     const cards = await readStorage(page, KEYS.cards)
     const card = cards.find((item) => item.id === YEAR_MINUTE)
     expect(card.state[0].timeMode).toBe('days-minute')

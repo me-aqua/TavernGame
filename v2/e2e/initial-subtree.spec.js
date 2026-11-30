@@ -8,7 +8,7 @@
  *   4. 存档模式：初始值整块不渲染，`save.tree` 的当前值打开 / 保存前后逐字不变。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
+import { saveCard, APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
 import { elementOf, v6Card, v6Save } from '../tests/support/v6-fixtures.js'
 
 const CARD_ID = 'c-initial-tree'
@@ -107,8 +107,7 @@ test.describe('C 初始值子树：编号 / 名字 / 值 / 缩进', () => {
 
     // 改后代值 ⇒ 落进所属根 initial 的真实路径
     await page.locator('[data-initial-path="1.1.1"]').fill('NEW_SITE')
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     const card = await readCard(page)
     expect(elementOf(card, '1').initial['1.1.0']).toBe('A1')
     expect(elementOf(card, '1').initial['1.1.1']).toBe('NEW_SITE')
@@ -184,8 +183,7 @@ test.describe('D 存档模式：初始值不显示，当前值不动', () => {
       '整数的当前值在根当前值树里',
     ).toHaveText('80')
 
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     const savesAfter = await readStorage(page, KEYS.saves)
     expect(savesAfter.find((save) => save.id === SAVE_ID).tree, '当前值一个字节都不动').toEqual(treeBefore)
   })

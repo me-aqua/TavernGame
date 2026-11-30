@@ -24,6 +24,8 @@ const model = vi.hoisted(() => ({ calls: [], queue: [] }))
 
 vi.mock('../src/core/mock.ts', () => ({
   mockReply: async ({ node, prompt, action }) => {
+    // 阶段 6：链上必须有恰好一个 time 节点；它先跑，但不进本文件的调用脚本
+    if (node.id === 'time') return { text: '', reasoning: '', toolCalls: [], usage: null }
     model.calls.push({ nodeId: node.id, prompt })
     if (node.id === 'output') return { text: `[up] ${action}`, reasoning: '', toolCalls: [], usage: null }
     const next = model.queue.shift()
@@ -199,12 +201,13 @@ describe('上游工具调用 · 引擎到提示词那一跳', () => {
     model.queue.length = 0
   })
 
-  /** worker（普通节点，可写文本根 1，重试 1 次）→ output（读 worker 的输出） */
+  /** time（只为满足「恰好一个时间节点」）→ worker（普通节点，可写文本根 1，重试 1 次）→ output（读 worker 的输出） */
   function workerCard() {
     const base = makeCard()
     return {
       ...base,
       chain: [
+        makeNode('time', 'time'),
         makeNode('worker', 'normal', { writable: ['1'], retryCount: 1, prompt: 'NODE_WORKER' }),
         makeNode('output', 'output', {
           readsUpstream: ['worker'],

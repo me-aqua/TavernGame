@@ -11,7 +11,7 @@
  * 判据只用契约 §4.2 的 data-* 钩子；界面文案不在这里钉（字段中文名来自卡数据）。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { holdCard, holdItems, holdSave, nestedCard } from '../tests/support/array-fixtures.js'
 
 const ARRAY = '[data-array="2.4"]'
@@ -36,9 +36,7 @@ async function selectElement(page, code) {
 
 /** 点保存并等结果出现；返回中文错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 某个 item 行（1 基位置） */

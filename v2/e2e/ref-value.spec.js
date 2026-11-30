@@ -18,7 +18,7 @@
  * 不发明选择器；界面文案只钉卡数据里的中文名与值。
  */
 import { expect, test } from '@playwright/test'
-import { KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { ID, refCard, refSave } from './support/ref-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -62,9 +62,7 @@ async function candidateIds(page) {
 
 /** 点保存并等结果出现；返回错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 async function expectSaveBlocked(page, code, why = '') {

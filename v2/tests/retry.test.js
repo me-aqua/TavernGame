@@ -18,6 +18,8 @@ const model = vi.hoisted(() => ({ calls: [], queue: [] }))
 
 vi.mock('../src/core/mock.ts', () => ({
   mockReply: async ({ node, prompt, action }) => {
+    // 阶段 6：链上必须有恰好一个 time 节点；它先跑，但不进本文件的调用脚本
+    if (node.id === 'time') return { text: '', reasoning: '', toolCalls: [], usage: null }
     model.calls.push({ nodeId: node.id, prompt })
     if (node.id === 'output') {
       return { text: `[retry] ${action}`, reasoning: '', toolCalls: [], usage: null }
@@ -41,8 +43,8 @@ function write(path, value) {
 }
 
 /**
- * 本票的测试卡：worker（普通，可写 1 文本 / 3 整数）→ output。
- * 没有时间节点也不推进时间；时间元素只为了满足卡的形状（`state[0]` 必须是 time）。
+ * 本票的测试卡：time（不写不读，只为满足「恰好一个时间节点」）→ worker（普通，可写 1 文本 / 3 整数）→ output。
+ * output 固定最后（阶段 6 §2.1 C4）。
  */
 function retryCard({ retryCount, outputRetryCount } = {}) {
   const base = makeCard()
@@ -73,7 +75,7 @@ function retryCard({ retryCount, outputRetryCount } = {}) {
         initial: { 3: 5 },
       },
     ],
-    chain: [worker, output],
+    chain: [makeNode('time', 'time'), worker, output],
   }
 }
 

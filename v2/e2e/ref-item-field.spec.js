@@ -16,7 +16,7 @@
  * 判据只用 `data-*` 钩子；界面文案不在这里钉（字段中文名来自卡数据）。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, KEYS, boot, readStorage, route } from './support/app.js'
+import { saveDraft, APP_PATH, KEYS, boot, readStorage, route } from './support/app.js'
 
 const ITEMS = '[data-array="2.6"] [data-array-item]'
 const itemAt = (index) => `${ITEMS}[data-array-index="${index}"]`
@@ -40,9 +40,7 @@ async function storedBuffs(page) {
 
 /** 点保存并等结果出现；返回错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 test('item 里的 ref（2.6.1 来源）：投影成一页、恰好一个目标、选择器只列 1.4、换目标写回且 item id 不动', async ({

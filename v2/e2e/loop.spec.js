@@ -8,7 +8,17 @@
  * 唯一的种子是 mock 预设（没有 Key 的机器也要能跑）。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, MOCK_PRESET, openStory, playTurn, readStorage, route } from './support/app.js'
+import {
+  APP_PATH,
+  boot,
+  KEYS,
+  MOCK_PRESET,
+  openStory,
+  playTurn,
+  readStorage,
+  route,
+  saveCard,
+} from './support/app.js'
 
 test('建卡 → 编内容 → 存档 → 三回合 → 刷新还在', async ({ page }) => {
   await boot(page, { storage: { [KEYS.presets]: [MOCK_PRESET] } })
@@ -54,7 +64,7 @@ test('建卡 → 编内容 → 存档 → 三回合 → 刷新还在', async ({ 
   await expect(page.locator('[data-state-item="1"] [data-eyes="write"]')).toHaveAttribute('data-on', 'true')
 
   // ---- v5 编辑器：编辑只改内存草稿，顶栏【保存】才校验 + 落盘
-  await page.locator('[data-save-card]').click()
+  await saveCard(page)
   await expect(page.locator('[data-save-ok]'), '合法草稿点保存后要给成功提示').toBeVisible()
   await page.reload()
   const cards = await readStorage(page, KEYS.cards)

@@ -33,7 +33,16 @@
  *    否则「拖拽根本没实现」也会让「没变化」的断言全绿，那种绿是假绿。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, makeSave, MOCK_PRESET, readRaw, readStorage, route } from './support/app.js'
+import {
+  saveCard as saveCardShared,
+  boot,
+  KEYS,
+  makeSave,
+  MOCK_PRESET,
+  readRaw,
+  readStorage,
+  route,
+} from './support/app.js'
 import { DRAG_CARD_ID, dragCard } from './support/drag-card.js'
 import { dragRow } from './support/drag-gestures.js'
 import { elementOf, rootInitialOf } from '../tests/support/state-fixtures.js'
@@ -231,8 +240,7 @@ async function expectPromptIds(page, expected, message) {
 
 /** 点保存并断言没有被拦下来（成功提示出现、错误清单为空） */
 async function saveCard(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible({ timeout: 5_000 })
+  await saveCardShared(page)
   await expect(page.locator('[data-save-error]')).toHaveCount(0)
 }
 

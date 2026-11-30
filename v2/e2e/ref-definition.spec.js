@@ -17,6 +17,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  saveDraft,
   KEYS,
   MOCK_PRESET,
   boot,
@@ -92,9 +93,7 @@ async function setFilter(page, field, value) {
 
 /** 点保存并等结果出现；返回错误清单条数（0 = 成功） */
 async function save(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-errors], [data-save-ok]')).toBeVisible({ timeout: 5_000 })
-  return page.locator('[data-save-error]').count()
+  return saveDraft(page)
 }
 
 /** 保存必须被拦，且错误清单点名这个元素 code */

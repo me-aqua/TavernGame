@@ -16,6 +16,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  saveCard,
   APP_PATH,
   boot,
   KEYS,
@@ -90,8 +91,7 @@ test.describe('右栏：名字 + 读眼睛 + ×，没有输入框', () => {
     await pr1.click()
     await expect(pr1).toHaveAttribute('data-on', 'false')
     // v5：眼睛改动是草稿，点【保存】才落盘
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const cards = await readStorage(page, KEYS.cards)
     const output = cards[0].chain.find((node) => node.id === 'output')
@@ -190,8 +190,7 @@ test.describe('时间元素：类型行就是模式选择，六格初值可编�
       hour: 8,
       minute: 5,
     })
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     expect((await readStorage(page, KEYS.cards))[0].state[0].initial).toEqual({
       year: 2024,
       month: 1,
@@ -279,8 +278,7 @@ test.describe('开场：每张卡都有、排第一、删不掉', () => {
     await page.locator('[data-prompt-title]').fill('开场白')
     await page.locator('[data-prompt-body]').fill('OPENING_BODY')
     // v5：编辑只改草稿，点【保存】才落盘
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     const stored = (await readStorage(page, KEYS.cards))[0]
     expect(stored.prompts[0]).toMatchObject({ id: 'opening', title: '开场白', body: 'OPENING_BODY' })
     // 开场仍然排第一、仍然没有 ×
@@ -310,8 +308,7 @@ test.describe('写眼睛：普通 / 时间节点能勾任意元素，输出节�
     await zeroChip.click()
     await expect(zeroChip).toHaveAttribute('data-on', 'true')
     // v5：眼睛改动是草稿，点【保存】才落盘
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const stored = await readStorage(page, KEYS.cards)
     const check = stored[0].chain.find((node) => node.id === 'check')

@@ -11,7 +11,11 @@
  *
  * 🔴 **列表是逐条读的**（`loadCardEntries()` / `loadSaveEntries()`）：盘上一条坏卡 / 坏存档
  * 不再把整页挡在错误页后面 —— 坏项照原顺序渲染成一行（`data-invalid-*` + 中文原因），
- * 只是没有任何入口（不能选中、不能编辑 / 改名 / 删除 / 进对话）。合法项完全照旧。
+ * 入口只留**一个删除**（`[data-invalid-card-delete]` / `[data-invalid-save-delete]`）：
+ * 不能选中、不能编辑 / 改名 / 进对话 / 进游戏。合法项完全照旧。
+ *
+ * 🔴 **删坏项按 raw 认人**：坏项没有合法对象，`id` 可能缺失或不是字符串 ⇒ 记下那一行的 `raw` 引用，
+ * 写回时只滤掉它。删非法卡不级联存档、不动 `tg2.nodeModels`；删非法存档不动卡。
  *
  * 🔴 **写盘一律走宽松写**（`saveCardsLoose()` / `saveSavesLoose()`），且只替换 entries 里对应的
  * 那一条：坏项的 `raw` 原样带回盘上（**JSON 值不变**；解析 / 重新序列化会改空白与数字写法，
@@ -45,7 +49,13 @@ const loadFailed = ref(false)
 const selectedCardId = ref<string | null>(null)
 const renaming = ref<{ kind: 'card' | 'save'; id: string } | null>(null)
 const renameValue = ref('')
-const confirming = ref<{ kind: 'card' | 'save'; id: string } | null>(null)
+/**
+ * 等着确认的删除：合法项按 `id` 认人，**坏项按那一行的 `raw` 引用认人**
+ * （坏项没有合法对象，id 可能缺失 / 不是字符串，不能拿它当身份）。
+ */
+const confirming = ref<
+  { kind: 'card' | 'save'; id: string } | { kind: 'invalid'; list: 'card' | 'save'; raw: unknown } | null
+>(null)
 
 /** 元素上的 `id` / `name`：坏项不过校验，所以只按形状取（拿不到就不显示） */
 function rawId(raw: unknown): string | undefined {
@@ -170,6 +180,17 @@ function confirmDelete(): void {
   confirming.value = null
   if (!target) return
   try {
+    if (target.kind === 'invalid') {
+      // 坏项：只删这一条 raw，不修它、不归一化它；别的项（含别的坏项）原样留着
+      if (target.list === 'card') {
+        cardEntries.value = cardEntries.value.filter((entry) => entry.raw !== target.raw)
+        writeCards()
+      } else {
+        saveEntries.value = saveEntries.value.filter((entry) => entry.raw !== target.raw)
+        writeSaves()
+      }
+      return
+    }
     if (target.kind === 'card') {
       // 只删卡这一行：存档与 `tg2.nodeModels[cardId]` 都留着 —— 存档跑的是自己的快照，
       // 卡不在了也照样能打开继续玩（孤儿存档），它的模型映射还要用。
@@ -185,8 +206,14 @@ function confirmDelete(): void {
   }
 }
 
-const confirmMessage = () =>
-  confirming.value?.kind === 'card' ? t('home.deleteCardConfirm') : t('home.deleteSaveConfirm')
+/** 确认层的文案：坏项那条要明说「只删这一条、不修它」 */
+function confirmMessage(): string {
+  const target = confirming.value
+  if (target?.kind === 'invalid') {
+    return target.list === 'card' ? t('home.deleteInvalidCardConfirm') : t('home.deleteInvalidSaveConfirm')
+  }
+  return target?.kind === 'card' ? t('home.deleteCardConfirm') : t('home.deleteSaveConfirm')
+}
 
 /** 存档行上显示哪个卡名：现存卡 ?? 存档快照 ?? 中性回退（快照缺名字时不许当场崩） */
 function cardNameOf(save: Save): string {
@@ -283,6 +310,15 @@ function go(hash: string): void {
               <span class="badge" data-invalid-badge>{{ t('home.invalidBadge') }}</span>
               <span class="name ellipsis" data-invalid-name>{{ rawName(entry.raw) }}</span>
               <span class="muted meta ellipsis" data-invalid-reason>{{ entry.error?.message }}</span>
+              <span class="actions">
+                <button
+                  type="button"
+                  data-invalid-card-delete
+                  @click.stop="confirming = { kind: 'invalid', list: 'card', raw: entry.raw }"
+                >
+                  {{ t('common.delete') }}
+                </button>
+              </span>
             </template>
           </div>
         </div>
@@ -356,6 +392,15 @@ function go(hash: string): void {
               <span class="badge" data-invalid-badge>{{ t('home.invalidBadge') }}</span>
               <span class="name ellipsis" data-invalid-name>{{ rawName(entry.raw) }}</span>
               <span class="muted meta ellipsis" data-invalid-reason>{{ entry.error?.message }}</span>
+              <span class="actions">
+                <button
+                  type="button"
+                  data-invalid-save-delete
+                  @click.stop="confirming = { kind: 'invalid', list: 'save', raw: entry.raw }"
+                >
+                  {{ t('common.delete') }}
+                </button>
+              </span>
             </template>
           </div>
         </div>

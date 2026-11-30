@@ -13,7 +13,7 @@
  * 免得「拖拽根本没动」也把「线没了」判成绿。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, MOCK_PRESET, readStorage, route } from './support/app.js'
+import { saveCard as saveCardShared, boot, KEYS, MOCK_PRESET, readStorage, route } from './support/app.js'
 import { DRAG_CARD_ID, dragCard, dragContainerCard } from './support/drag-card.js'
 import { dropDrag, endDrag, hoverDrag, startDrag } from './support/drag-gestures.js'
 import { stage5Card } from '../tests/support/dict-fixtures.js'
@@ -87,8 +87,7 @@ function rowsUnder(rows, root) {
 
 /** 点保存并断言没有被拦下来（成功提示出现、错误清单为空） */
 async function saveCard(page) {
-  await page.locator('[data-save-card]').click()
-  await expect(page.locator('[data-save-ok]')).toBeVisible({ timeout: 5_000 })
+  await saveCardShared(page)
   await expect(page.locator('[data-save-error]')).toHaveCount(0)
 }
 

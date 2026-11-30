@@ -453,7 +453,7 @@ function enumIssues(element: StateElement): CardIssue[] {
   return []
 }
 
-/** 链的规矩（`CONTRACT §6.1`）：输出个数、时间上限、id 唯一、上游只能往前读、引用必须存在 */
+/** 链的规矩（`CONTRACT §6.1`）：输出个数与位置、时间个数、id 唯一、上游只能往前读、引用必须存在 */
 function chainIssues(card: Card): CardIssue[] {
   const issues: CardIssue[] = []
   const add = (message: string, errorCode: ErrorCode) =>
@@ -468,7 +468,10 @@ function chainIssues(card: Card): CardIssue[] {
   if (duplicate !== undefined) add(t('error.chainDuplicate', { node: duplicate }), 'E_CHAIN')
   const outputs = chain.filter((node) => node.type === 'output').length
   if (outputs !== 1) add(t('error.chainOutput', { count: outputs }), 'E_CHAIN')
-  if (chain.filter((node) => node.type === 'time').length > 1) add(t('error.chainTime'), 'E_CHAIN')
+  const times = chain.filter((node) => node.type === 'time').length
+  if (times !== 1) add(t('error.chainTime', { count: times }), 'E_CHAIN')
+  // 输出节点固定最后一位：别的节点不许排在它后面（时间 / 普通节点的位置不受限）
+  if (chain[chain.length - 1].type !== 'output') add(t('error.chainOutputLast'), 'E_CHAIN')
 
   const promptIds = new Set((Array.isArray(card.prompts) ? card.prompts : []).map((prompt) => prompt.id))
   // 引用可以是一个元素 code、一个 `<code>.0`（只取自身值），也可以是一个**数组字段**引用

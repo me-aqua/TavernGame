@@ -12,6 +12,8 @@
  * 三条口径：
  *   · **编辑只改内存草稿**：字段一改只动草稿，顶栏【保存】才校验 + 落盘（`[data-save-card]`）。
  *     校验不过 ⇒ 不写盘、草稿保留、中文错误清单可点回那一格；修好再点保存；成功提示 3 秒后自己消失。
+ *     **硬校验过了之后**再看保存警告（`saveWarnings`：没人读写的状态元素 / 没有读 / 没有写的节点）：
+ *     有警告先弹 `[data-save-warning]`，取消 ⇒ 什么都不写，仍然保存 ⇒ 走同一条写盘路径（§5）。
  *     有没保存的改动时点【返回】先弹确认（取消 = 留在编辑器）。
  *   · **模型不进卡**：中栏那一格改的是节点映射 —— 卡模式 `tg2.nodeModels[cardId][nodeId]`，
  *     存档模式 `save.nodeModels[nodeId]`；映射**不属于卡草稿**，所以它照旧即时写。
@@ -19,9 +21,11 @@
  *     存档没有自己的映射时先按卡级那一片显示，玩家真改哪一格才把整片写进存档；
  *   · **自由度只有两个**（左宽、右宽），中栏恒为余量；细条宽度固定，不参与拖拽。
  *
- * **拖拽换序**（阶段 4 补充契约）：左栏同一父的兄弟行、右栏整列提示词都能拖；置顶的 `0 时间` / `开场`
- * 不是拖源、别的行也不能插到它们前面。落点按目标行中线判前 / 后；能不能换由 `core/reorder` 的纯函数判，
- * 被拒就**零写入**（草稿、盘上都不动）。换序后同层重编号、被拖子树整段改名，选中的行跟着映射到新 code。
+ * **拖拽换序**（阶段 4 补充契约 / 阶段 6 契约 §4）：左栏同一父的兄弟行、右栏整列提示词、工作流细条的
+ * 时间 / 普通节点都能拖；置顶的 `0 时间` / `开场` / 输出节点不是拖源、别的行也不能插到它们前面。
+ * 落点按目标行中线判前 / 后；能不能换由 `core/reorder` 与 `core/chain-edit` 的纯函数判，
+ * 被拒就**零写入**（草稿、盘上都不动）。换序后同层重编号、被拖子树整段改名，选中的行跟着映射到新 code；
+ * 节点换序只改数组顺序，顺手清掉失效的 `readsUpstream` 并弹一条非阻塞提示。
  *
  * 两种模式保存时校验的东西不一样（CONTRACT §6.2）：
  *   · 卡模式：整卡（含初始值）必须合法，`cardIssues` 一条都不能有；
@@ -37,24 +41,23 @@ import NodeForm from '../components/NodeForm.vue'
 import PromptForm from '../components/PromptForm.vue'
 import PromptList from '../components/PromptList.vue'
 import SaveErrors from '../components/SaveErrors.vue'
+import SaveWarnings from '../components/SaveWarnings.vue'
 import StateForm from '../components/StateForm.vue'
 import StateTree from '../components/StateTree.vue'
 import WorkflowStrip from '../components/WorkflowStrip.vue'
 import { asAppError, storage } from '../app-context'
 import { cloneCard, nextPromptId, nextStateCode } from '../cards'
+import { useEditorChain } from '../composables/useEditorChain'
 import { useEditorColumns } from '../composables/useEditorColumns'
 import { useEditorHistory } from '../composables/useEditorHistory'
 import { useEditorReorder } from '../composables/useEditorReorder'
-import { useFlashMessage } from '../composables/useFlashMessage'
+import { useEditorSave } from '../composables/useEditorSave'
 import type { AppError } from '../core/errors'
 import { validateCard, validateSave } from '../core/schema'
 import {
   addChild,
-  cardIssues,
   conversionWarningsOf,
-  refChangeIssues,
   removeNode,
-  saveTreeIssues,
   setElementType,
   setInitial,
   setTimeMode,
@@ -93,18 +96,25 @@ const models = ref<NodeModels>({})
 /** 当前正在编辑的节点映射：卡模式 = `tg2.nodeModels[cardId]`；存档模式 = `save.nodeModels`（没有就看卡级那一片） */
 const nodePresets = ref<Record<string, string>>({})
 const error = ref<AppError | null>(null)
-/** 上一次点保存的问题清单（空 = 没拦下来）与成功提示 */
-const saveIssues = ref<CardIssue[]>([])
-const { visible: savedOk, flash: flashSaved } = useFlashMessage()
 /** 草稿动过没有（点【返回】时决定要不要确认） */
 const dirty = ref(false)
 
+/** 保存流程（硬校验 → 警告层 → 写盘）与它的读数（错误清单 / 成功提示） */
+const { saveIssues, savedOk, pendingWarnings, saveCard, confirmSave, cancelSave, hideSaved } = useEditorSave({
+  draft: () => card.value,
+  snapshot: () => (editingSave ? save.value : null),
+  writeCard,
+  writeSave,
+  saved: () => (dirty.value = false),
+})
+
 /**
- * 等着确认的那件事：删元素 / 删提示词 / 换时间模式 / 换类型（有一份损失清单时）/ 带着改动离开。
+ * 等着确认的那件事：删元素 / 删提示词 / 删节点 / 换时间模式 / 换类型（有一份损失清单时）/ 带着改动离开。
  */
 const pending = ref<
   | { kind: 'state'; code: string }
   | { kind: 'prompt'; id: string }
+  | { kind: 'node'; id: string }
   | { kind: 'mode'; mode: TimeMode; select: HTMLSelectElement }
   | { kind: 'convert'; code: string; type: StateType; select: HTMLSelectElement; warnings: string[] }
   | { kind: 'back' }
@@ -117,7 +127,7 @@ const { canUndo, canRedo, snapshot, undo, redo } = useEditorHistory(
   (next) => {
     card.value = next
     dirty.value = true
-    savedOk.value = false
+    hideSaved()
     error.value = null
     saveIssues.value = []
   },
@@ -156,6 +166,7 @@ const middleTitle = computed(() => {
 const pendingMessage = computed(() => {
   if (pending.value?.kind === 'state') return t('editor.deleteStateConfirm')
   if (pending.value?.kind === 'prompt') return t('editor.deletePromptConfirm')
+  if (pending.value?.kind === 'node') return t('editor.deleteNodeConfirm')
   if (pending.value?.kind === 'mode') return t('editor.timeModeConfirm')
   if (pending.value?.kind === 'convert') {
     return t('editor.convertConfirm', { items: pending.value.warnings.join(t('prompt.fieldSeparator')) })
@@ -165,7 +176,7 @@ const pendingMessage = computed(() => {
 const pendingConfirmLabel = computed(() =>
   pending.value?.kind === 'back'
     ? t('editor.leave')
-    : pending.value?.kind === 'state' || pending.value?.kind === 'prompt'
+    : pending.value?.kind === 'state' || pending.value?.kind === 'prompt' || pending.value?.kind === 'node'
       ? t('common.delete')
       : t('common.confirm'),
 )
@@ -239,51 +250,9 @@ function writeSave(next: Card): void {
   save.value = nextSave
 }
 
-/**
- * 落盘草稿：**先验后写**。
- *
- * 卡模式：`cardIssues`（状态树 + 链的规矩，含初始值）一条都不能有；
- * 存档模式：不判初始值 —— 改判**新快照容不容得下这一份存档的当前树**（`saveTreeIssues`），
- * 再判 ref 定义改动没把这一局的引用弄坏（`refChangeIssues`：绑定存档只许放宽）；
- * 不兼容就是路径级的一条错误，点回那一格。
- *
- * 两种模式都只替换「这一个对象」那一行、宽松写回整表：盘上别的卡 / 存档（包括不合法的那些）
- * **JSON 值**不变（空白 / 数字写法会被重新序列化，不承诺字节逐字相同）。
- */
-function saveCard(): void {
-  const draft = card.value
-  if (!draft) return
-  const current = save.value
-  const issues =
-    editingSave && current
-      ? [
-          ...cardIssues(draft, { initial: false }),
-          ...saveTreeIssues(draft, current.tree),
-          ...refChangeIssues(current.cardSnapshot, draft, current),
-        ]
-      : cardIssues(draft)
-  if (issues.length > 0) {
-    saveIssues.value = issues
-    savedOk.value = false
-    return
-  }
-  try {
-    // 清单空 ⇒ 只剩形状层（数组 / 字符串）；校验器抛的错按一条「卡级」问题显示
-    validateCard(draft, { initial: !editingSave })
-    if (editingSave) writeSave(draft)
-    else writeCard(draft)
-    saveIssues.value = []
-    dirty.value = false
-    flashSaved()
-  } catch (cause) {
-    saveIssues.value = [{ code: '', path: '', message: asAppError(cause).message, errorCode: 'E_VALIDATION' }]
-    savedOk.value = false
-  }
-}
-
 /** 点错误清单里的一条：有 code 就选中那一格（卡级问题只清掉成功提示） */
 function selectIssue(issue: CardIssue): void {
-  savedOk.value = false
+  hideSaved()
   if (issue.code === '') return
   selectElement(issue.code)
 }
@@ -296,7 +265,7 @@ function updateCard(mutate: (current: Card) => Card): void {
   card.value = mutate(current)
   dirty.value = true
   // 一改草稿就收起上一次的成功提示（不必等 3 秒计时器）
-  savedOk.value = false
+  hideSaved()
 }
 
 function patchNode(nodeId: string, patch: Partial<ChainNode>): void {
@@ -351,6 +320,27 @@ const { reorderStateRow, reorderPromptBlock, canReorderStateRow, canReorderPromp
   selected: () => selectedCode.value,
   select: (code) => (selectedCode.value = code),
 })
+
+/** 节点增删 / 换序（阶段 6 契约 §3 / §4）：规则住 `core/chain-edit`，这里只接线、挪选中、报清掉的上游 */
+const {
+  addNode,
+  removeNode: removeChainNode,
+  reorderNode,
+  canReorderNode,
+  cleanedVisible,
+  cleanedText,
+} = useEditorChain({
+  current: () => card.value,
+  update: (next) => updateCard(() => next),
+  selected: () => selectedNodeId.value,
+  select: (id) => selectNode(id),
+  fail: (cause) => (error.value = asAppError(cause)),
+})
+
+/** 点细条上的【×】：先弹确认（`[data-node-remove-confirm]`），真删在 `confirmPending` */
+function requestRemoveNode(id: string): void {
+  pending.value = { kind: 'node', id }
+}
 
 function selectNode(nodeId: string): void {
   selectedNodeId.value = nodeId
@@ -452,7 +442,7 @@ function setCurrentValue(path: string, value: TreeValue): void {
   if (!current) return
   save.value = { ...current, tree: { ...current.tree, [path]: value } }
   dirty.value = true
-  savedOk.value = false
+  hideSaved()
 }
 
 /**
@@ -511,13 +501,14 @@ function removePrompt(id: string): void {
   if (selectedPromptId.value === id) selectedPromptId.value = null
 }
 
-/** 确认层的「确定」：删元素 / 删提示词 / 换时间模式 / 换类型 / 带着改动离开 */
+/** 确认层的「确定」：删元素 / 删提示词 / 删节点 / 换时间模式 / 换类型 / 带着改动离开 */
 function confirmPending(): void {
   const target = pending.value
   pending.value = null
   if (!target) return
   if (target.kind === 'state') removeState(target.code)
   else if (target.kind === 'prompt') removePrompt(target.id)
+  else if (target.kind === 'node') removeChainNode(target.id)
   else if (target.kind === 'mode') updateCard((current) => setTimeMode(current, target.mode))
   else if (target.kind === 'convert') applyRetype(target.code, target.type, target.select)
   else location.hash = routeHash({ name: 'home' })
@@ -571,6 +562,7 @@ function goBack(): void {
         }}</a>
       </span>
       <span class="bar-right">
+        <span v-if="cleanedVisible" class="chain-note" data-chain-note>{{ cleanedText }}</span>
         <span v-if="savedOk" class="save-ok" data-save-ok>{{ t('editor.saveOk') }}</span>
         <button type="button" data-save-card :disabled="!card" @click="saveCard">
           {{ t('editor.save') }}
@@ -615,8 +607,13 @@ function goBack(): void {
         :nodes="card.chain"
         :selected-id="selectedNodeId"
         :reads-upstream="selectedNode?.readsUpstream ?? []"
+        :structure-locked="editingSave"
+        :can-reorder="canReorderNode"
         @select="selectNode"
         @toggle-read="(id) => toggleRef('readsUpstream', id)"
+        @add="addNode"
+        @remove="requestRemoveNode"
+        @reorder="reorderNode"
       />
 
       <section class="col middle" data-col="middle">
@@ -679,8 +676,16 @@ function goBack(): void {
       </section>
     </div>
 
+    <SaveWarnings
+      v-if="pendingWarnings"
+      :warnings="pendingWarnings"
+      @cancel="cancelSave"
+      @save="confirmSave"
+    />
+
     <ConfirmDialog
       v-if="pending"
+      :data-node-remove-confirm="pending.kind === 'node' ? '' : undefined"
       :message="pendingMessage"
       :confirm-label="pendingConfirmLabel"
       @confirm="confirmPending"
@@ -711,6 +716,12 @@ function goBack(): void {
   gap: 8px;
 }
 .save-ok {
+  font-size: var(--fs3);
+  color: var(--ink-soft);
+}
+
+/* 换序清掉失效上游时的那条非阻塞提示：与成功提示同一档次要文字，3 秒后自己消失 */
+.chain-note {
   font-size: var(--fs3);
   color: var(--ink-soft);
 }

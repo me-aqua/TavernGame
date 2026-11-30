@@ -9,6 +9,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  saveCard,
   APP_PATH,
   boot,
   KEYS,
@@ -107,8 +108,7 @@ test.describe('NodeForm：卡模式落盘', () => {
     await expect(page.locator('[data-node-retry]'), '卡模式没有调用重试次数字段').toHaveCount(1)
     await page.locator('[data-node-retry]').fill('2')
     await page.locator('[data-node-retry]').dispatchEvent('change')
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const stored = (await readStorage(page, KEYS.cards))[0]
     expect(stored.chain.find((node) => node.id === 'check').retryCount).toBe(2)
@@ -130,8 +130,7 @@ test.describe('NodeForm：存档模式落盘', () => {
     await expect(page.locator('[data-node-retry]'), '存档模式没有调用重试次数字段').toHaveCount(1)
     await page.locator('[data-node-retry]').fill('4')
     await page.locator('[data-node-retry]').dispatchEvent('change')
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const saved = (await readStorage(page, KEYS.saves))[0]
     expect(saved.cardSnapshot.chain.find((node) => node.id === 'check').retryCount).toBe(4)
@@ -164,8 +163,7 @@ test.describe('NodeForm：默认值与非法输入', () => {
     await expect(page.locator('[data-node-retry]'), '越界用例的前提：字段存在').toHaveCount(1)
     await page.locator('[data-node-retry]').fill('6')
     await page.locator('[data-node-retry]').dispatchEvent('change')
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
 
     const stored = (await readStorage(page, KEYS.cards))[0]
     expect(stored.chain.find((node) => node.id === 'check').retryCount).toBe(2)

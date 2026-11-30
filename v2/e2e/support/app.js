@@ -138,6 +138,40 @@ export async function readRaw(page, key) {
   return page.evaluate(`window.localStorage.getItem(${JSON.stringify(key)})`)
 }
 
+/**
+ * 保存编辑器草稿：点【保存】→ 有非阻塞警告就点「仍然保存」→ 等成功提示（`[data-save-ok]`）。
+ *
+ * 阶段 6 起保存多了警告层（§5）：`time.reads=[]` 这类「节点没有读 / 写」会让保存先弹 `[data-save-warning]`，
+ * 点「仍然保存」才真写盘。只给**预期保存成功**的用例用；专门断言警告层或硬错误的用例自己点，
+ * 不许用这个把警告吞掉。
+ */
+export async function saveCard(page) {
+  await page.locator('[data-save-card]').click()
+  const warning = page.locator('[data-save-warning]')
+  const saved = page.locator('[data-save-ok]')
+  await expect(warning.or(saved)).toBeVisible()
+  if ((await warning.count()) > 0) await page.locator('[data-warning-save]').click()
+  await expect(saved).toBeVisible()
+}
+
+/**
+ * 保存并返回**硬错误清单**的条数（0 = 成功；成功时同样过警告层）。
+ * 给既要断言「保存被拦 / 通过」又不想自己写两段等待的既有用例用。
+ */
+export async function saveDraft(page) {
+  await page.locator('[data-save-card]').click()
+  // 上一次的硬错误清单可能还在页面上（成功后才清）—— 三个标记里先出现的那个就是这次的结果
+  await expect(page.locator('[data-save-warning], [data-save-ok], [data-save-errors]').first()).toBeVisible({
+    timeout: 5_000,
+  })
+  if ((await page.locator('[data-save-warning]').count()) > 0) {
+    await page.locator('[data-warning-save]').click()
+    // 警告层只在硬校验通过后出现 ⇒ 确认「仍然保存」必然走到成功
+    await expect(page.locator('[data-save-ok]')).toBeVisible()
+  }
+  return page.locator('[data-save-error]').count()
+}
+
 /** 当前 localStorage 用到的键（看有没有往 tg2.* 之外写） */
 export async function storageKeys(page) {
   return page.evaluate('Object.keys(window.localStorage).sort()')

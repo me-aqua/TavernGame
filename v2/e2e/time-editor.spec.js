@@ -14,7 +14,7 @@
  *   3. 传统节日旁的小字 `仅支持 1900–2100` 在同一条线上；勾选 / 保存行为不变。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
+import { saveCard, APP_PATH, boot, KEYS, MOCK_PRESET, readStorage } from './support/app.js'
 import { cardWithTime, v6Save } from '../tests/support/v6-fixtures.js'
 
 const CARD_ID = 'c-time-row'
@@ -115,8 +115,7 @@ test.describe('A 时间元素：第一行「类型」就是模式', () => {
     await expect(page.locator('[data-holiday]'), '天数模式没有节日勾选').toHaveCount(0)
     await expect(page.locator('[data-field="time-day"]')).toHaveValue('1')
 
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     const card = await readCard(page)
     expect(card.state[0].timeMode).toBe('days-minute')
     expect(card.state[0].type, '底层类型仍是 time').toBe('time')
@@ -222,8 +221,7 @@ test.describe('B 节日勾选：一行、左对齐、自定义外观', () => {
     await china.check()
     expect((await readCard(page)).state[0].holidays.china, '没保存前盘上不动').toBe(false)
 
-    await page.locator('[data-save-card]').click()
-    await expect(page.locator('[data-save-ok]')).toBeVisible()
+    await saveCard(page)
     expect((await readCard(page)).state[0].holidays.china).toBe(true)
 
     // 存档模式：勾选照旧在、照旧可点（节日影响提示词，不影响这一局的状态）
