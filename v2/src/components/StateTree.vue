@@ -9,6 +9,10 @@
  * 行里只有 **编号 / 名字 / 读 / 写 / 加子元素 / 删除**：初始值与当前值不在这里显示
  * （初始值在中栏下半部分改，当前值在存档编辑器里看）。
  *
+ * 选中一行 ⇒ **整棵可见子树**一起点亮：后代行（含字典的键行 `<D>.0`）带 `data-subtree="true"`
+ * 的浅暖底与 `.subtree-rail` 左侧 2px 竖线（`top/bottom: -3px`，相对行的内边距盒，正好铺满 4px 行距），
+ * 选中行自己仍走 `.selected`。
+ *
  * 读 / 写按钮按 S1 / S2 露出来：
  *   · **S1**（选中工作流节点）：每行两只**文字按钮**【读】【写】；`data-on` / `data-tri` **只有 all / none**
  *     （老板口径：没有半态）—— 父行只看**自己的 ref 在不在**；**子行**（读 / 写同一套）看自己的 ref 或
@@ -109,6 +113,14 @@ function isKeyElement(code: string): boolean {
  */
 function displayDepth(code: string): number {
   return codeDepth(code) + (isKeyElement(code) ? 1 : 0)
+}
+
+/**
+ * 这一行是不是**选中行的可见后代**（`<选中 code>.` 前缀）—— 整棵子树一起点亮，选中行自己不算
+ * （它走 `.selected` 的深底）。字典的键行 `<D>.0` 也是后代，与普通行一样点亮。
+ */
+function inSelectedSubtree(code: string): boolean {
+  return props.selectedCode !== null && code.startsWith(`${props.selectedCode}.`)
 }
 
 /** 正在拖的行 code（`dragstart` 记下，`drop` / `dragend` 清掉） */
@@ -419,6 +431,7 @@ function toggleWrite(code: string): void {
         class="state-row"
         :class="{ selected: element.code === selectedCode }"
         :data-state-item="element.code"
+        :data-subtree="inSelectedSubtree(element.code) ? 'true' : undefined"
         :data-selected="element.code === selectedCode ? 'true' : 'false'"
         :data-depth="displayDepth(element.code)"
         :data-dictionary-key="isKeyElement(element.code) ? element.code : undefined"
@@ -433,6 +446,7 @@ function toggleWrite(code: string): void {
         @drop="onDrop(element.code, $event)"
         @dragend="onDragEnd"
       >
+        <span v-if="inSelectedSubtree(element.code)" class="subtree-rail" aria-hidden="true" />
         <span class="state-code" data-state-code>{{ element.code }}</span>
         <span class="state-name ellipsis" data-state-name>{{ element.name }}</span>
         <template v-if="node">
@@ -540,8 +554,34 @@ function toggleWrite(code: string): void {
 }
 
 /*
+ * 选中行的整棵可见子树：**浅暖底 + 左侧 2px 竖线**（选中行自己仍走下面 `.selected` 的深底）。
+ * 底色只用 7% 强调色，压在面板底上 —— 够看出这块是连着的，又抢不过选中行。
+ */
+.state-row[data-subtree='true'] {
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+
+/*
+ * 子树那条竖线：`top` / `bottom: -3px` 量的是行的**内边距盒** —— 行的 1px 透明边框让它比
+ * 边框盒外沿各多出 2px，正好铺满 4px 行距：相邻两行的线首尾相接（0 空隙、0 重叠），
+ * 整块读成一个括号。`border-radius: 1px` 只把线端磨圆；`pointer-events: none` 不挡点选 / 拖拽；
+ * 绝对定位 ⇒ 不占布局（行高 / 缩进一个字不动）。
+ */
+.subtree-rail {
+  position: absolute;
+  left: 0;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/*
  * 拖拽插入线：合法落点那一行画一条 2px 强调线（before 在顶边、after 在底边）。
  * 伪元素绝对定位 ⇒ **不占布局**（行高 / 对齐一个字不动）；`pointer-events: none` 不挡鼠标。
+ * 子树竖线 `.subtree-rail` 也靠这一条定位。
  */
 .state-row {
   position: relative;
