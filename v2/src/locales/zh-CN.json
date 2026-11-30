@@ -28,6 +28,7 @@
   "editor.stateTitle": "状态树",
   "editor.workflowTitle": "工作流",
   "editor.addNode": "新增普通节点",
+  "editor.nodeIndex": "第几个节点（按链的顺序自动编号，只显示，不写进卡）",
   "editor.newNodeName": "新节点",
   "editor.deleteNode": "删除这个节点",
   "editor.deleteNodeConfirm": "删掉这个节点？别的节点里读它的上游引用会一起清掉。",
