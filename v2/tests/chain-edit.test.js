@@ -65,6 +65,17 @@ function upstreamCard() {
   })
 }
 
+/** 三节点链：第 2 个普通节点用给定 id（C6：id 非空且唯一） */
+function idCard(id) {
+  return makeCard({
+    chain: [
+      makeNode('time', 'time', { reads: ['pr1'], writable: ['0'] }),
+      makeNode(id, 'normal', { reads: ['1'], writable: ['2'] }),
+      makeNode('output', 'output', { reads: ['pr1'] }),
+    ],
+  })
+}
+
 describe('新增普通节点（契约 §3.1）', () => {
   it('链长度 +1、插在 output 前、默认字段逐字符合契约、入参不变', async () => {
     const { addNormalNode } = await loadChainEdit()
@@ -312,5 +323,39 @@ describe('硬约束：time / output 各恰好一个、output 必须最后（契�
   it('output 不在最后 ⇒ E_CHAIN', async () => {
     const card = makeCard({ chain: [...makeCard().chain, makeNode('tail', 'normal')] })
     await expectChainError(card, 'output 不在最后')
+  })
+
+  it('节点 id 是空串 ⇒ E_CHAIN，报文点名它在第几位', async () => {
+    const { cardIssues } = await loadIssues()
+    const { validateCard } = await loadSchema()
+    const card = idCard('')
+    const chainIssues = cardIssues(card).filter((issue) => issue.errorCode === 'E_CHAIN')
+
+    expect(chainIssues.length, '空 id 要点名一条 E_CHAIN').toBeGreaterThan(0)
+    expect(
+      chainIssues.some((issue) => issue.message.includes('第 2 个节点')),
+      '报文要点名位置（空 id 没有名字可点）',
+    ).toBe(true)
+    expect(errorOf(() => validateCard(card))?.code).toBe('E_CHAIN')
+  })
+
+  it('节点 id 只有空白 ⇒ 同样 E_CHAIN', async () => {
+    const { cardIssues } = await loadIssues()
+    const { validateCard } = await loadSchema()
+    const card = idCard('   ')
+    const chainIssues = cardIssues(card).filter((issue) => issue.errorCode === 'E_CHAIN')
+
+    expect(chainIssues.length, '全空白 id 也要报').toBeGreaterThan(0)
+    expect(chainIssues.some((issue) => issue.message.includes('第 2 个节点'))).toBe(true)
+    expect(errorOf(() => validateCard(card))?.code).toBe('E_CHAIN')
+  })
+
+  it('正向控制：合法 id 不受 C6 影响', async () => {
+    const { cardIssues } = await loadIssues()
+    const { validateCard } = await loadSchema()
+    const card = idCard('node-1')
+
+    expect(cardIssues(card)).toEqual([])
+    expect(() => validateCard(card)).not.toThrow()
   })
 })
