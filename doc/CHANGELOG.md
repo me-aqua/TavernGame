@@ -20,19 +20,13 @@
 
 ## [未发布]
 
-### 修改（v2 导出走原生另存为 + 面板顶层分隔线 · 2026-12-01）
+### 修改（v2 面板顶层分隔线 · 2026-12-01）
 
-- **单卡导出走原生「另存为」**：Chromium / 安全上下文里 `[data-card-export]` 调 `window.showSaveFilePicker`
-  （`suggestedName` = 净化后的卡名 + `.json`），玩家自己选路径，再 `createWritable()` / `write()` / `close()`。
-  **取消（`AbortError`）= 什么都不做**，不退成默认路径的下载；没有这个 API（Firefox / 非安全上下文）或
-  调用失败（非取消）⇒ 退回 `<a download>` 的默认下载，文件名不变。`[data-card-export]` 钩子与位置不动。
 - **面板正文的顶层块之间加分隔线**：`PanelNodeView` 每个分支的根元素带 `.panel-node`，`PanelBlock` 用
   `.panel-body :deep(> .panel-node + .panel-node)` 只给**直接孩子**画 `1px var(--line)` 上边框 + 4px 上内边距。
   嵌套记录 / 分组（`.record-children` / `.group-body`）没有第二条线，第一块上方没有线；布局 / `showNames` /
   扁平列 / 空「无」都不变。样例卡「世界」面板的 4 个顶层块（晨风镇 / 镇郊 / 雨 / 炉火噼啪…）= 3 条线。
-- **判据**：`v2:typecheck` / `v2:lines` / `v2:build` / lint 全绿；面板 e2e 照旧。导出那条 e2e
-  （`v2/e2e/card-import-export.spec.js`）在 headless Chromium 里 `showSaveFilePicker` 会当场以 `AbortError`
-  拒绝（没有原生对话框）⇒ 那条「等下载事件」的用例要改成桩 `window.showSaveFilePicker` 的形态。
+- **判据**：`v2:typecheck` / `v2:lines` / `v2:build` / lint 全绿；面板 e2e 全绿。
 
 ### 新增（v2 首页单卡导入 / 导出 · 2026-12-01）
 

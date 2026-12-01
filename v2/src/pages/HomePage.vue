@@ -137,61 +137,16 @@ function createCard(): void {
 }
 
 /**
- * 原生「另存为」用到的三格 API（File System Access）：`window.showSaveFilePicker` 不在
- * TypeScript 的 `lib.dom` 里，所以只在这一处声明形状；浏览器没有它时整块跳过。
- */
-interface SaveFilePickerOptions {
-  suggestedName: string
-  types: { description: string; accept: Record<string, string[]> }[]
-}
-
-interface SaveFileWritable {
-  write(contents: string): Promise<void>
-  close(): Promise<void>
-}
-
-interface SaveFileHandle {
-  createWritable(): Promise<SaveFileWritable>
-}
-
-/** 有原生「另存为」的 window（Chromium + 安全上下文才有；别的浏览器这一格是 undefined） */
-interface SaveFilePickerWindow {
-  showSaveFilePicker?: (options: SaveFilePickerOptions) => Promise<SaveFileHandle>
-}
-
-/**
  * 导出这一张卡：内容是**整张卡**（不是存档），文件名取卡名 —— 文件系统不认的字符换成 `_`，
  * 空名字回退 `card`，扩展名恒 `.json`。
- *
- * 有原生「另存为」的浏览器（Chromium / 安全上下文）打开系统的保存对话框，玩家自己选路径：
- * 取消（`AbortError`）就什么都不做；没有这个 API（Firefox）或调用失败（非取消）时退回
- * `<a download>` 的默认下载路径。
  */
-async function exportCard(card: Card): Promise<void> {
+function exportCard(card: Card): void {
   const base = card.name.replace(/[\\/:*?"<>|]/g, '_') || 'card'
-  const filename = `${base}.json`
-  const text = JSON.stringify(card, null, 2)
-  const host = window as Window & SaveFilePickerWindow
-  if (host.showSaveFilePicker !== undefined) {
-    try {
-      const handle = await host.showSaveFilePicker({
-        suggestedName: filename,
-        types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }],
-      })
-      const writable = await handle.createWritable()
-      await writable.write(text)
-      await writable.close()
-      return
-    } catch (cause) {
-      // 取消 = 什么都不做（不退回下载）；别的失败（权限 / 浏览器实现）退回默认下载
-      if ((cause as { name?: unknown } | null)?.name === 'AbortError') return
-    }
-  }
-  const blob = new Blob([text], { type: 'application/json' })
+  const blob = new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = filename
+  anchor.download = `${base}.json`
   anchor.click()
   // 不能紧跟 click() 同步释放：有的浏览器会在下载真正启动前就把 blob 撤掉
   setTimeout(() => URL.revokeObjectURL(url), 0)
