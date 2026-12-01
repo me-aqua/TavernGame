@@ -25,16 +25,22 @@
  * 🔴 **整表读失败时整页只留错误面板**（`loadFailed`）：坏 JSON / 顶层不是数组时，
  * 内存里那份列表是空的 / 半截的 —— 这时只要能点到「新建」，写盘就会把盘上那份整表覆盖。
  * 所以读盘一失败，列表与 `[data-new-card]` / `[data-new-save]` 一律不渲染。
+ *
+ * 🔴 **单卡导入 / 导出只碰 `tg2.cards` 里的一张卡**：导出的是**整张卡**（不是存档），
+ * 导入先过 `validateCard`，再换成新的 `c-<uuid>` 追加到列表末尾 —— 同一份文件导两次就是两张
+ * 独立的卡，绝不覆盖已有 id；坏 JSON / 坏卡就地报一行错（`[data-import-error]`），一个字节都不写盘，
+ * 也不动存档与 `tg2.nodeModels`。
  */
 import { computed, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
 import { asAppError, storage } from '../app-context'
 import { cloneCard, freshCard } from '../cards'
+import { validateCard } from '../core/schema'
 import { initialTreeOf } from '../core/statetree'
 import type { AppError } from '../core/errors'
 import type { CardEntry, SaveEntry } from '../core/storage'
-import type { Save } from '../core/types'
+import type { Card, Save } from '../core/types'
 import { t } from '../i18n'
 import { REPO_URL } from '../repo'
 import { routeHash } from '../router'
@@ -50,6 +56,10 @@ const loadFailed = ref(false)
 const selectedCardId = ref<string | null>(null)
 const renaming = ref<{ kind: 'card' | 'save'; id: string } | null>(null)
 const renameValue = ref('')
+/** 导入用的隐藏文件选择器：界面上不出现原生 file input，只由 `[data-import-card]` 触发 */
+const importFile = ref<HTMLInputElement | null>(null)
+/** 导入失败的原因（中文，就地显示；不弹 alert、不写盘） */
+const importError = ref<string | null>(null)
 /**
  * 等着确认的删除：合法项按 `id` 认人；**坏项按那一行的下标认人**
  * （坏项没有合法对象，`id` 可能缺失 / 不是字符串；`raw` 还可能重复 —— 例如盘上就是 `[42, 42]`，
@@ -123,6 +133,64 @@ function createCard(): void {
     selectedCardId.value = card.id
   } catch (cause) {
     error.value = asAppError(cause)
+  }
+}
+
+/**
+ * 导出这一张卡：内容是**整张卡**（不是存档），文件名取卡名 —— 文件系统不认的字符换成 `_`，
+ * 空名字回退 `card`，扩展名恒 `.json`。
+ */
+function exportCard(card: Card): void {
+  const base = card.name.replace(/[\\/:*?"<>|]/g, '_') || 'card'
+  const blob = new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${base}.json`
+  anchor.click()
+  // 不能紧跟 click() 同步释放：有的浏览器会在下载真正启动前就把 blob 撤掉
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+/** 打开文件选择框（原生 input 是隐藏的；取消对话框 = 什么都不做） */
+function pickImportFile(): void {
+  importFile.value?.click()
+}
+
+/**
+ * 导入一份单卡 `.json`：parse → 必须是单个卡对象 → `validateCard` → 换新 id → 追加 → 落盘 → 选中。
+ * 失败时只写 `importError`（就地显示中文原因），不写盘、不追加。
+ */
+async function importCardFromFile(): Promise<void> {
+  const input = importFile.value
+  if (!input) return
+  const file = input.files?.[0]
+  // 取消对话框 = 没有文件：什么都不做（上一次的错误也不清）
+  if (!file) return
+  importError.value = null
+  try {
+    const parsed: unknown = JSON.parse(await file.text())
+    if (parsed === null || Array.isArray(parsed)) {
+      importError.value = t('home.importNotCard')
+      return
+    }
+    const card = parsed as Card
+    // 先按现有校验器判这一张卡：坏卡不许落盘
+    validateCard(card)
+    // 运行时 id 一律新建：同一份文件导两次 = 两张独立的卡，不覆盖任何已有 id
+    const next: Card = { ...card, id: newId('c') }
+    cardEntries.value = [...cardEntries.value, { raw: next, card: next }]
+    writeCards()
+    selectedCardId.value = next.id
+  } catch (cause) {
+    // 文件来自用户：坏 JSON / 坏卡是常态 —— 就地报原因，不写盘、不吞掉
+    importError.value =
+      cause instanceof SyntaxError
+        ? t('home.importBadJson')
+        : t('home.importFailed', { message: asAppError(cause).message })
+  } finally {
+    // 清掉选中的文件：同一份文件再导入一次还要能触发 change
+    input.value = ''
   }
 }
 
@@ -252,10 +320,24 @@ function go(hash: string): void {
 
     <div v-if="!loadFailed" class="page-body home-body">
       <section class="home-col">
+        <input
+          ref="importFile"
+          class="import-file"
+          type="file"
+          accept=".json,application/json"
+          data-import-file
+          @change="importCardFromFile"
+        />
         <div class="col-title">
           <span class="ellipsis">{{ t('home.cardsTitle') }}</span>
-          <button type="button" data-new-card @click="createCard">{{ t('home.newCard') }}</button>
+          <span class="title-actions">
+            <button type="button" data-new-card @click="createCard">{{ t('home.newCard') }}</button>
+            <button type="button" data-import-card @click="pickImportFile">
+              {{ t('home.importCard') }}
+            </button>
+          </span>
         </div>
+        <p v-if="importError" class="import-error" data-import-error role="alert">{{ importError }}</p>
         <div class="list scroll" data-card-list>
           <p v-if="cardEntries.length === 0" class="muted empty" data-empty-cards>
             {{ t('home.emptyCards') }}
@@ -306,6 +388,9 @@ function go(hash: string): void {
                     @click.stop="startRename('card', entry.card.id)"
                   >
                     {{ t('common.rename') }}
+                  </button>
+                  <button type="button" data-card-export @click.stop="exportCard(entry.card)">
+                    {{ t('home.exportCard') }}
                   </button>
                   <button
                     type="button"
@@ -430,6 +515,25 @@ function go(hash: string): void {
 <style scoped>
 .spacer {
   flex: 1 1 auto;
+}
+
+/* 卡区标题行右侧那一组按钮：新建与导入紧挨着（标题条本身是 space-between） */
+.title-actions {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* 隐藏的文件选择器：原生 file input 不上界面，只由 [data-import-card] 触发 */
+.import-file {
+  display: none;
+}
+
+/* 导入失败：一行中文原因，就地显示（不弹窗、不写盘） */
+.import-error {
+  margin: 6px 8px 0;
+  color: var(--danger);
+  font-size: var(--fs3);
 }
 
 .home-body {

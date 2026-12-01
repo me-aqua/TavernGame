@@ -20,6 +20,20 @@
 
 ## [未发布]
 
+### 新增（v2 首页单卡导入 / 导出 · 2026-12-01）
+
+- **单卡导出**：每张合法游戏卡行在「重命名」与「删除」之间多一颗 `[data-card-export]`，下载**这一张卡**
+  （不是存档）的漂亮 JSON（`JSON.stringify(card, null, 2)`）；文件名 = 卡名把 `[\\/:*?"<>|]` 换成 `_`
+  （空名字回退 `card`）+ `.json`。
+- **单卡导入**：卡列表右上 `[data-import-card]` 紧挨「＋ 新建游戏卡」。选一个 `.json` ⇒ `validateCard` 校验
+  （必须单个卡对象，数组 / `null` 拒绝；只校验，不迁移、不改导入的字段）⇒ **一律换成新的运行时 id
+  `c-<uuid>`** ⇒ 追加到 `tg2.cards` 末尾 ⇒ `writeCards()` ⇒ 选中它。坏 JSON / 坏卡 ⇒ `[data-import-error]`
+  显示一行中文原因，**盘上一个字节都不写**、不追加；导入不动存档与 `tg2.nodeModels`；同一份文件导两次 =
+  两张独立的卡（新 id，不覆盖任何已有 id）；文件输入每次选完（含失败）清空，取消对话框 = 什么也不做；
+  整表读失败（`loadFailed`）时与新建按钮一样不渲染。
+- **判据**：`v2:typecheck` / `v2:lines` / `v2:build` 全绿；`v2/CONTRACT.md` §8.1 同步。首页空态像素基线
+  多了一颗「导入」按钮，需要时重录：`npm run v2:visual -- --update-snapshots`。
+
 ### 新增（阶段 7.5 · 面板取等筛选 + 显示形态收敛 · 2026-12-01）
 
 - **卡上的面板筛选（数据层）**：`DisplayPanel` 多一格可选 `filter?: PanelFilter` ——
