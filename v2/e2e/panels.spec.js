@@ -225,6 +225,82 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     await expect(page.locator(preview)).not.toContainText('#1')
   })
 
+  test('showNames 勾选框：主题强调色、不被拉伸、在标签左边（浅色 / 深色都成立）', async ({ page }) => {
+    /** 勾选框的计算样式 + 与可见标签的几何；accent 用根 token 的解析值（两套主题各自成立） */
+    async function readCheckbox() {
+      return page.evaluate(`(() => {
+        const element = document.querySelector('[data-panel-show-names]')
+        if (!element) return { missing: 'data-panel-show-names' }
+        const resolve = (name) => {
+          const probe = document.createElement('span')
+          probe.style.color = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+          document.body.appendChild(probe)
+          const value = getComputedStyle(probe).color
+          probe.remove()
+          return value
+        }
+        const style = getComputedStyle(element)
+        const label = element.closest('label')?.querySelector('.field-label')
+        const box = element.getBoundingClientRect()
+        const labelBox = label?.getBoundingClientRect() ?? null
+        return {
+          accent: resolve('--accent'),
+          accentColor: style.accentColor,
+          flexGrow: style.flexGrow,
+          flexShrink: style.flexShrink,
+          width: parseFloat(style.width),
+          checkbox: { left: box.left, right: box.right },
+          label:
+            labelBox === null
+              ? null
+              : { left: labelBox.left, right: labelBox.right, text: label.textContent.trim() },
+        }
+      })()`)
+    }
+
+    /** 三条判据：强调色跟主题 token、没被 flex 拉宽、标签在右边且间距 > 0 */
+    function expectCheckboxStyle(reading, theme) {
+      expect(reading.missing, 'showNames 勾选框不存在').toBeUndefined()
+      expect(
+        reading.accentColor,
+        `${theme}：accent-color ${reading.accentColor} 不是 --accent ${reading.accent}（flex ${reading.flexGrow}/${reading.flexShrink}，宽 ${reading.width}px）`,
+      ).toBe(reading.accent)
+      const leftSized =
+        (reading.flexGrow === '0' && reading.flexShrink === '0') || Math.round(reading.width) === 16
+      expect(
+        leftSized,
+        `${theme}：勾选框被拉伸（flex ${reading.flexGrow}/${reading.flexShrink}，宽 ${reading.width}px）`,
+      ).toBe(true)
+      expect(reading.label, `${theme}：勾选框旁边没有可见标签`).not.toBeNull()
+      expect(reading.label.text.length, `${theme}：标签文字为空`).toBeGreaterThan(0)
+      expect(reading.label.left, `${theme}：标签不在勾选框右边`).toBeGreaterThan(reading.checkbox.left)
+      expect(
+        reading.label.left - reading.checkbox.right,
+        `${theme}：勾选框与标签之间的间距不是正的`,
+      ).toBeGreaterThan(0)
+    }
+
+    await openEditor(page, panelCard())
+    await page.locator(panelRow('panel-1')).click()
+    await expect(page.locator(showNames)).toBeVisible()
+    const light = await readCheckbox()
+    expectCheckboxStyle(light, '浅色')
+
+    // 深色主题：token 换一套，判据必须跟着 token 走（不是钉死一个色号）
+    await page.evaluate(`(() => {
+      const key = ${JSON.stringify(KEYS.settings)}
+      const settings = JSON.parse(window.localStorage.getItem(key) ?? '{}')
+      window.localStorage.setItem(key, JSON.stringify({ ...settings, theme: 'dark' }))
+    })()`)
+    await page.reload()
+    await expect(page.locator('[data-page="editor"]')).toBeVisible()
+    await page.locator(panelRow('panel-1')).click()
+    await expect(page.locator(showNames)).toBeVisible()
+    const dark = await readCheckbox()
+    expectCheckboxStyle(dark, '深色')
+    expect(dark.accent, '深色主题的 --accent 应与浅色不同（否则这段没真的换主题）').not.toBe(light.accent)
+  })
+
   test('存档编辑器：面板结构锁死（没有增删 / 拖拽），预览读 save.tree 而不是初值', async ({ page }) => {
     const card = panelCard()
     const save = makeSave(card)

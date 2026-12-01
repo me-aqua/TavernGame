@@ -203,7 +203,7 @@ function onShowNames(event: Event): void {
       <input data-panel-name type="text" :value="panel.name" @input="onName" />
     </label>
 
-    <label class="field-row">
+    <label class="field-row check-row">
       <input data-panel-show-names type="checkbox" :checked="panel.showNames" @change="onShowNames" />
       <span class="field-label">{{ t('editor.panelShowNames') }}</span>
     </label>
@@ -327,6 +327,20 @@ function onShowNames(event: Event): void {
 .filter-title {
   font-size: var(--fs3);
   color: var(--ink-soft);
+}
+
+/* 勾选行：全局 `.field-row > input` 会让勾选框伸长占满整行（看着像居中），这里改回左侧 16px 方块 */
+.check-row {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.check-row > input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .mode {
