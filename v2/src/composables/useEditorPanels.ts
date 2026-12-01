@@ -11,6 +11,7 @@ import { AppError } from '../core/errors'
 import {
   addPanel,
   movePanel,
+  panelFilterFits,
   panelStateOf,
   panelTablesOf,
   remapPanels,
@@ -203,11 +204,21 @@ export function useEditorPanels(options: EditorPanelsOptions): {
   /**
    * 状态 code 变化的同一个 `updateCard` 里重挂两张面板表（§2.5）：映射不到就清掉该项，
    * 面板本身保留。调用方把状态变更算完的新卡交进来，这里只补 `panels`。
+   * 重挂之后每块筛选再按**新卡**复检一次（类型 / 来源 / 字段 / 目标都可能已不成立）——
+   * 不成立就同一次更新里摘掉 `filter`，否则作者改一次类型就会留下一张存不下去的卡。
    * 旧卡（没有 `panels`）保持没有 —— 面板不是迁移，别因为改一次状态就多出这一格。
    */
   function remapForState(next: Card, mapping: Map<string, string | undefined>): Card {
     if (next.panels === undefined) return next
-    return { ...next, panels: remapPanels(panelTablesOf(next), mapping) }
+    const tables = remapPanels(panelTablesOf(next), mapping)
+    /** 筛选还在新卡上成立就留着，否则整格摘掉（面板本身不动） */
+    const keep = (panel: DisplayPanel): DisplayPanel => {
+      if (panel.filter === undefined || panelFilterFits(next, panel)) return panel
+      const kept = { ...panel }
+      delete kept.filter
+      return kept
+    }
+    return { ...next, panels: { left: tables.left.map(keep), right: tables.right.map(keep) } }
   }
 
   return {

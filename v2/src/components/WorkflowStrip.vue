@@ -223,8 +223,10 @@ function onDragEnd(): void {
   overflow: hidden;
 }
 
+/* 细条上半区：节点列表与下半的面板列表各占一半（契约 §5.1「上下各约一半」）；
+   两个 50% 基准同比例收缩 ⇒ 分到同一半高度，节点多时自己滚 */
 .rows {
-  flex: 1 1 auto;
+  flex: 1 1 50%;
   min-height: 0;
   overflow: auto;
   padding: 6px;
@@ -297,20 +299,6 @@ function onDragEnd(): void {
 
 .row[data-node-drop-caret='after']::after {
   bottom: -1px;
-}
-
-/*
- * 「序号 + 名字」那一块（`[data-node-index]`）：吃掉行里剩下的宽度，读 / × 都排在它右边。
- * 左缘由序号列的固定最小宽决定 ⇒ 每一行、每一种选中态下名字的左缘都一样。
- */
-.label {
-  flex: 1 1 auto;
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  min-width: 0;
-  /* 高度 = 控件档 28：`[data-node-id]` 挂在它身上，行高与控件高度两档都守得住 */
-  height: var(--control-h);
 }
 
 /*

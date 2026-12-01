@@ -34,11 +34,8 @@ import type {
   Tree,
 } from './types'
 
-/** 每张表最多 5 块面板 */
+/** 每张表最多 5 块面板（两侧各 5 ⇒ 合计 ≤10 是推导出来的，不再单列一条校验） */
 export const MAX_PANELS_PER_SIDE = 5
-
-/** 两张表合计最多 10 块（两侧上限自然覆盖，仍显式校验） */
-export const MAX_PANELS_TOTAL = 10
 
 /** 三态：N 未选 / C 被祖先带出 / E 显式勾选 */
 export type PanelTri = 'N' | 'C' | 'E'
@@ -308,8 +305,8 @@ export function panelFilterSources(card: Card, panel: DisplayPanel): StateElemen
   })
 }
 
-/** 这块筛选在当前面板里还成立吗（`items` 变了之后判：来源不再是已选集合根 ⇒ 不再成立） */
-function panelFilterFits(card: Card, panel: DisplayPanel): boolean {
+/** 这块筛选在当前面板里还成立吗（`items` / 状态变了之后判；不成立的当次更新里就要摘掉，别留给保存） */
+export function panelFilterFits(card: Card, panel: DisplayPanel): boolean {
   return panelFilterIssues(card, panel, panelFilterSources(card, panel), panel.filter).length === 0
 }
 
@@ -613,12 +610,14 @@ function ensureDraft(
 
 /** 草稿树 → 渲染节点：字典记录是 `group`（祖先键值分组），数组记录是 `record`（每条记录一块） */
 function nodesOfDraft(draft: GroupDraft): PanelNode[] {
-  return draft.items.flatMap((item) => {
+  return draft.items.flatMap((item): PanelNode[] => {
     if (!isDraft(item)) return [item]
-    if (item.shape === 'dict') {
-      return [{ kind: 'group', keyName: item.keyName, keyValue: item.keyValue, children: nodesOfDraft(item) }]
-    }
-    return [{ kind: 'record', code: item.code, name: item.name, children: nodesOfDraft(item) }]
+    // 被筛选 / 只勾了键而一个孩子都没有的记录整块剪掉：不留空标题，外层收敛成一个「无」
+    const children = nodesOfDraft(item)
+    if (children.length === 0) return []
+    return item.shape === 'dict'
+      ? [{ kind: 'group', keyName: item.keyName, keyValue: item.keyValue, children }]
+      : [{ kind: 'record', code: item.code, name: item.name, children }]
   })
 }
 
@@ -682,7 +681,6 @@ export function renderPanelModel(
   const buckets: (PanelNode | GroupDraft)[] = []
   const outers = new Map<string, GroupDraft>()
   for (const code of roots) {
-    if (!stateHas(card, code)) continue
     const root = elementAt(card.state, code)
     const containers = ancestorContainersOf(card, code)
     if (containers.length === 0) {
@@ -779,6 +777,5 @@ export function panelIssues(card: Card): CardIssue[] {
   }
   if (left.length > MAX_PANELS_PER_SIDE) add(t('issue.panelSideLimit', { side: t('editor.panelLeft') }))
   if (right.length > MAX_PANELS_PER_SIDE) add(t('issue.panelSideLimit', { side: t('editor.panelRight') }))
-  if (left.length + right.length > MAX_PANELS_TOTAL) add(t('issue.panelTotalLimit'))
   return issues
 }

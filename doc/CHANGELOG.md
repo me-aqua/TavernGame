@@ -37,7 +37,7 @@
   `E_VALIDATION`（`filter: null` 也算坏形状）。状态 code 变化时 `remapPanels` 把 `source` / `field` / `equals.code`
   一起重挂，任一段映射不到就整块摘掉；左栏取消勾选让来源不再是「渲染经过的集合」时，同一次 `updateCard` 里也摘掉，
   不会留下存不下去的卡。
-- **编辑器 UI**：中栏面板表单新增 `[data-panel-filter]` 筛选区（只在有可筛来源时出现）—— 来源 / 字段 / 状态值
+- **编辑器 UI**：中栏面板表单新增 `[data-panel-filter]` 筛选区（有可筛来源、或卡上已有筛选时出现）—— 来源 / 字段 / 状态值
   三个下拉（option value 是 code、文案是中文名）+「手动输入 / 状态值」单选 + 手输控件（text 文本 / integer 数字 /
   enum 下拉原始值）+ `[data-panel-filter-clear]` 清空。换来源 / 换字段 / 换模式都当场写成一条能过校验的完整筛选
   （右侧换成新模式的默认值），清空 = 删掉 `filter` 这一格。预览与游戏页共用同一套求值 + 渲染器（卡编辑器用初始值树，
@@ -46,7 +46,7 @@
   `1.1.1.2.0` / `1.1.1.2.1`），两名角色的初值改成场景引用 `{ scope: [区域 id, 地点 id], id: 场景 id }`；
   萨伦与玩家同场景（二楼客房）、酒保在旅店大堂。`panel-3` 加筛选
   `{ source:'3', field:'3.4', equals:{ kind:'state', code:'2.7' } }` ⇒ 只显示与玩家同场景的角色。
-- **判据**：`v2/tests/panels-filter.test.js`（46 条）+ `v2/tests/panel-filter-render.test.js`（25 条）+
+- **判据**：`v2/tests/panels-filter.test.js`（46 条）+ `v2/tests/panel-filter-render.test.js`（26 条）+
   `v2/tests/sample-card-filter.test.js`（8 条）+ `v2/e2e/panel-filter.spec.js`（11 条）+
   `v2/e2e/panel-filter-play.spec.js`（4 条）；`v2/CONTRACT.md` 的 §1 / §2.1 / §9.4 / §9.6 同步更新。
 
@@ -56,6 +56,26 @@
   缺值仍是「—」，面板一个有效根都没有仍是「未选择显示内容」。文案键没变（`editor.panelEmptyValue`）。
 - **面板表单里的下拉**：筛选区带来三个 `<select>`（来源 / 字段 / 状态值），`[data-panel-form] select` 不再恒为 0；
   归属仍没有下拉（`[data-panel-side]` 恒为 0）。
+
+### 修复（阶段 7.5 复审 · 2026-12-01）
+
+- **换一次类型不再留下存不下去的卡**（P1-1）：`remapPanels` 重挂完 `source` / `field` / `equals.code` 之后，
+  `remapForState` 按**新卡**逐块复检（`panelFilterFits`，与 `togglePanelItem` 同一把尺）—— 筛选不再成立就在
+  同一个 `updateCard` 里删掉整格 `filter`，面板本身不动。表单因此不会显示「一个不在选项里的状态值」。
+- **嵌套来源被筛空后不再留空白标题**（P1-2）：渲染模型把「一个孩子都没有」的分组 / 记录递归剪掉，
+  整支被筛空时收敛成外层的一个「无」（`nodesOfDraft`）。只勾字典键（`<D>.0`）也走同一条 ⇒ 那一支显示「无」
+  （契约已写明这是已知限制，键值不单独成行）。
+- **编辑器细条真的上下各一半**（P2-E-4）：节点列表与面板列表都改成 `flex: 1 1 50%`，
+  两个同比例收缩 ⇒ 无论面板几块，下半区都占细条可用高度的一半（内容超出各自内部滚动）。
+- **作者眼前那四格**（P2-E-1/2/3）：中栏标题选中面板时是 `编辑·<面板名>`（空名字回退「面板」）；
+  预览块上方多了「预览」标签（`editor.panelPreview` 从死键变活）；两张表的合计从裸数字变成「共 N 块」
+  （`[data-panel-count="total"]` 钩子不变）。
+- **死代码 / 单一事实源**（P2-A-1、P2-B）：`PanelLists` 的满表判断改读 `MAX_PANELS_PER_SIDE`（不再抄一遍 5）；
+  删掉永不可达的 `MAX_PANELS_TOTAL` 与其文案键（两侧各 ≤5 已蕴含合计 ≤10）、`renderPanelModel` 里多余的
+  `stateHas` 守卫、`WorkflowStrip` 模板里不存在的 `.label` 规则、零引用的 `editor.panelFormTitle`。
+- **契约逐字对齐实现**：总契约 §5.1 / §6.3 / §8.1 / §8.5 / §8.6 / §9.2 与 `v2/CONTRACT.md` 同步 ——
+  筛选来源 = 「渲染时经过的集合」（§9.2 的样例就是这条口径的实例）、水填 = 按需要夹（总和 ≤ 可用且每块 ≤ 自然高）、
+  筛选区在「有来源**或**已有筛选」时渲染。`panel-filter-render.test.js` 的用例数订正为 26 条。
 
 ### 新增（阶段 7 · 显示面板 · 2026-12-01）
 

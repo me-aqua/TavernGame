@@ -11,6 +11,7 @@
  */
 import { ref } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
+import { MAX_PANELS_PER_SIDE } from '../core/panels'
 import type { PanelList, PanelTables, DisplayPanel } from '../core/types'
 import { t } from '../i18n'
 
@@ -50,9 +51,9 @@ function listOf(panelId: string): PanelList | undefined {
   return LISTS.find((list) => props.panels[list].some((panel) => panel.id === panelId))
 }
 
-/** 该表已满 5 块 ⇒ 它的 `+` disabled、跨表拖进来没有落点 */
+/** 该表已满 5 块 ⇒ 它的 `+` disabled、跨表拖进来没有落点（上限只从 core 读，不再抄一遍） */
 function isFull(list: PanelList): boolean {
-  return props.panels[list].length >= 5
+  return props.panels[list].length >= MAX_PANELS_PER_SIDE
 }
 
 /** 点击删除：先弹确认层（`[data-panel-remove-confirm]`），确认后才真的删 */
@@ -241,7 +242,9 @@ function onDragEnd(): void {
       </div>
     </section>
     <div class="total muted">
-      <span data-panel-count="total">{{ panels.left.length + panels.right.length }}</span>
+      <span data-panel-count="total">{{
+        t('editor.panelCount', { count: panels.left.length + panels.right.length })
+      }}</span>
     </div>
 
     <ConfirmDialog
@@ -256,10 +259,11 @@ function onDragEnd(): void {
 </template>
 
 <style scoped>
+/* 细条下半区：与上半的节点列表各占一半（契约 §5.1「上下各约一半」）；
+   两个都用 50% 基准再同比例收缩 ⇒ 无论面板几块，分到的都是同一半高度，内容超出自己滚 */
 .panel-lists {
-  flex: 0 1 auto;
+  flex: 1 1 50%;
   min-height: 0;
-  max-height: 50%;
   overflow: auto;
   display: flex;
   flex-direction: column;

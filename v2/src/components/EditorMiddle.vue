@@ -56,6 +56,11 @@ const middleTitle = computed(() => {
   if (props.node) return t('editor.editTitle', { name: props.node.name })
   if (props.element) return t('editor.editTitle', { name: props.element.name })
   if (props.prompt) return t('editor.editTitle', { name: props.prompt.title })
+  if (props.panel) {
+    // 面板名字可以空：空串显示「面板」，与面板列表 / 预览框同一条回退
+    const name = props.panel.name === '' ? t('editor.panelTitle') : props.panel.name
+    return t('editor.editTitle', { name })
+  }
   return t('editor.editTitleEmpty')
 })
 

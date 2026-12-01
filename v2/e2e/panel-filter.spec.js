@@ -16,7 +16,7 @@
  *   3. 「清空筛选」= 卡上不再有 `filter` 这一格（不是置空对象）。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, MOCK_PRESET, readStorage, route, saveCard } from './support/app.js'
+import { boot, KEYS, MOCK_PRESET, readStorage, route, saveCard, saveDraft } from './support/app.js'
 import { panel } from '../tests/support/panels-fixtures.js'
 import {
   ROLE_NAME,
@@ -351,5 +351,56 @@ test.describe('清空筛选 / 0 命中（总契约 §8.5 / §11.5-4）', () => {
     expect((await storedPanels(page)).left[0].filter, '0 命中也照样能存').toEqual(
       stateFilter('3', '3.4', '2.7'),
     )
+  })
+})
+
+test.describe('复审 P1-1：换类型让筛选失效 ⇒ 同一次更新里摘掉，保存通过', () => {
+  test('目标 2.7 ref→text：筛选消失、预览不再筛、保存落盘没有 filter', async ({ page }) => {
+    const card = e2eCard({
+      panels: {
+        left: [
+          panel('panel-1', {
+            name: '主要角色',
+            items: ['3'],
+            filter: stateFilter('3', '3.4', '2.7'),
+          }),
+        ],
+        right: [],
+      },
+    })
+    await openPanel(page, card)
+    await expect(page.locator(sourceSelect), '前提：打开时筛选在').toHaveValue('3')
+    await expect(page.locator(preview), '前提：筛选真的在筛').not.toContainText(ROLE_NAME.male)
+
+    // 选中筛选右侧的目标 2.7（ref），把它换成 text：这条筛选两侧就不再兼容。
+    // 先退出面板模式（面板模式下点状态行只会切勾选，不会选中元素）。
+    await page.locator('[data-node-id="time"]').click()
+    await page.locator('[data-state-item="2.7"]').click()
+    const typeSelect = page.locator('[data-state-type]')
+    await expect(typeSelect).toBeVisible()
+    await typeSelect.selectOption('text')
+    if ((await page.locator('[data-confirm]').count()) > 0) {
+      await page.locator('[data-confirm-ok]').click()
+    }
+    await expect(typeSelect, '前提：类型真的换了').toHaveValue('text')
+
+    // 回到这块面板：筛选整格被摘掉（来源回「不筛选」占位、字段下拉不渲染），预览恢复两个角色
+    await page.locator(panelRow('panel-1')).click()
+    await expect(page.locator(sourceSelect), '筛选被摘掉 ⇒ 来源回占位').toHaveValue('')
+    await expect(page.locator(fieldSelect), '没有 filter ⇒ 字段下拉不渲染').toHaveCount(0)
+    await expect(page.locator(preview)).toContainText(ROLE_NAME.female)
+    await expect(page.locator(preview)).toContainText(ROLE_NAME.male)
+
+    // 保存：不许被拦；落盘那块面板不许带 filter
+    expect(await saveDraft(page), '摘掉之后保存不许留硬错误').toBe(0)
+    const saved = (await storedPanels(page)).left[0]
+    expect(saved.items, '面板本身保留').toEqual(['3'])
+    expect(Object.keys(saved), '卡上不许留 filter 键').not.toContain('filter')
+
+    // 刷新后仍然是「没有筛选」（摘掉是真的写回了卡，不是界面上的假象）
+    await page.reload()
+    await expect(page.locator('[data-page="editor"]')).toBeVisible()
+    await page.locator(panelRow('panel-1')).click()
+    await expect(page.locator(sourceSelect)).toHaveValue('')
   })
 })

@@ -300,6 +300,7 @@ function onShowNames(event: Event): void {
       </button>
     </div>
 
+    <div class="preview-head">{{ t('editor.panelPreview') }}</div>
     <div ref="previewEl" class="preview" data-panel-preview>
       <PanelBlock :model="model" />
     </div>
@@ -337,6 +338,14 @@ function onShowNames(event: Event): void {
 
 .clear {
   align-self: flex-start;
+}
+
+/* 预览区的标签：与筛选区同一条上边框 + 次要文字，读起来是「预览」而不是筛选的一部分 */
+.preview-head {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs3);
+  color: var(--ink-soft);
 }
 
 /* 预览：与游戏页面板同一套大框（边框 / 圆角 / 底色），宽度跟着中栏 */
