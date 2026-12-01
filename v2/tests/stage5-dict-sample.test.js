@@ -11,7 +11,7 @@
  * 2.7 当前场景（ref → 1.1.1.2，值 { scope: [区域 id, 地点 id], id: 场景 id }）
  * 3 主要角色（dictionary，键 3.0 角色名）
  *   3.1 性别 / 3.2 年龄 / 3.3 简介
- *   3.4 当前地点（ref → 1.1.1，值 { scope: [区域 id], id: 地点 id }）
+ *   3.4 当前场景（ref → 1.1.1.2，值 { scope: [区域 id, 地点 id], id: 场景 id }）
  *   3.5 当前状态（array，3.5.1 状态 ref → 1.4，每个 item 恰好一个单引用，可为 0 条）
  * ```
  *
@@ -81,10 +81,10 @@ describe('D13.1 · 样例卡元素表', () => {
     expect(elementOf(card, '3.1')?.type).toBe('enum')
     expect(elementOf(card, '3.2')?.type).toBe('integer')
     expect(elementOf(card, '3.3')?.type).toBe('text')
-    const place = elementOf(card, '3.4')
-    expect(place?.type, '3.4 当前地点是 ref').toBe('ref')
-    expect(place.refSource, '3.4 的源是地点字典').toBe('1.1.1')
-    expect(place.refFields, '3.4 投影地点名 + 描述').toEqual(['1.1.1.0', '1.1.1.1'])
+    const sceneRef = elementOf(card, '3.4')
+    expect(sceneRef?.type, '3.4 当前场景是 ref').toBe('ref')
+    expect(sceneRef.refSource, '3.4 的源是场景字典（7.5 起不再是地点字典）').toBe('1.1.1.2')
+    expect(sceneRef.refFields, '3.4 投影场景名 + 描述').toEqual(['1.1.1.2.0', '1.1.1.2.1'])
     expect(elementOf(card, '3.5')?.type, '3.5 是数组').toBe('array')
     const status = elementOf(card, '3.5.1')
     expect(status?.type, '3.5.1 状态是 ref').toBe('ref')
@@ -129,7 +129,7 @@ describe('D13.2 / D13.3 · 样例卡的树与引用', () => {
     expect(roles.length, '至少一个角色').toBeGreaterThan(0)
     for (const role of roles) {
       expect(typeof role['3.0'], '角色条目带键值').toBe('string')
-      expect(role['3.4'], '角色条目带当前地点').toBeTruthy()
+      expect(role['3.4'], '角色条目带当前场景').toBeTruthy()
       expect(Array.isArray(role['3.5']), '角色条目带当前状态数组').toBe(true)
     }
   })
@@ -150,14 +150,16 @@ describe('D13.2 / D13.3 · 样例卡的树与引用', () => {
     expect(findById(place['1.1.1.2'], scene.id), `2.7 的 id 应当指向真实场景：${scene.id}`).toBeTruthy()
 
     for (const role of tree['3']) {
-      const location = role['3.4']
-      expect(Array.isArray(location.scope), '3.4 是 { scope, id }').toBe(true)
-      expect(location.scope, '3.4 的 scope 一层（区域）').toHaveLength(1)
-      const inRegion = findById(tree['1.1'], location.scope[0])
-      expect(inRegion, `3.4 的 scope[0] 应当是区域：${location.scope[0]}`).toBeTruthy()
+      const roleScene = role['3.4']
+      expect(Array.isArray(roleScene.scope), '3.4 是 { scope, id }').toBe(true)
+      expect(roleScene.scope, '3.4 的 scope 两层（区域 → 地点）').toHaveLength(2)
+      const inRegion = findById(tree['1.1'], roleScene.scope[0])
+      expect(inRegion, `3.4 的 scope[0] 应当是区域：${roleScene.scope[0]}`).toBeTruthy()
+      const inPlace = findById(inRegion['1.1.1'], roleScene.scope[1])
+      expect(inPlace, `3.4 的 scope[1] 应当是那个区域的地点：${roleScene.scope[1]}`).toBeTruthy()
       expect(
-        findById(inRegion['1.1.1'], location.id),
-        `3.4 的 id 应当指向真实地点：${location.id}`,
+        findById(inPlace['1.1.1.2'], roleScene.id),
+        `3.4 的 id 应当指向真实场景：${roleScene.id}`,
       ).toBeTruthy()
       for (const item of role['3.5']) {
         expect(Object.keys(item).sort(), '3.5 的每个 item 只有 id + 一个单引用').toEqual(['3.5.1', 'id'])

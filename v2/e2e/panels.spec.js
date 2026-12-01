@@ -196,7 +196,14 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     await expect(page.locator(showNames), 'showNames=false').not.toBeChecked()
 
     // 表单里没有左右 / 增删 / 改名控件（归属由列表决定）
-    await expect(page.locator(`${form} select`), '没有「左 / 右」下拉').toHaveCount(0)
+    // 7.5 起表单里多了「筛选」区的三个下拉 —— 负控收窄成「筛选区之外没有下拉」，
+    // 量的还是同一件事：没有「左 / 右」这种归属下拉。
+    const outsideFilter = await page
+      .locator(`${form} select`)
+      .evaluateAll(
+        (selects) => selects.filter((select) => select.closest('[data-panel-filter]') === null).length,
+      )
+    expect(outsideFilter, '没有「左 / 右」下拉').toBe(0)
     await expect(page.locator(`${form} [data-panel-side]`)).toHaveCount(0)
     await expect(page.locator(`${form} [data-panel-rename]`), '没有单独的改名控件').toHaveCount(0)
     await expect(page.locator(`${form} [data-panel-add]`)).toHaveCount(0)

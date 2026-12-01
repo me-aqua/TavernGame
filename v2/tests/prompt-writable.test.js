@@ -370,7 +370,7 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
         { name: '性别' },
         { name: '年龄' },
         { name: '简介' },
-        { name: '当前地点' },
+        { name: '当前场景' },
         { name: '角色状态' },
       ],
     },

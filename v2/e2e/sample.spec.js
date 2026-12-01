@@ -31,7 +31,7 @@ import { APP_PATH, boot, KEYS, readStorage, route } from './support/app.js'
  *                 2.6 当前状态（2.6.1 来源 → 1.4，投影名称 + 描述；2.6.2 严重程度 轻/中/重）/
  *                 2.7 当前场景（ref → 1.1.1.2，值 `{ scope: [区域 id, 地点 id], id: 场景 id }`）
  * 3 主要角色      字典：3.0 角色名 / 3.1 性别 / 3.2 年龄 / 3.3 简介 /
- *                 3.4 当前地点（ref → 1.1.1）/ 3.5 角色状态（数组里放单引用 3.5.1）
+ *                 3.4 当前场景（ref → 1.1.1.2）/ 3.5 角色状态（数组里放单引用 3.5.1）
  * ```
  * 阶段 4 补充契约 §3 的删除项（`2.4.3 可手持` / `2.5 主手`）在阶段 5 仍然成立。
  */
@@ -208,10 +208,10 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
   expect(stateOf('3.1')).toMatchObject({ type: 'enum', values: ['男', '女'] })
   expect(stateOf('3.2')).toMatchObject({ type: 'integer', name: '年龄' })
   expect(stateOf('3.3')).toMatchObject({ type: 'text', name: '简介' })
-  expect(stateOf('3.4'), '3.4 当前地点 → 地点字典').toMatchObject({
+  expect(stateOf('3.4'), '3.4 当前场景 → 场景字典（7.5 契约 §9.2）').toMatchObject({
     type: 'ref',
-    refSource: '1.1.1',
-    refFields: ['1.1.1.0', '1.1.1.1'],
+    refSource: '1.1.1.2',
+    refFields: ['1.1.1.2.0', '1.1.1.2.1'],
   })
   expect(stateOf('3.5'), '3.5 是数组，item 里放单引用').toMatchObject({ type: 'array' })
   expect(stateOf('3.5.1')).toMatchObject({ type: 'ref', refSource: '1.4', refFields: ['1.4.1', '1.4.2'] })
@@ -221,7 +221,7 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
     '3 两条角色',
   ).toEqual(['萨伦', '酒保'])
   for (const entry of roles) {
-    expect(entry['3.4'], '3.4 的 scope 只到区域这一层').toHaveProperty('scope')
+    expect(entry['3.4'], '3.4 的 scope 到地点这一层（区域 + 地点两格）').toHaveProperty('scope')
     expect(Array.isArray(entry['3.5']), '3.5 是数组（可以为空）').toBe(true)
   }
   // §3：chain 的 reads / writable / 文案同步 —— 去掉 2.5，文案改「当前状态」

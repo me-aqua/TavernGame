@@ -1,9 +1,10 @@
 /**
- * 显示面板（阶段 7 契约 §2–§3）：卡上的两张面板表、三态勾选、状态 code 变化时的重挂，
- * 以及**纯数据**的渲染模型（行 / 块 / 列 / 分组，不碰 DOM）。
+ * 显示面板（阶段 7 契约 §2–§3 + 7.5 契约 §8）：卡上的两张面板表、三态勾选、状态 code 变化时的重挂、
+ * 取等筛选，以及**纯数据**的渲染模型（行 / 块 / 列 / 分组，不碰 DOM）。
  *
- * 三条口径：
+ * 四条口径：
  *   · `items` 只存**显式 E**；C（被祖先带出 / 祖先键链）与 N 都是现算的，不落盘；
+ *   · `filter` 只作用于它自己那个集合根的条目，渲染前求值（`panel-filter.ts`），不写状态；
  *   · `renderPanelModel` 只产模型 —— 编辑器预览与游戏页用同一份，宽度由调用方给；
  *   · 面板引用与 `reads` / `writable` 是两套独立数据，互不影响。
  */
@@ -17,11 +18,21 @@ import {
   isRecord,
   parentOfCode,
 } from './state-codes'
+import { copyPanelFilter, matchesPanelFilter, panelFilterIssues, remapPanelFilter } from './panel-filter'
 import { sortedEntriesOf } from './state-values'
 import { refValueOf } from './state-ref-type'
 import { formatTime } from './timevalue'
 import type { CardIssue } from './state-issues'
-import type { Card, DisplayPanel, PanelList, PanelTables, StateElement, TimeValue, Tree } from './types'
+import type {
+  Card,
+  DisplayPanel,
+  PanelFilter,
+  PanelList,
+  PanelTables,
+  StateElement,
+  TimeValue,
+  Tree,
+} from './types'
 
 /** 每张表最多 5 块面板 */
 export const MAX_PANELS_PER_SIDE = 5
@@ -95,15 +106,22 @@ export interface PanelModel {
   nodes: PanelNode[]
 }
 
-/** 渲染选项：可用内容宽度（不传 = 宽态）与 showNames（只影响最小宽度的估算） */
+/** 渲染选项：可用内容宽度（不传 = 宽态）、showNames（只影响最小宽度的估算）与这块面板的筛选 */
 interface RenderOptions {
   width?: number
   showNames: boolean
+  filter?: PanelFilter
 }
 
 /** 把一块面板抄一份（面板对象是卡里的数据，编辑器不许就地改） */
 function copyPanel(panel: DisplayPanel): DisplayPanel {
-  return { id: panel.id, name: panel.name, showNames: panel.showNames, items: [...panel.items] }
+  return {
+    id: panel.id,
+    name: panel.name,
+    showNames: panel.showNames,
+    items: [...panel.items],
+    ...(panel.filter === undefined ? {} : { filter: copyPanelFilter(panel.filter) }),
+  }
 }
 
 /** 卡上的两张面板表；缺 `panels` ⇒ 两张新空表（旧卡 / 手写卡） */
@@ -272,6 +290,29 @@ export function effectivePanelRoots(card: Card, panel: DisplayPanel): string[] {
   return roots.sort(compareCodes)
 }
 
+/**
+ * 一块面板能拿来当筛选来源的集合：该面板**渲染时会经过**的数组 / 字典 ——
+ * 选中的集合根本身，或选中项所在的祖先集合（`3.1` ⇒ 字典 `3`；`1.1.1.2.1` ⇒ `1.1` / `1.1.1` / `1.1.1.2`）。
+ * 界面的来源下拉、筛选校验、勾选变化后的清理都走这一把尺。
+ */
+export function panelFilterSources(card: Card, panel: DisplayPanel): StateElement[] {
+  const codes = new Set<string>()
+  for (const code of effectivePanelRoots(card, panel)) {
+    const element = card.state.find((item) => item.code === code)
+    if (element !== undefined && isListItemType(element.type)) codes.add(code)
+    for (const container of ancestorContainersOf(card, code)) codes.add(container.code)
+  }
+  return [...codes].sort(compareCodes).flatMap((code) => {
+    const element = card.state.find((item) => item.code === code)
+    return element === undefined ? [] : [element]
+  })
+}
+
+/** 这块筛选在当前面板里还成立吗（`items` 变了之后判：来源不再是已选集合根 ⇒ 不再成立） */
+function panelFilterFits(card: Card, panel: DisplayPanel): boolean {
+  return panelFilterIssues(card, panel, panelFilterSources(card, panel), panel.filter).length === 0
+}
+
 /** 点一下面板里的三态按钮（契约 §2.3 的点击矩阵）：E ⇒ 摘自己；N / C ⇒ 加自己（不拆祖先） */
 export function togglePanelItem(card: Card, panelId: string, code: string): Card {
   const tables = panelTablesOf(card)
@@ -287,23 +328,33 @@ export function togglePanelItem(card: Card, panelId: string, code: string): Card
   const items = panel.items.includes(code)
     ? panel.items.filter((item) => item !== code)
     : [...panel.items, code]
-  tables[place.list][place.index] = { ...panel, items }
+  const next: DisplayPanel = { ...panel, items }
+  // 勾选变化可能让筛选的来源不再是已选集合根：那次更新里一起摘掉筛选，否则下一次保存会被拦
+  if (!panelFilterFits(card, next)) delete next.filter
+  tables[place.list][place.index] = next
   return { ...card, panels: tables }
 }
 
 /**
  * 状态 code 变化时统一重挂两张表（契约 §2.5）：**全量映射**，键 = 旧 code，值 = 新 code；
  * 值是 `undefined`、或键缺失 ⇒ 从 `items` 移除。面板本身保留（清空后显示「未选择显示内容」）。
+ * 筛选里的来源 / 字段 / 目标走同一张映射；任一段映射不到 ⇒ 整块筛选摘掉。
  */
 export function remapPanels(tables: PanelTables, mapping: Map<string, string | undefined>): PanelTables {
   /** 一块面板的 items 逐项重挂（映射不到 ⇒ 移除这一项） */
-  const remap = (panel: DisplayPanel): DisplayPanel => ({
-    ...panel,
-    items: panel.items.flatMap((code) => {
-      const next = mapping.get(code)
-      return next === undefined ? [] : [next]
-    }),
-  })
+  const remap = (panel: DisplayPanel): DisplayPanel => {
+    const { filter, ...rest } = panel
+    const next: DisplayPanel = {
+      ...rest,
+      items: panel.items.flatMap((code) => {
+        const mapped = mapping.get(code)
+        return mapped === undefined ? [] : [mapped]
+      }),
+    }
+    const remapped = filter === undefined ? undefined : remapPanelFilter(filter, mapping)
+    if (remapped !== undefined) next.filter = remapped
+    return next
+  }
   return { left: tables.left.map(remap), right: tables.right.map(remap) }
 }
 
@@ -446,8 +497,14 @@ function nodesOfElement(
     const records = Array.isArray(value)
       ? value.filter((record): record is Record<string, unknown> => isRecord(record))
       : []
-    if (records.length === 0) return [{ kind: 'empty', code: element.code, name: element.name }]
-    const ordered = element.type === 'dictionary' ? sortedEntriesOf(card.state, element, records) : records
+    // 筛选只在它自己那个集合根上求值：别的根（以及同一个根的别的层）照旧渲染
+    const filter = options.filter
+    const kept =
+      filter !== undefined && filter.source === element.code
+        ? records.filter((record) => matchesPanelFilter(card, filter, record, tree))
+        : records
+    if (kept.length === 0) return [{ kind: 'empty', code: element.code, name: element.name }]
+    const ordered = element.type === 'dictionary' ? sortedEntriesOf(card.state, element, kept) : kept
     if (!hasNestedKid(card.state, element)) return [flatNodeOf(card, element, ordered, tree, options)]
     return ordered.map((record) => ({
       kind: 'record',
@@ -581,7 +638,13 @@ function expandRootAcross(
   const records = Array.isArray(list)
     ? list.filter((record): record is Record<string, unknown> => isRecord(record))
     : []
-  const ordered = container.type === 'dictionary' ? sortedEntriesOf(card.state, container, records) : records
+  // 筛选作用在这一层的条目上（来源可能就是这层集合；深层选择时渲染按祖先记录展开）
+  const filter = options.filter
+  const kept =
+    filter !== undefined && filter.source === container.code
+      ? records.filter((record) => matchesPanelFilter(card, filter, record, tree))
+      : records
+  const ordered = container.type === 'dictionary' ? sortedEntriesOf(card.state, container, kept) : kept
   const root = elementAt(card.state, rootCode)
   const structures = structuresBetween(card, container.code, rootCode)
   for (const record of ordered) {
@@ -610,7 +673,11 @@ export function renderPanelModel(
   tree: Tree,
   options: { width?: number } = {},
 ): PanelModel {
-  const renderOptions: RenderOptions = { width: options.width, showNames: panel.showNames }
+  const renderOptions: RenderOptions = {
+    width: options.width,
+    showNames: panel.showNames,
+    filter: panel.filter,
+  }
   const roots = effectivePanelRoots(card, panel)
   const buckets: (PanelNode | GroupDraft)[] = []
   const outers = new Map<string, GroupDraft>()
@@ -656,7 +723,8 @@ export function renderPanelModel(
 /**
  * 面板表的形状校验（`cardIssues` 与 `validateCard` 共用）：缺失合法；出现则必须是
  * `{ left: DisplayPanel[], right: DisplayPanel[] }`，id 非空且两张表唯一、showNames 布尔、
- * items 是字符串数组且每个 code 都在当前 `state` 里、每表 ≤5 且合计 ≤10。
+ * items 是字符串数组且每个 code 都在当前 `state` 里、每表 ≤5 且合计 ≤10；
+ * `filter` 缺省合法，出现则来源 / 字段 / 目标 / 字面量都得成立（`panelFilterIssues`）。
  */
 export function panelIssues(card: Card): CardIssue[] {
   const issues: CardIssue[] = []
@@ -699,6 +767,13 @@ export function panelIssues(card: Card): CardIssue[] {
       }
       for (const code of raw.items as string[]) {
         if (!stateHas(card, code)) add(t('issue.panelItemMissing', { id: label, code }))
+      }
+      // 筛选（7.5 契约 §8.6）：缺省合法；来源 / 字段 / 目标 / 字面量任何一格不成立都是 E_VALIDATION
+      if (raw.filter !== undefined) {
+        const panel: DisplayPanel = { id: label, name: '', showNames: true, items: raw.items as string[] }
+        for (const message of panelFilterIssues(card, panel, panelFilterSources(card, panel), raw.filter)) {
+          add(message)
+        }
       }
     }
   }

@@ -151,14 +151,31 @@ export interface PromptBlock {
 export type PanelList = 'left' | 'right'
 
 /**
+ * 面板取等筛选的右侧（阶段 7.5 契约 §8.1）：与一个**单值状态元素**比，或与手写字面量比。
+ * 状态值用于随游戏状态变化的条件，字面量用于固定条件（只支持 text / integer / enum）。
+ */
+export type PanelFilterEquals = { kind: 'state'; code: string } | { kind: 'literal'; value: string | number }
+
+/**
+ * 一块面板的取等筛选（阶段 7.5 契约 §8.1）：只作用于 `source` 这个**集合根**的条目，
+ * 同面板别的根不受影响。过滤是显示时计算 —— 不写状态、不进存档、不改 `items`。
+ */
+export interface PanelFilter {
+  source: string
+  field: string
+  equals: PanelFilterEquals
+}
+
+/**
  * 一块显示面板（阶段 7 契约 §2.1）：`items` **只存显式 E** 的状态元素 code；
- * C（被祖先带出 / 祖先键链）与 N 都是现算的，不落盘。
+ * C（被祖先带出 / 祖先键链）与 N 都是现算的，不落盘。`filter` 缺省 = 不过滤。
  */
 export interface DisplayPanel {
   id: string
   name: string
   showNames: boolean
   items: string[]
+  filter?: PanelFilter
 }
 
 /** 卡上的两张面板表：数组顺序 = 玩家页从上到下 */

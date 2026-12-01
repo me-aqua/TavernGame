@@ -197,9 +197,12 @@ test.describe('面板内容（契约 §3 / §5.1 / §8.4-2）', () => {
     }
 
     const rightText = await page.locator(block('panel-3')).innerText()
-    for (const text of ['萨伦', '性别', '女', '年龄', '26', '受伤', '微醺']) {
+    // 阶段 7.5：panel-3 带「与玩家同场景」的取等筛选 ⇒ 只剩萨伦那一条；酒保那条（微醺）被筛掉
+    for (const text of ['萨伦', '性别', '女', '年龄', '26', '受伤']) {
       expect(rightText, `showNames=true 要显示「${text}」`).toContain(text)
     }
+    expect(rightText, '7.5 的筛选把不同场景的角色筛掉了').not.toContain('微醺')
+    expect(rightText, '被筛掉的角色名也不出现').not.toContain('酒保')
     await expect(rightText, '引用不显示裸 id').not.toMatch(/\bid_\d+\b/)
     expect(leftText + rightText, '数组不显示序号').not.toMatch(/#\d/)
   })

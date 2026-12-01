@@ -184,14 +184,19 @@ export function useEditorPanels(options: EditorPanelsOptions): {
     return panelStateOf(current, panel, code)
   }
 
-  /** 中栏面板表单改的就是草稿里那块面板（名字 / 显示元素名这两个字段） */
+  /** 中栏面板表单改的就是草稿里那块面板（名字 / 显示元素名 / 筛选） */
   function patchPanelOf(patch: Partial<DisplayPanel>): void {
     const current = options.current()
     const panel = selectedPanel.value
     if (current === null || panel === null) return
     const tables = panelTablesOf(current)
-    /** 只换选中那一块，另一张表一个字不动 */
-    const apply = (item: DisplayPanel): DisplayPanel => (item.id === panel.id ? { ...item, ...patch } : item)
+    /** 只换选中那一块，另一张表一个字不动；`filter: undefined` = 清空筛选（整格不留） */
+    const apply = (item: DisplayPanel): DisplayPanel => {
+      if (item.id !== panel.id) return item
+      const next: DisplayPanel = { ...item, ...patch }
+      if (next.filter === undefined) delete next.filter
+      return next
+    }
     options.update({ ...current, panels: { left: tables.left.map(apply), right: tables.right.map(apply) } })
   }
 

@@ -20,6 +20,43 @@
 
 ## [未发布]
 
+### 新增（阶段 7.5 · 面板取等筛选 + 显示形态收敛 · 2026-12-01）
+
+- **卡上的面板筛选（数据层）**：`DisplayPanel` 多一格可选 `filter?: PanelFilter` ——
+  `{ source, field, equals: { kind:'state', code } | { kind:'literal', value } }`。缺省 = 不过滤（旧卡不迁移）；
+  一块面板最多一个筛选。规则住在新增的 `v2/src/core/panel-filter.ts`，面板表 / 渲染仍归 `v2/src/core/panels.ts`。
+- **求值**（`matchesPanelFilter`，纯函数、永不抛）：只对 `source` 这个集合的**条目**逐条求值，在渲染前把不命中的
+  记录去掉；同面板别的根不受影响。字段缺值 / 目标缺值 / 悬空引用 / 形状或类型不匹配 ⇒ 该条目不命中。
+  `ref` **按解析后的目标身份比**（`scope` + `id`），不按投影文字；`literal` 只比同类型的 `text` / `integer` / `enum`
+  （`enum` 比原始值、`integer` 比数字）。
+- **白名单**：来源 = 该面板渲染经过的数组 / 字典（选中的集合根本身，或选中项所在的祖先集合 —— 样例 `panel-3`
+  选的是 `3.0…3.5` 这些字段、来源仍是字典 `3`）；左侧字段 = 来源条目的直接叶子（`text` / `integer` / `enum` /
+  无孩子的 `ref`、字典键 `<D>.0`），`time` 与一切容器不参与、不穿透深层字段；右侧状态值 = 单值状态元素
+  （顶层叶子标量 / 无孩子的顶层引用 / 单值结构体里的直接标量字段；集合内的字段不算）。
+- **校验**：`panelIssues` / `validateCard` 对 `filter` 做形状 / 来源 / 字段 / 目标 / 类型五项校验 ⇒ 中文
+  `E_VALIDATION`（`filter: null` 也算坏形状）。状态 code 变化时 `remapPanels` 把 `source` / `field` / `equals.code`
+  一起重挂，任一段映射不到就整块摘掉；左栏取消勾选让来源不再是「渲染经过的集合」时，同一次 `updateCard` 里也摘掉，
+  不会留下存不下去的卡。
+- **编辑器 UI**：中栏面板表单新增 `[data-panel-filter]` 筛选区（只在有可筛来源时出现）—— 来源 / 字段 / 状态值
+  三个下拉（option value 是 code、文案是中文名）+「手动输入 / 状态值」单选 + 手输控件（text 文本 / integer 数字 /
+  enum 下拉原始值）+ `[data-panel-filter-clear]` 清空。换来源 / 换字段 / 换模式都当场写成一条能过校验的完整筛选
+  （右侧换成新模式的默认值），清空 = 删掉 `filter` 这一格。预览与游戏页共用同一套求值 + 渲染器（卡编辑器用初始值树，
+  存档编辑器 / 游戏页用 `save.tree`）。
+- **样例卡（晨风镇）**：`3.4` 由「当前地点」（ref → `1.1.1`）改成「**当前场景**」（ref → `1.1.1.2`，投影
+  `1.1.1.2.0` / `1.1.1.2.1`），两名角色的初值改成场景引用 `{ scope: [区域 id, 地点 id], id: 场景 id }`；
+  萨伦与玩家同场景（二楼客房）、酒保在旅店大堂。`panel-3` 加筛选
+  `{ source:'3', field:'3.4', equals:{ kind:'state', code:'2.7' } }` ⇒ 只显示与玩家同场景的角色。
+- **判据**：`v2/tests/panels-filter.test.js`（46 条）+ `v2/tests/panel-filter-render.test.js`（25 条）+
+  `v2/tests/sample-card-filter.test.js`（8 条）+ `v2/e2e/panel-filter.spec.js`（11 条）+
+  `v2/e2e/panel-filter-play.spec.js`（4 条）；`v2/CONTRACT.md` 的 §1 / §2.1 / §9.4 / §9.6 同步更新。
+
+### 修改（阶段 7.5 · 2026-12-01）
+
+- **空容器占位从「（空）」改成「无」**（v2）：空数组 / 空字典、以及筛选后 0 条命中，都显示同一个「无」；
+  缺值仍是「—」，面板一个有效根都没有仍是「未选择显示内容」。文案键没变（`editor.panelEmptyValue`）。
+- **面板表单里的下拉**：筛选区带来三个 `<select>`（来源 / 字段 / 状态值），`[data-panel-form] select` 不再恒为 0；
+  归属仍没有下拉（`[data-panel-side]` 恒为 0）。
+
 ### 新增（阶段 7 · 显示面板 · 2026-12-01）
 
 - **卡上的显示面板（数据层，`v2/src/core/panels.ts`）**：`Card.panels?: { left, right }` 是可选新增字段
