@@ -14,6 +14,11 @@
  *   · `[data-panel-field]` —— 记录里的一个字段（长文本折行的读数）。
  *
  * 值来源一律是 `save.tree`（玩家当前状态），不是 `initialTreeOf`；这条用「初值 vs 当前值不同」翻面。
+ *
+ * 顶层块分隔（UI 修复的判据）：`PanelNodeView` 每个分支的根元素带 `.panel-node`，
+ * `[data-panel-body]` 的**直接孩子**就是顶层块。相邻顶层块之间必须有一条可见分隔
+ * （计算样式的 `border-top`，或夹在两块之间的 divider 元素）；第一块上方没有；
+ * 嵌套记录 / 分组（`.record-children` / `.group-body`）里一条也不许有。
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -110,6 +115,94 @@ async function blockHeights(page, ids) {
 }
 
 const narrationOf = (turn, action) => `[mock] turn ${turn}: ${action}`
+
+/**
+ * 一块面板的顶层块 + 分隔读数（只认 DOM / 计算样式，不截图）：
+ *   · `nodeCount` = `[data-panel-body]` 直接孩子里的顶层块数（优先认 `.panel-node`，
+ *     没有这个类时退回渲染节点类名 —— 判据量的是分隔样式，不是某一个类名）；
+ *   · `before[i]` = 第 i 块**上方**有没有一条可见分隔：自己的 `border-top`，
+ *     或夹在它和上一块之间的独立 divider 元素（两种实现都认）；
+ *   · `nonNodeChildren` = 正文里块以外的直接孩子（独立 divider 的读数）。
+ */
+async function separatorReading(page, panelId) {
+  const body = `[data-panel-block="${panelId}"] [data-panel-body]`
+  return page.evaluate(`(() => {
+    const body = document.querySelector(${JSON.stringify(body)})
+    const isNode = (element) =>
+      element.classList.contains('panel-node') ||
+      element.matches('.field, .record-block, .group, .flat, .empty-node')
+    const children = [...body.children]
+    const nodes = children.filter(isNode)
+    const bodyRect = body.getBoundingClientRect()
+    const alphaOf = (color) => {
+      const match = color.match(/^rgba?\\(([^)]+)\\)$/)
+      if (match === null) return 1
+      const parts = match[1].split(',').map((part) => parseFloat(part))
+      return parts.length === 4 ? parts[3] : 1
+    }
+    const visibleBorder = (element) => {
+      const style = getComputedStyle(element)
+      const width = parseFloat(style.borderTopWidth)
+      const kind = style.borderTopStyle
+      return width > 0 && kind !== 'none' && kind !== 'hidden' && alphaOf(style.borderTopColor) > 0
+    }
+    const separatorBefore = (previous, node) => {
+      if (visibleBorder(node)) return true
+      let at = previous === null ? body.firstElementChild : previous.nextElementSibling
+      while (at !== null && at !== node) {
+        const rect = at.getBoundingClientRect()
+        if (!isNode(at) && (rect.height >= 1 || visibleBorder(at)) && rect.width >= bodyRect.width * 0.5) {
+          return true
+        }
+        at = at.nextElementSibling
+      }
+      return false
+    }
+    return {
+      nodeCount: nodes.length,
+      nonNodeChildren: children.filter((element) => !isNode(element)).length,
+      firstIsNode: body.firstElementChild !== null && isNode(body.firstElementChild),
+      texts: nodes.map((node) => (node.textContent ?? '').trim()),
+      before: nodes.map((node, index) => separatorBefore(index === 0 ? null : nodes[index - 1], node)),
+    }
+  })()`)
+}
+
+/**
+ * 某个顶层块（按开头文字认）里面所有嵌套节点 / 容器的分隔读数：
+ * 嵌套节点一个都不许有 `border-top` 或顶层那 4px 上内边距；
+ * `.record-children` / `.group-body` 的直接孩子必须全是块（不许插独立 divider）。
+ */
+async function nestedSeparatorReading(page, panelId, topText) {
+  const body = `[data-panel-block="${panelId}"] [data-panel-body]`
+  return page.evaluate(`(() => {
+    const body = document.querySelector(${JSON.stringify(body)})
+    const isNode = (element) =>
+      element.classList.contains('panel-node') ||
+      element.matches('.field, .record-block, .group, .flat, .empty-node')
+    const top = [...body.children].find(
+      (element) => isNode(element) && (element.textContent ?? '').trim().startsWith(${JSON.stringify(topText)}),
+    )
+    if (top === undefined) return null
+    const nested = [
+      ...top.querySelectorAll(
+        '.panel-node, .field, .record-block, .group, .flat, .empty-node, [data-panel-record]',
+      ),
+    ]
+    const containers = [...top.querySelectorAll('.record-children, .group-body')]
+    const nonNodeChildren = containers.flatMap((container) =>
+      [...container.children].filter((element) => !isNode(element)),
+    )
+    return {
+      containerCount: containers.length,
+      nestedCount: nested.length,
+      borderWidths: nested.map((element) => parseFloat(getComputedStyle(element).borderTopWidth)),
+      paddingTops: nested.map((element) => parseFloat(getComputedStyle(element).paddingTop)),
+      nonNodeChildren: nonNodeChildren.length,
+      text: (top.textContent ?? '').trim(),
+    }
+  })()`)
+}
 
 test.describe('三栏布局（契约 §5.1 / §8.4-1）', () => {
   test('样例卡：左 / 中 / 右三栏，各自按数组顺序渲染面板', async ({ page }) => {
@@ -478,5 +571,60 @@ test.describe('中栏原行为不变（契约 §5.1 / §8.4-3）', () => {
     // 面板还在（只读展示，不参与状态写入）
     await expect(page.locator(block('panel-2'))).toBeVisible()
     await expect(page.locator(block('panel-3'))).toBeVisible()
+  })
+})
+
+test.describe('顶层块分隔（DOM / 计算样式）', () => {
+  test('样例「世界」面板：4 个顶层块、相邻 3 条分隔，第一块上方没有', async ({ page }) => {
+    await openPlay(page, sampleCard())
+
+    const reading = await separatorReading(page, 'panel-1')
+    expect(reading.nodeCount, '顶层块数不是 4').toBe(4)
+    expect(reading.firstIsNode, '正文的第一个孩子不是顶层块').toBe(true)
+    expect(reading.texts, '顶层块顺序 / 内容不对').toHaveLength(4)
+    expect(reading.texts[0], '第一块不是晨风镇').toContain('晨风镇')
+    expect(reading.texts[1], '第二块不是镇郊').toContain('镇郊')
+    expect(reading.texts[2], '第三块不是雨').toBe('雨')
+    expect(reading.texts[3], '第四块不是炉火噼啪…').toContain('炉火噼啪')
+
+    // 第 1 块上方没有线；第 2/3/4 块上方各一条 ⇒ 恰好 3 条
+    expect(reading.before, '分隔线不是「第一块没有、其余 3 块各一条」').toEqual([false, true, true, true])
+  })
+
+  test('晨风镇里的地点 / 场景没有顶层分隔', async ({ page }) => {
+    await openPlay(page, sampleCard())
+
+    const reading = await nestedSeparatorReading(page, 'panel-1', '晨风镇')
+    expect(reading, '找不到晨风镇这个顶层块').not.toBeNull()
+    expect(reading.containerCount, '晨风镇里没有嵌套容器，判据没有形状').toBeGreaterThanOrEqual(2)
+    expect(reading.nestedCount, '晨风镇里没有嵌套节点，判据没有形状').toBeGreaterThanOrEqual(6)
+    expect(
+      reading.borderWidths,
+      `嵌套节点吃到了顶层分隔的 border-top：${JSON.stringify(reading.borderWidths)}`,
+    ).toEqual(reading.borderWidths.map(() => 0))
+    expect(
+      reading.paddingTops,
+      `嵌套节点吃到了顶层分隔的 4px 上内边距：${JSON.stringify(reading.paddingTops)}`,
+    ).toEqual(reading.paddingTops.map(() => 0))
+    expect(reading.nonNodeChildren, '嵌套容器里插了独立分隔元素').toBe(0)
+    for (const text of ['醉猫旅店', '萨伦铁匠铺', '旅店大堂', '二楼客房', '铺面']) {
+      expect(reading.text, `晨风镇里少了嵌套数据「${text}」`).toContain(text)
+    }
+  })
+
+  test('只有 1 个顶层块 ⇒ 一条分隔线都没有', async ({ page }) => {
+    const card = panelCard({
+      panels: {
+        left: [panel('panel-1', { name: '世界', showNames: false, items: ['1.2'] })],
+        right: [],
+      },
+    })
+    await openPlay(page, card)
+
+    const reading = await separatorReading(page, 'panel-1')
+    expect(reading.nodeCount, '顶层块数不是 1').toBe(1)
+    expect(reading.texts).toEqual(['雨'])
+    expect(reading.nonNodeChildren, '只有一个块却出现了独立分隔元素').toBe(0)
+    expect(reading.before, '只有一个块却画了分隔线').toEqual([false])
   })
 })

@@ -13,6 +13,13 @@
  * 失败（坏 JSON / 数组 / 缺字段 ⇒ 页内错、一个字节不写）、以及两条边界
  * （卡表整表读不出来时导入按钮不许出现；取消选择与同一份文件再选一次都不许凭空多卡）。
  *
+ * 🔴 **导出有两条路，内容与文件名必须是同一份**：
+ *   · 浏览器有 `window.showSaveFilePicker`（Chromium / 安全上下文）⇒ 原生「另存为」：
+ *     `suggestedName` 是净化后的卡名 + `.json`，`createWritable().write()` 写整张卡，`close()` 收尾；
+ *     玩家取消（`AbortError`）⇒ 不写、不下载、不报错；**不许同时再走 `<a download>` 兜底**。
+ *   · 没有这个 API（Firefox / 非安全上下文）⇒ 仍走 `<a download>`，文件名不变。
+ *   所以下载路径的用例要显式 `delete window.showSaveFilePicker`，否则 headless Chromium 也会走另存为。
+ *
  * 🔴 三条纪律：
  *   · **不做写盘猜**：导入失败 / 取消 / 导出都比 `readRaw` 的**原始字节**（cards / saves / nodeModels 各一份）；
  *   · **不碰 save / nodeModels**：导入导出都不是建存档 —— 那两个键的字节全程逐字不变
@@ -41,6 +48,62 @@ const IMPORT_INPUT = '[data-import-file]'
 const RUNTIME_ID = /^c-[0-9a-f-]{36}$/
 /** 文件名里不许出现的字符（Windows 的非法集合） */
 const FORBIDDEN_NAME = /[<>:"\\/|?*]/
+
+/**
+ * 假的「另存为」：`showSaveFilePicker` 返回一个 handle，记录
+ * `suggestedName`（options 里那一格）、`write` 写进来的正文、`close` 调用次数。
+ */
+const SAVE_PICKER_STUB = `
+  (() => {
+    window.__savePicker = { calls: [], written: [], closed: 0 }
+    window.showSaveFilePicker = async (options) => {
+      window.__savePicker.calls.push({
+        suggestedName: options?.suggestedName,
+        types: options?.types,
+      })
+      return {
+        createWritable: async () => ({
+          write: async (contents) => {
+            window.__savePicker.written.push(typeof contents === 'string' ? contents : await contents.text())
+          },
+          close: async () => {
+            window.__savePicker.closed += 1
+          },
+        }),
+      }
+    }
+  })()
+`
+
+/** 玩家在保存对话框里点取消：`showSaveFilePicker` 以 `AbortError` 拒绝 */
+const SAVE_PICKER_CANCEL_STUB = `
+  (() => {
+    window.__savePicker = { calls: [], written: [], closed: 0 }
+    window.showSaveFilePicker = async (options) => {
+      window.__savePicker.calls.push({ suggestedName: options?.suggestedName })
+      throw new DOMException('', 'AbortError')
+    }
+  })()
+`
+
+/** 下载兜底的探针：`<a download>.click()` 与 `URL.createObjectURL` 各算几次 */
+const DOWNLOAD_SPY = `
+  (() => {
+    window.__downloadSpy = { anchorDownloads: 0, objectUrls: 0 }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (typeof this.download === 'string' && this.download !== '') {
+        window.__downloadSpy.anchorDownloads += 1
+      }
+      return click.call(this)
+    }
+    const createObjectURL = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (object) => {
+      window.__downloadSpy.objectUrls += 1
+      return createObjectURL(object)
+    }
+  })()
+`
 
 /** 一页的种子：一张卡 + 它的存档 + 模型映射（后两样专门用来量「导入导出没碰它们」） */
 function seed(card = makeCard()) {
@@ -134,11 +197,14 @@ test('位置：导入紧跟「新建卡」；导出夹在「改名」与「删�
   await expect(input).toHaveAttribute('type', 'file')
 })
 
-test('导出：单张卡对象（不是数组），名字 / 内容 / schemaVersion / id 都在，文件名用净化后的卡名 + .json', async ({
+test('导出（下载兜底）：单张卡对象（不是数组），名字 / 内容 / schemaVersion / id 都在，文件名用净化后的卡名 + .json', async ({
   page,
 }) => {
   const card = makeCard({ name: 'Export / Probe: One' })
   const other = makeCard({ id: 'c2', name: 'other card' })
+  // 这一条钉的是**没有原生另存为**时的那条路：删掉 picker，否则 headless Chromium 也会走它
+  // （headless 没有保存对话框，真 picker 会以 AbortError 拒绝 ⇒ 看不到下载）
+  await page.addInitScript('delete window.showSaveFilePicker')
   // 应用写进 a.download 的**原名**（浏览器会再净化一次，那一层不算应用的功劳）——
   // init script 必须在导航前装上
   await page.addInitScript(`
@@ -197,6 +263,103 @@ test('导出：单张卡对象（不是数组），名字 / 内容 / schemaVersi
 
   // 导出是只读动作：三个键的原始字节逐字不变
   expect(await rawSnapshot(page), '导出动了盘').toEqual(before)
+})
+
+test('导出（原生另存为）：suggestedName 合法、写入整张卡、close 一次，且不触发下载兜底', async ({ page }) => {
+  const card = makeCard({ name: 'Export / Probe: One' })
+  await page.addInitScript(SAVE_PICKER_STUB)
+  await page.addInitScript(DOWNLOAD_SPY)
+  const downloads = []
+  const pageErrors = []
+  page.on('download', (download) => downloads.push(download))
+  page.on('pageerror', (error) => pageErrors.push(error))
+  await boot(page, { storage: seed(card) })
+  const before = await rawSnapshot(page)
+
+  await page.locator(`[data-card-id="${CARD_ID}"] [data-card-export]`).click()
+
+  // 写文件是异步的：等到 close 才算这一次导出走完
+  await expect.poll(() => page.evaluate('window.__savePicker.closed'), { timeout: 5_000 }).toBe(1)
+  const picker = await page.evaluate('window.__savePicker')
+  expect(picker.calls, '没有调用 showSaveFilePicker').toHaveLength(1)
+  expect(picker.written, 'createWritable().write 不是一次').toHaveLength(1)
+  expect(picker.closed, 'close 不是一次').toBe(1)
+
+  // 文件名：和下载兜底同一个净化后的卡名 + .json
+  const suggestedName = picker.calls[0].suggestedName
+  expect(suggestedName, '没给 suggestedName').toEqual(expect.any(String))
+  expect(suggestedName, '建议文件名不是 .json 结尾').toMatch(/\.json$/)
+  expect(suggestedName, `建议文件名里还有非法字符：${suggestedName}`).not.toMatch(FORBIDDEN_NAME)
+  expect(suggestedName, '建议文件名首尾多了空白').toBe(suggestedName.trim())
+  expect(suggestedName, '建议文件名直接用了卡名').not.toBe(`${card.name}.json`)
+  for (const token of ['Export', 'Probe', 'One']) {
+    expect(suggestedName, `建议文件名丢了卡名里的一段：${token}`).toContain(token)
+  }
+
+  // 内容：整张卡（不是数组、不是存档），与卡逐字段相同
+  const payload = JSON.parse(picker.written[0])
+  expect(Array.isArray(payload), '写入的是数组，不是单张卡').toBe(false)
+  expect(payload, '写入的内容不是这张卡').toEqual(card)
+
+  // picker 在时绝不能再走 a[download] / blob URL（两条路同时走 = 玩家收到两个文件）
+  const spy = await page.evaluate('window.__downloadSpy')
+  expect(spy.anchorDownloads, '有原生另存为还点了 <a download>').toBe(0)
+  expect(spy.objectUrls, '有原生另存为还建了 blob URL').toBe(0)
+  await page.waitForTimeout(300)
+  expect(downloads, '有原生另存为还触发了下载').toHaveLength(0)
+  expect(pageErrors, '另存为路径抛了未捕获异常').toEqual([])
+
+  // 导出是只读动作
+  expect(await rawSnapshot(page), '导出动了盘').toEqual(before)
+})
+
+test('导出（原生另存为）：玩家取消（AbortError）⇒ 不写、不下载、不报错', async ({ page }) => {
+  await page.addInitScript(SAVE_PICKER_CANCEL_STUB)
+  await page.addInitScript(DOWNLOAD_SPY)
+  const downloads = []
+  const pageErrors = []
+  page.on('download', (download) => downloads.push(download))
+  page.on('pageerror', (error) => pageErrors.push(error))
+  await boot(page, { storage: seed() })
+  const before = await rawSnapshot(page)
+
+  await page.locator(`[data-card-id="${CARD_ID}"] [data-card-export]`).click()
+
+  // 先证明这一次确实走到了 picker（否则「没写」可能只是根本没触发导出）
+  await expect.poll(() => page.evaluate('window.__savePicker.calls.length'), { timeout: 5_000 }).toBe(1)
+  await page.waitForTimeout(300)
+  const picker = await page.evaluate('window.__savePicker')
+  expect(picker.written, '取消之后还写了文件').toEqual([])
+  expect(picker.closed, '取消之后还 close 了').toBe(0)
+
+  const spy = await page.evaluate('window.__downloadSpy')
+  expect(spy.anchorDownloads, '取消之后退回了 <a download>').toBe(0)
+  expect(spy.objectUrls, '取消之后还建了 blob URL').toBe(0)
+  expect(downloads, '取消之后还触发了下载').toHaveLength(0)
+  expect(pageErrors, '取消路径抛了未捕获异常').toEqual([])
+  expect(await rawSnapshot(page), '取消也写了盘').toEqual(before)
+
+  await expect(page.locator('[data-page="home"]')).toBeVisible()
+  await expect(page.locator('[data-error]'), '取消不该整页报错').toHaveCount(0)
+})
+
+test('导出（下载兜底）：picker 不存在时仍走 <a download>，下载内容与文件名照旧', async ({ page }) => {
+  const card = makeCard({ name: 'Fallback / Probe: One' })
+  await page.addInitScript('delete window.showSaveFilePicker')
+  await boot(page, { storage: seed(card) })
+
+  const download = await exportOf(page, CARD_ID)
+  const payload = await downloadJson(download)
+  expect(Array.isArray(payload), '兜底下载的是数组，不是单张卡').toBe(false)
+  expect(payload.id, '兜底下载的不是这张卡').toBe(card.id)
+  expect(payload.name, '兜底下载丢了卡名').toBe(card.name)
+
+  const filename = download.suggestedFilename()
+  expect(filename, '下载文件名不是 .json 结尾').toMatch(/\.json$/)
+  expect(filename, `下载文件名里还有非法字符：${filename}`).not.toMatch(FORBIDDEN_NAME)
+  for (const token of ['Fallback', 'Probe', 'One']) {
+    expect(filename, `下载文件名丢了卡名里的一段：${token}`).toContain(token)
+  }
 })
 
 test('导入成功：追加一张新卡（新 runtime id），名字 / 内容保留，原卡不动，落盘并被选中', async ({ page }) => {

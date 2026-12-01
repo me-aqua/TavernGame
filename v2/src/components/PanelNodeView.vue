@@ -2,6 +2,9 @@
 /**
  * 面板渲染模型的**一层**（递归画自己）：标量一行、嵌套记录一块、扁平容器一列 / 一块、
  * 祖先键分组、空容器占位。数据全在模型里，这里只决定 DOM 与少数布局类名。
+ *
+ * 每个分支的根元素都带 `panel-node`：面板正文只给**直接孩子**（顶层块）画分隔线，
+ * 嵌套记录在 `.record-children` / `.group-body` 里，不匹配那条选择器。
  */
 import PanelNodeView from './PanelNodeView.vue'
 import type { PanelNode } from '../core/panels'
@@ -11,12 +14,12 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
 </script>
 
 <template>
-  <div v-if="node.kind === 'field'" class="field" data-panel-field>
+  <div v-if="node.kind === 'field'" class="panel-node field" data-panel-field>
     <span v-if="showNames" class="field-name">{{ node.name }}</span>
     <span class="field-value">{{ node.value }}</span>
   </div>
 
-  <div v-else-if="node.kind === 'record'" class="record-block">
+  <div v-else-if="node.kind === 'record'" class="panel-node record-block">
     <div v-if="node.key !== undefined" class="record-key">
       <span v-if="showNames" class="key-name">{{ node.keyName }}</span>
       <span class="key-value">{{ node.key }}</span>
@@ -35,7 +38,7 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
     </div>
   </div>
 
-  <div v-else-if="node.kind === 'group'" class="group">
+  <div v-else-if="node.kind === 'group'" class="panel-node group">
     <div class="group-key">
       <span v-if="showNames" class="key-name">{{ node.keyName }}</span>
       <span class="key-value">{{ node.keyValue }}</span>
@@ -50,9 +53,9 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
     </div>
   </div>
 
-  <div v-else-if="node.kind === 'empty'" class="empty-node">{{ t('editor.panelEmptyValue') }}</div>
+  <div v-else-if="node.kind === 'empty'" class="panel-node empty-node">{{ t('editor.panelEmptyValue') }}</div>
 
-  <div v-else class="flat" :class="node.kind" :data-panel-layout="node.kind">
+  <div v-else class="panel-node flat" :class="node.kind" :data-panel-layout="node.kind">
     <div
       v-for="(record, index) in node.records"
       :key="index"

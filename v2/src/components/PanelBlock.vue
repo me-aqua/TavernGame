@@ -75,6 +75,15 @@ const style = computed(() => ({
   text-overflow: ellipsis;
 }
 
+/*
+ * 顶层块之间一条分隔线：`.panel-node` 由 PanelNodeView 的每个根元素带着，
+ * 这里只匹配**直接孩子**（第一块之外），嵌套记录不经过 `.panel-body`，不会被画上。
+ */
+.panel-body :deep(> .panel-node + .panel-node) {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
 /* 正文：自然高 / 被夹时在框内滚动（标题不进滚动区） */
 .panel-body {
   flex: 1 1 auto;
