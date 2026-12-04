@@ -4,7 +4,8 @@
  * 这一份是**契约**：钩子 / 行为要改，先改这里的期望 —— 别让实现单独漂走。
  *
  * 钉的钩子（实现必须照这个长）：
- *   · `[data-import-card]` —— 导入按钮，**紧跟**「新建卡」，同在那个卡列表表头里；
+ *   · `[data-import-card]` —— 导入按钮，**紧跟**「恢复内置样例」、同在那个卡列表表头里
+ *     （新建 → 恢复 → 导入；整条链由 `sample-restore.spec.js` 钉）；
  *   · `[data-import-file]` —— 导入用的隐藏 `<input type="file">`（点导入按钮打开它；测试直接往里塞文件）；
  *   · `[data-card-rename] + [data-card-export] + [data-card-delete]` —— 每行的导出按钮**夹在**改名与删除之间；
  *   · `[data-import-error]` —— 导入失败时**页内**那一句中文原因（不是整页错误面板）。
@@ -109,14 +110,15 @@ async function downloadJson(download) {
   return JSON.parse(text)
 }
 
-test('位置：导入紧跟「新建卡」；导出夹在「改名」与「删除」之间', async ({ page }) => {
+test('位置：导入紧跟「恢复内置样例」；导出夹在「改名」与「删除」之间', async ({ page }) => {
   await boot(page, { storage: seed() })
   await expect(page.locator('[data-page="home"]')).toBeVisible()
 
   // 同一个表头里紧挨着：CSS 相邻兄弟选择器就是「immediately after」
+  // （「恢复内置样例」夹在新建与导入之间 ⇒ 导入紧跟在它右边；整条链由 sample-restore.spec.js 钉）
   await expect(
-    page.locator('[data-new-card] + [data-import-card]'),
-    '导入按钮不在「新建卡」紧后面',
+    page.locator('[data-restore-sample] + [data-import-card]'),
+    '导入按钮不在「恢复内置样例」紧后面',
   ).toHaveCount(1)
   await expect(page.locator('[data-import-card]')).toHaveCount(1)
   // 导入按钮属于卡列表表头，不属于某一张卡的行

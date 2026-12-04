@@ -20,6 +20,18 @@
 
 ## [未发布]
 
+### 新增（v2 首页「恢复内置样例」· 2026-12-04）
+
+- **卡列表右上多一颗「恢复内置样例」`[data-restore-sample]`**，夹在「＋ 新建游戏卡」与「导入」之间：
+  点一次把打包进来的 `v2/src/data/sample-card.json` 深拷贝（`cloneCard`）、换成新的运行时 id `c-<uuid>`、
+  `validateCard` 后追加到 `tg2.cards` 末尾并选中。每点一次多一张独立的卡，不覆盖已有卡，
+  不动存档与 `tg2.nodeModels`；校验失败 ⇒ `[data-import-error]` 一行中文、一个字节都不写；
+  整表读失败（`loadFailed`）时与新建 / 导入一起不渲染。
+- **判据**：`v2:typecheck` / Prettier / `vite build` 全绿；`v2:lines` 红在**既有**的
+  `v2/src/data/sample-card.json`（811 > 800，本票未动这个文件）；定向单测 5 文件 / 56 用例、
+  `sample-restore` e2e 5 / 5 全绿；首页定向 e2e 34 / 35，唯一红是 `card-import-export.spec.js:118`
+  的旧相邻断言（`[data-new-card] + [data-import-card]`），按本票分工未改 e2e。
+
 ### 修复（v2 字典结构体模板字段 · 2026-12-04）
 
 - **字典模板字段是「有孩子的标量」时按结构体展开**：`DictionaryValue.vue` 与 `ArrayValue.vue` 同一套派发 ——

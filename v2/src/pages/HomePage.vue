@@ -30,6 +30,11 @@
  * 导入先过 `validateCard`，再换成新的 `c-<uuid>` 追加到列表末尾 —— 同一份文件导两次就是两张
  * 独立的卡，绝不覆盖已有 id；坏 JSON / 坏卡就地报一行错（`[data-import-error]`），一个字节都不写盘，
  * 也不动存档与 `tg2.nodeModels`。
+ *
+ * 🔴 **「恢复内置样例」把同一份资产再种一张**（`[data-restore-sample]`，夹在新建与导入之间）：
+ * 深拷贝打包进来的 `sample-card.json` ⇒ 换新的 `c-<uuid>` ⇒ `validateCard`（失败就只报
+ * `[data-import-error]`，一个字节都不写）⇒ 追加到列表末尾 ⇒ 落盘 ⇒ 选中。每点一次多一张独立的卡，
+ * 不覆盖任何已有卡，也不动存档与 `tg2.nodeModels`。
  */
 import { computed, onMounted, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -38,6 +43,7 @@ import { asAppError, storage } from '../app-context'
 import { cloneCard, freshCard } from '../cards'
 import { validateCard } from '../core/schema'
 import { initialTreeOf } from '../core/statetree'
+import sample from '../data/sample-card.json'
 import type { AppError } from '../core/errors'
 import type { CardEntry, SaveEntry } from '../core/storage'
 import type { Card, Save } from '../core/types'
@@ -58,7 +64,7 @@ const renaming = ref<{ kind: 'card' | 'save'; id: string } | null>(null)
 const renameValue = ref('')
 /** 导入用的隐藏文件选择器：界面上不出现原生 file input，只由 `[data-import-card]` 触发 */
 const importFile = ref<HTMLInputElement | null>(null)
-/** 导入失败的原因（中文，就地显示；不弹 alert、不写盘） */
+/** 导入 / 恢复内置样例失败的原因（中文，就地显示；不弹 alert、不写盘） */
 const importError = ref<string | null>(null)
 /**
  * 等着确认的删除：合法项按 `id` 认人；**坏项按那一行的下标认人**
@@ -133,6 +139,24 @@ function createCard(): void {
     selectedCardId.value = card.id
   } catch (cause) {
     error.value = asAppError(cause)
+  }
+}
+
+/**
+ * 恢复内置样例：深拷贝资产 ⇒ 换新的 `c-<uuid>` ⇒ 重新过 `validateCard`（启动时校验过，这里仍 fail closed）
+ * ⇒ 追加到列表末尾 ⇒ 落盘 ⇒ 选中。失败只就地报原因，不追加、一个字节都不写盘。
+ */
+function restoreSample(): void {
+  importError.value = null
+  try {
+    const card = cloneCard(sample as Card)
+    card.id = newId('c')
+    validateCard(card)
+    cardEntries.value = [...cardEntries.value, { raw: card, card }]
+    writeCards()
+    selectedCardId.value = card.id
+  } catch (cause) {
+    importError.value = t('home.restoreFailed', { message: asAppError(cause).message })
   }
 }
 
@@ -332,6 +356,9 @@ function go(hash: string): void {
           <span class="ellipsis">{{ t('home.cardsTitle') }}</span>
           <span class="title-actions">
             <button type="button" data-new-card @click="createCard">{{ t('home.newCard') }}</button>
+            <button type="button" data-restore-sample @click="restoreSample">
+              {{ t('home.restoreSample') }}
+            </button>
             <button type="button" data-import-card @click="pickImportFile">
               {{ t('home.importCard') }}
             </button>

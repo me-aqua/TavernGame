@@ -228,6 +228,7 @@ export function createStorage(backend) -> Storage   // backend 由调用方注�
 - 种下去的是克隆 + 运行时不透明 id：克隆后 `id = c-<uuid>`（与首页新建卡同一套生成器）；资产 id 不进 URL / 存档；存档 `cardSnapshot.id` 用运行时 id。
 - 首次打开：`main.ts` 看 `tg2.settings.sampleSeeded`；不是 `true` ⇒ 若 `tg2.cards` 为空就写入示例卡，并把标记置 `true`（卡表非空也置 `true`、不种；一次性，不新增第六个键）。
 - 删了不复种：玩家删掉示例卡后再打开，列表就是空的（标记已落盘；删卡不动标记）。
+- 同一份资产也是首页「恢复内置样例」`[data-restore-sample]` 的来源（§8.1）：克隆 + 新运行时 id，不覆盖玩家已有卡。
 - 设置读不出来 / 卡表读不出来 / 资产本身不合法 ⇒ 不种、不写标记，启动照常。
 - 判据 `v2/e2e/sample.spec.js`；其它所有 e2e 由 `boot()` 默认写标记 ⇒ 看到的是「没有示例卡」的世界。
 
@@ -456,7 +457,8 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 新建存档：默认名 `save <n>`，**追加到列表末尾、不跳转**，`tree = initialTreeOf(cardSnapshot)`（扁平完整 code，自身值在 `<code>.0`）、`cardSnapshot` 深拷贝、`nodeModels` 从卡级映射拷一份。
 - 卡行：`[data-card-id="<id>"]`（点击只选中，不跳页）、`[data-card-name]`、`[data-card-edit]`（进 `#/edit/:cardId`）、`[data-card-rename]`、`[data-card-export]`（在改名与删除之间）、`[data-card-delete]`、`[data-card-count]`（存档数）。
 - 单卡导出：`[data-card-export]` 只挂在**合法卡行**上；点它下载的是**这一张卡**（不是存档）的漂亮 JSON（`JSON.stringify(card, null, 2)`），文件名 = 卡名把 `[\\/:*?"<>|]` 换成 `_`（空名字回退 `card`）+ `.json`。
-- 单卡导入：卡列表右上 `[data-import-card]` 紧挨在 `[data-new-card]` 右边；原生文件输入不上界面（`display:none` 的 `[data-import-file]`，`accept=".json,application/json"`）。选一个 `.json` ⇒ `JSON.parse` ⇒ 必须是**单个卡对象**（数组 / `null` 拒绝）⇒ `validateCard` 校验（只校验，不迁移、不改导入的字段）⇒ **一律换成新的运行时 id `c-<uuid>`** ⇒ 追加到 `tg2.cards` 末尾 ⇒ `writeCards()` ⇒ 选中它。坏 JSON / 坏卡 ⇒ `[data-import-error]` 显示一行中文原因，**盘上一个字节都不写**、不追加。导入不动存档与 `tg2.nodeModels`；同一份文件导两次 = 两张独立的卡（新 id，不覆盖任何已有 id）；文件输入每次选完（含失败）清空，取消对话框 = 什么也不做。整表读失败（`loadFailed`）时导入按钮与新建按钮一样不渲染 —— 那时写盘会覆盖盘上的整表。
+- 单卡导入：卡列表右上 `[data-import-card]` 紧挨在 `[data-restore-sample]` 右边；原生文件输入不上界面（`display:none` 的 `[data-import-file]`，`accept=".json,application/json"`）。选一个 `.json` ⇒ `JSON.parse` ⇒ 必须是**单个卡对象**（数组 / `null` 拒绝）⇒ `validateCard` 校验（只校验，不迁移、不改导入的字段）⇒ **一律换成新的运行时 id `c-<uuid>`** ⇒ 追加到 `tg2.cards` 末尾 ⇒ `writeCards()` ⇒ 选中它。坏 JSON / 坏卡 ⇒ `[data-import-error]` 显示一行中文原因，**盘上一个字节都不写**、不追加。导入不动存档与 `tg2.nodeModels`；同一份文件导两次 = 两张独立的卡（新 id，不覆盖任何已有 id）；文件输入每次选完（含失败）清空，取消对话框 = 什么也不做。整表读失败（`loadFailed`）时导入按钮与新建按钮一样不渲染 —— 那时写盘会覆盖盘上的整表。
+- 恢复内置样例：卡列表右上 `[data-restore-sample]`（文案「恢复内置样例」）夹在 `[data-new-card]` 与 `[data-import-card]` 之间；点击 ⇒ `cloneCard` 深拷贝打包进来的 `src/data/sample-card.json` ⇒ 换成新的运行时 id `c-<uuid>` ⇒ `validateCard` ⇒ 追加到 `tg2.cards` 末尾 ⇒ `writeCards()` ⇒ 选中它。每点一次多一张独立的卡，绝不覆盖已有卡；不动存档与 `tg2.nodeModels`；校验失败 ⇒ `[data-import-error]` 一行中文原因、盘上一个字节都不写；整表读失败（`loadFailed`）时与新建 / 导入一起不渲染。
 - 行内重命名：`[data-rename-input]` 回车提交 / Esc 取消 / blur 提交，提交后立即落盘；输入框与重命名按钮的 pointerdown / click 不许冒泡到行（点输入框不变选中、不跳对话页）。**改名中的行带 `.renaming`**（卡行 / 存档行都有）：撤掉选中态的深底 / accent 边框 / 浅字 / 600（行回到 `--panel` 底 + `--line` 边框 + `--ink` 字，`.muted` 回到 `--ink-soft`），只有聚焦的 `.rename` 输入框留 2px `--accent` 边框；提交 / Esc / 失焦后 `renaming` 摘掉，选中态回来。
 - 存档行：`[data-save-id="<id>"]`（点击进对话页）、`[data-save-name]`、`[data-save-meta]`（含卡名与回合数数字）、`[data-save-edit]`（在改名 / 删除左边，进 `#/edit-save/:saveId`）、`[data-save-rename]`、`[data-save-delete]`。
 - 删除确认：`[data-confirm]`，只有 `[data-confirm-ok]` 真删、`[data-confirm-cancel]` 取消；删卡只删 `tg2.cards` 这一张（存档全留、`tg2.nodeModels[cardId]` 保留，确认文案说存档保留）；删存档只删那一份（确认文案说不能撤销）。
