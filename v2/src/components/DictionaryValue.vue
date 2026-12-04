@@ -13,7 +13,8 @@
  * 只读块（存档模式的当前值）不渲染加 / 删按钮，控件 `disabled`。
  *
  * 模板字段的控件按类型分派：标量 ⇒ 输入框 / 下拉；ref ⇒ `RefValueEditor`；数组 ⇒ `ArrayValue`；
- * 对象 ⇒ `ArrayValue`（对象形态）；字典 ⇒ 本组件递归。**嵌套的容器字段**没有自己的值路径，
+ * 字典 ⇒ 本组件递归。**有孩子的标量字段按结构体展开**（与 `ArrayValue` 同一套口径）：自己的值住
+ * `<code>.0`，孩子的行由 `ArrayValue` 递归。**嵌套的容器字段**没有自己的值路径，
  * 只能随这一整条 entry 一起写（与契约 DC2 一致）。
  */
 import { computed, ref, watch } from 'vue'
@@ -28,6 +29,7 @@ import {
   dictionaryValueIssues,
   integerRangeOf,
   isRecord,
+  refPointerOf,
 } from '../core/statetree'
 import type { ItemObject, ItemValue, StateElement } from '../core/types'
 import { t } from '../i18n'
@@ -140,19 +142,51 @@ function rangeOf(field: StateElement): string {
   return `${min}~${max}`
 }
 
+/** 模板字段有没有孩子（有孩子 ⇒ 它是结构体：自己的值住 `<code>.0`，孩子各自一行） */
+function hasChildren(field: StateElement): boolean {
+  return childrenOf(props.state, field.code).length > 0
+}
+
+/**
+ * 这一字段的**关系子行**要不要渲染：有孩子的标量 / 引用 / 数组字段照常展开子行；
+ * **字典字段除外**：它的值是一份条目列表，由 `DictionaryValue` 整块渲染（下面那条 `v-else-if`）。
+ */
+function showsChildRows(field: StateElement): boolean {
+  return hasChildren(field) && field.type !== 'dictionary'
+}
+
+/** 字段自己的值：有孩子时是 `{<code>.0>: …, 孩子: …}` 里的那一格，没孩子就是裸值 */
+function ownValue(raw: ItemValue | undefined, field: StateElement): ItemValue {
+  // 引用的指针那一格用数据层同一个函数取（有孩子时在 `<code>.0`，否则就是值本身）
+  if (field.type === 'ref') return refPointerOf(props.state, field, raw) as ItemValue
+  if (!hasChildren(field)) return (raw ?? '') as ItemValue
+  return (isRecord(raw) ? (raw[`${field.code}.0`] ?? '') : '') as ItemValue
+}
+
+/** 把字段自己的值写回去：有孩子时保留孩子那一层，只换 `<code>.0` */
+function setOwnValue(index: number, field: StateElement, value: ItemValue): void {
+  if (!hasChildren(field)) {
+    setEntry(index, field.code, value)
+    return
+  }
+  const current = entries.value[index]?.[field.code]
+  const holder = isRecord(current) ? current : {}
+  setEntry(index, field.code, { ...holder, [`${field.code}.0`]: value } as ItemObject)
+}
+
 /** 文本 / 下拉 / 整数的值控件：空输入不写草稿（整数必须是真的整数） */
 function onText(index: number, field: StateElement, event: Event): void {
-  setEntry(index, field.code, (event.target as HTMLInputElement | HTMLSelectElement).value)
+  setOwnValue(index, field, (event.target as HTMLInputElement | HTMLSelectElement).value)
 }
 
 function onInteger(index: number, field: StateElement, event: Event): void {
   const input = event.target as HTMLInputElement
   if (input.value.trim() === '') {
-    input.value = String(entries.value[index]?.[field.code] ?? '')
+    input.value = String(ownValue(entries.value[index]?.[field.code], field) ?? '')
     return
   }
   const value = Number(input.value)
-  if (Number.isInteger(value)) setEntry(index, field.code, value)
+  if (Number.isInteger(value)) setOwnValue(index, field, value)
 }
 </script>
 
@@ -222,7 +256,7 @@ function onInteger(index: number, field: StateElement, event: Event): void {
           <select
             v-if="field.type === 'enum'"
             :data-dictionary-field="field.code"
-            :value="entry[field.code]"
+            :value="ownValue(entry[field.code], field)"
             :disabled="disabled"
             @change="onText(index, field, $event)"
           >
@@ -233,7 +267,7 @@ function onInteger(index: number, field: StateElement, event: Event): void {
               type="number"
               class="num"
               :data-dictionary-field="field.code"
-              :value="entry[field.code]"
+              :value="ownValue(entry[field.code], field)"
               :disabled="disabled"
               @input="onInteger(index, field, $event)"
             />
@@ -242,7 +276,7 @@ function onInteger(index: number, field: StateElement, event: Event): void {
           <input
             v-else-if="field.type === 'text'"
             :data-dictionary-field="field.code"
-            :value="entry[field.code]"
+            :value="ownValue(entry[field.code], field)"
             :disabled="disabled"
             @input="onText(index, field, $event)"
           />
@@ -251,13 +285,13 @@ function onInteger(index: number, field: StateElement, event: Event): void {
             :state="state"
             :element="field"
             :items-of="itemsOfSource"
-            :value="entry[field.code]"
+            :value="ownValue(entry[field.code], field)"
             :disabled="disabled"
-            @change="(value) => setEntry(index, field.code, value as ItemValue)"
+            @change="(value) => setOwnValue(index, field, value as ItemValue)"
           />
         </div>
         <ArrayValue
-          v-if="field.type === 'array'"
+          v-if="showsChildRows(field)"
           class="field-children"
           :state="state"
           :code="field.code"
@@ -265,8 +299,9 @@ function onInteger(index: number, field: StateElement, event: Event): void {
           :disabled="disabled"
           :source-items="sourceItems"
           :refs-of="refsOf"
-          @change="(value) => setEntry(index, field.code, value as ItemValue)"
+          @change="(value) => setEntry(index, field.code, value)"
         />
+        <!-- 字典字段：值是一份**条目列表**，由本组件递归（不按结构体展开） -->
         <DictionaryValue
           v-else-if="field.type === 'dictionary'"
           class="field-children"

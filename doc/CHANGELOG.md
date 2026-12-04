@@ -20,6 +20,17 @@
 
 ## [未发布]
 
+### 修复（v2 字典结构体模板字段 · 2026-12-04）
+
+- **字典模板字段是「有孩子的标量」时按结构体展开**：`DictionaryValue.vue` 与 `ArrayValue.vue` 同一套派发 ——
+  `hasChildren` / `showsChildRows` / `ownValue` / `setOwnValue` 四个帮手；enum / integer / text / ref 四档的
+  自身控件只读写 `<code>.0`（不再把整份条目对象塞进输入框 ⇒ 不再显示 `[object Object]`），孩子的行紧跟其下、
+  由 `ArrayValue` 递归。**字典模板字段仍由本组件递归**、数组模板字段仍是一块 `ArrayValue`（不重复渲染）；
+  改孩子只换孩子那一格，改自身值保留孩子那一层。
+- **判据**：`v2:typecheck` / `v2:lines` / `v2:build` 全绿；`v2:test` 85 文件 / 1299 用例全绿；
+  字典 e2e 9/9、同票的字典结构体 e2e 6/6（渲染 5 / 保存 1）全绿；结构体模板字段另用一次性 Playwright 探针
+  验过「修复前红（输入框 `value="[object Object]"`）→ 修复后绿」。按分工本票不改 `tests` / `e2e`。
+
 ### 修改（v2 面板顶层分隔线 · 2026-12-01）
 
 - **面板正文的顶层块之间加分隔线**：`PanelNodeView` 每个分支的根元素带 `.panel-node`，`PanelBlock` 用
