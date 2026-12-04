@@ -103,25 +103,26 @@ function sampleCard() {
 }
 
 describe('卡片数据 / 形状 / 上限（契约 §2.1 / §2.2 / §2.6）', () => {
-  it('样例卡的面板表逐字符合契约：左 1 块、右 2 块；panel-3 带 7.5 的取等筛选', () => {
+  it('样例卡的面板表逐字符合新样例：左 1 块、右 3 块；panel-3 带 5.5/4.5 的取等筛选', () => {
     const card = sampleCard()
     expect(card.panels, '样例卡必须带 panels').toBeTruthy()
     expect(card.panels).toEqual({
-      left: [{ id: 'panel-1', name: '世界', showNames: false, items: ['1.1', '1.2', '1.3'] }],
+      left: [{ id: 'panel-1', name: '地图', showNames: false, items: ['1.1.2.2.0', '1.1.2.1'] }],
       right: [
-        { id: 'panel-2', name: '时间', showNames: true, items: ['0'] },
+        { id: 'panel-2', name: '时间', showNames: false, items: ['0'] },
+        { id: 'panel-4', name: '玩家', showNames: true, items: ['4'] },
         {
           id: 'panel-3',
-          name: '主要角色',
+          name: '场景中的角色',
           showNames: true,
-          items: ['3.0', '3.1', '3.2', '3.4', '3.5'],
-          // 阶段 7.5（总契约 §9.2）：主要角色面板只显示与玩家同场景的角色
-          filter: { source: '3', field: '3.4', equals: { kind: 'state', code: '2.7' } },
+          items: ['5'],
+          // 角色面板只显示与玩家同场景的角色（5.5 与 4.5 同源：场景字典 1.1.2.2）
+          filter: { source: '5', field: '5.5', equals: { kind: 'state', code: '4.5' } },
         },
       ],
     })
     expect(card.panels.left, '左表恰好 1 块').toHaveLength(1)
-    expect(card.panels.right, '右表恰好 2 块').toHaveLength(2)
+    expect(card.panels.right, '右表恰好 3 块').toHaveLength(3)
   })
 
   it('样例卡的 panels 合法：validateCard 不抛，panelTablesOf 原样读回', async () => {

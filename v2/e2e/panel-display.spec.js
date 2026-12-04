@@ -215,7 +215,7 @@ test.describe('三栏布局（契约 §5.1 / §8.4-1）', () => {
     await expect(page.locator(splitter('right'))).toBeVisible()
 
     expect(await blockIds(page, 'left')).toEqual(['panel-1'])
-    expect(await blockIds(page, 'right')).toEqual(['panel-2', 'panel-3'])
+    expect(await blockIds(page, 'right')).toEqual(['panel-2', 'panel-4', 'panel-3'])
 
     const boxes = await page.evaluate(`(() => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
@@ -228,9 +228,10 @@ test.describe('三栏布局（契约 §5.1 / §8.4-1）', () => {
     expect(boxes.left.right, '左栏在中栏左边').toBeLessThanOrEqual(boxes.center.left + 1)
     expect(boxes.center.right, '右栏在中栏右边').toBeLessThanOrEqual(boxes.right.left + 1)
 
-    await expect(page.locator(`${block('panel-1')} [data-panel-title]`)).toHaveText('世界')
+    await expect(page.locator(`${block('panel-1')} [data-panel-title]`)).toHaveText('地图')
     await expect(page.locator(`${block('panel-2')} [data-panel-title]`)).toHaveText('时间')
-    await expect(page.locator(`${block('panel-3')} [data-panel-title]`)).toHaveText('主要角色')
+    await expect(page.locator(`${block('panel-4')} [data-panel-title]`)).toHaveText('玩家')
+    await expect(page.locator(`${block('panel-3')} [data-panel-title]`)).toHaveText('场景中的角色')
   })
 
   test('某一侧空 ⇒ 该侧与分隔条都不渲染，中栏扩过去', async ({ page }) => {
@@ -282,20 +283,18 @@ test.describe('面板内容（契约 §3 / §5.1 / §8.4-2）', () => {
     await openPlay(page, card)
 
     const leftText = await page.locator(block('panel-1')).innerText()
-    for (const value of ['晨风镇', '醉猫旅店', '旅店大堂', '二楼客房', '雨']) {
+    for (const value of ['晨风镇', '醉猫旅店', '旅店前台', '醉猫酒馆', '可爱猫娘明石经营的旅店']) {
       expect(leftText, `showNames=false 仍要显示数据「${value}」`).toContain(value)
     }
-    for (const name of ['天气', '氛围', '区域', '地点', '场景', '描述']) {
+    for (const name of ['天气氛围', '区域', '地点', '场景', '描述']) {
       expect(leftText, `showNames=false 要藏字段名「${name}」`).not.toContain(name)
     }
 
     const rightText = await page.locator(block('panel-3')).innerText()
-    // 阶段 7.5：panel-3 带「与玩家同场景」的取等筛选 ⇒ 只剩萨伦那一条；酒保那条（微醺）被筛掉
-    for (const text of ['萨伦', '性别', '女', '年龄', '26', '受伤']) {
+    // panel-3 带「与玩家同场景」的取等筛选 ⇒ 只剩同场景的明石
+    for (const text of ['明石', '性别', '女', '年龄', '25', '正常']) {
       expect(rightText, `showNames=true 要显示「${text}」`).toContain(text)
     }
-    expect(rightText, '7.5 的筛选把不同场景的角色筛掉了').not.toContain('微醺')
-    expect(rightText, '被筛掉的角色名也不出现').not.toContain('酒保')
     await expect(rightText, '引用不显示裸 id').not.toMatch(/\bid_\d+\b/)
     expect(leftText + rightText, '数组不显示序号').not.toMatch(/#\d/)
   })
@@ -638,20 +637,19 @@ test.describe('中栏原行为不变（契约 §5.1 / §8.4-3）', () => {
 })
 
 test.describe('顶层块分隔（DOM / 计算样式）', () => {
-  test('样例「世界」面板：4 个顶层块、相邻 3 条分隔，第一块上方没有', async ({ page }) => {
+  test('样例「地图」面板：3 个顶层块（三个区域）、相邻 2 条分隔，第一块上方没有', async ({ page }) => {
     await openPlay(page, sampleCard())
 
     const reading = await separatorReading(page, 'panel-1')
-    expect(reading.nodeCount, '顶层块数不是 4').toBe(4)
+    expect(reading.nodeCount, '顶层块数不是 3').toBe(3)
     expect(reading.firstIsNode, '正文的第一个孩子不是顶层块').toBe(true)
-    expect(reading.texts, '顶层块顺序 / 内容不对').toHaveLength(4)
-    expect(reading.texts[0], '第一块不是晨风镇').toContain('晨风镇')
-    expect(reading.texts[1], '第二块不是镇郊').toContain('镇郊')
-    expect(reading.texts[2], '第三块不是雨').toBe('雨')
-    expect(reading.texts[3], '第四块不是炉火噼啪…').toContain('炉火噼啪')
+    expect(reading.texts, '顶层块顺序 / 内容不对').toHaveLength(3)
+    expect(reading.texts[0], '第一块不是北部森林').toContain('北部森林')
+    expect(reading.texts[1], '第二块不是晨风镇').toContain('晨风镇')
+    expect(reading.texts[2], '第三块不是谜之地牢').toContain('谜之地牢')
 
-    // 第 1 块上方没有线；第 2/3/4 块上方各一条 ⇒ 恰好 3 条
-    expect(reading.before, '分隔线不是「第一块没有、其余 3 块各一条」').toEqual([false, true, true, true])
+    // 第 1 块上方没有线；第 2/3 块上方各一条 ⇒ 恰好 2 条
+    expect(reading.before, '分隔线不是「第一块没有、其余 2 块各一条」').toEqual([false, true, true])
   })
 
   test('晨风镇里的地点 / 场景没有顶层分隔', async ({ page }) => {
@@ -670,7 +668,14 @@ test.describe('顶层块分隔（DOM / 计算样式）', () => {
       `嵌套节点吃到了顶层分隔的 4px 上内边距：${JSON.stringify(reading.paddingTops)}`,
     ).toEqual(reading.paddingTops.map(() => 0))
     expect(reading.nonNodeChildren, '嵌套容器里插了独立分隔元素').toBe(0)
-    for (const text of ['醉猫旅店', '萨伦铁匠铺', '旅店大堂', '二楼客房', '铺面']) {
+    for (const text of [
+      '醉猫旅店',
+      '冒险者协会',
+      '教堂',
+      '辉夜家的豪宅',
+      '旅店前台',
+      '可爱猫娘明石经营的旅店',
+    ]) {
       expect(reading.text, `晨风镇里少了嵌套数据「${text}」`).toContain(text)
     }
   })

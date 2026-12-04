@@ -147,11 +147,12 @@ test('选中 1.1：整棵可见后代点亮（浅底 + 2px 强调竖线），选
   expect(descendants, '示例卡 1.1 的可见后代（含字典键行）.0').toEqual([
     '1.1.0',
     '1.1.1',
-    '1.1.1.0',
-    '1.1.1.1',
-    '1.1.1.2',
-    '1.1.1.2.0',
-    '1.1.1.2.1',
+    '1.1.2',
+    '1.1.2.0',
+    '1.1.2.1',
+    '1.1.2.2',
+    '1.1.2.2.0',
+    '1.1.2.2.1',
   ])
 
   // 选中行自己：仍走 .selected，不许带 data-subtree、也不许有竖线
@@ -161,7 +162,7 @@ test('选中 1.1：整棵可见后代点亮（浅底 + 2px 强调竖线），选
   await expect(page.locator(`${row('1.1')} .subtree-rail`)).toHaveCount(0)
 
   // 每一条可见后代：data-subtree + 2px 强调色竖线 + 浅底（与没高亮的兄弟不同）
-  const plainRow = byCode.get('1.2')
+  const plainRow = byCode.get('4.1')
   for (const code of descendants) {
     const item = byCode.get(code)
     expectHighlighted(item, accent)
@@ -173,7 +174,7 @@ test('选中 1.1：整棵可见后代点亮（浅底 + 2px 强调竖线），选
   )
 
   // 兄弟与不在 1.1 下面的更深行都不亮
-  for (const code of ['1.2', '1.4.1', '2.7']) expectPlain(byCode.get(code))
+  for (const code of ['4.1', '4.4.1', '4.5']) expectPlain(byCode.get(code))
   // 全树：亮的正好是这一串后代，别处一条都不许有
   expect(rows.filter((item) => item.subtree === 'true').map((item) => item.code)).toEqual(descendants)
   expect(rows.filter((item) => item.rail !== null).map((item) => item.code)).toEqual(descendants)
@@ -186,8 +187,8 @@ test('换选中：旧子树当场灭、新子树当场亮；选叶子一条竖�
   const firstTinted = first.rows.filter((item) => item.subtree === 'true').map((item) => item.code)
   expect(firstTinted.length, '先要有东西可灭').toBeGreaterThan(0)
 
-  // 1.2 是叶子：它的子树是空的（示例卡上没有 1.2.*）⇒ 整页一条竖线都不许剩
-  await selectRow(page, '1.2')
+  // 4.1（性别）是叶子：它的子树是空的（示例卡上没有 4.1.*）⇒ 整页一条竖线都不许剩
+  await selectRow(page, '4.1')
   const second = await readRows(page)
   for (const code of firstTinted) expectPlain(second.rows.find((item) => item.code === code))
   expect(
@@ -198,14 +199,14 @@ test('换选中：旧子树当场灭、新子树当场亮；选叶子一条竖�
     second.rows.filter((item) => item.rail !== null),
     '选叶子后不许再有任何竖线',
   ).toEqual([])
-  expect(second.rows.find((item) => item.code === '1.2').selected, '新选中行带 .selected').toBe(true)
+  expect(second.rows.find((item) => item.code === '4.1').selected, '新选中行带 .selected').toBe(true)
   expect(second.rows.find((item) => item.code === '1.1').selected, '旧选中行要退回普通态').toBe(false)
 
-  // 「新子树亮」那一半在带可见后代的兄弟 1.4 上量：它的两个字段亮、1.1 的后代仍灭
-  await selectRow(page, '1.4')
+  // 「新子树亮」那一半在根 4 上量：它的七个孩子亮、1.1 的后代仍灭
+  await selectRow(page, '4')
   const third = await readRows(page)
   expect(third.accent, '换选中后仍要读得到强调色').not.toBeNull()
-  for (const code of ['1.4.1', '1.4.2']) {
+  for (const code of ['4.1', '4.2', '4.3', '4.4', '4.5', '4.6', '4.7']) {
     expectHighlighted(
       third.rows.find((item) => item.code === code),
       third.accent,
@@ -213,8 +214,8 @@ test('换选中：旧子树当场灭、新子树当场亮；选叶子一条竖�
   }
   for (const code of firstTinted) expectPlain(third.rows.find((item) => item.code === code))
 
-  // 选叶子 2.7：一条竖线都没有
-  await selectRow(page, '2.7')
+  // 选叶子 4.2（体力）：一条竖线都没有
+  await selectRow(page, '4.2')
   const fourth = await readRows(page)
   expect(
     fourth.rows.filter((item) => item.subtree === 'true'),
@@ -224,7 +225,7 @@ test('换选中：旧子树当场灭、新子树当场亮；选叶子一条竖�
     fourth.rows.filter((item) => item.rail !== null),
     '选叶子后全树不许有竖线',
   ).toEqual([])
-  expect(fourth.rows.find((item) => item.code === '2.7').selected).toBe(true)
+  expect(fourth.rows.find((item) => item.code === '4.2').selected).toBe(true)
 })
 
 test('选中 1.1 后拖别的行：落点插入线照画；高亮行上的插入线也不被竖线顶掉', async ({ page }) => {

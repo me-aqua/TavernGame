@@ -13,8 +13,13 @@
  * 判据只用契约 §8 的数据钩子；界面文案不在这里钉。
  */
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { saveCard, saveDraft, APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { deepCard, v5Card } from '../tests/support/state-fixtures.js'
+
+const SAMPLE_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'sample-card.json')
 
 /** 选中一行（状态树的行只做选择；眼睛 / 加孩子 / 删除都是行内按钮） */
 const row = (code) => `[data-state-item="${code}"]`
@@ -86,13 +91,13 @@ async function expectNoWrite(page, card) {
   expect(await readStorage(page, KEYS.cards)).toEqual([card])
 }
 
-test('示例卡：1.1（区域）与 1.1.1（地点）都在，标量的 .0 不出行、字典键行出行，行按深度缩进', async ({
+test('示例卡：1.1（区域）与 1.1.2（地点）都在，标量的 .0 不出行、字典键行出行，行按深度缩进', async ({
   page,
 }) => {
   await openSample(page)
   await expect(page.locator(row('1'))).toBeVisible()
   await expect(page.locator(row('1.1'))).toBeVisible()
-  await expect(page.locator(row('1.1.1'))).toBeVisible()
+  await expect(page.locator(row('1.1.2'))).toBeVisible()
   // `.0` 有两条互斥的口径：**标量的自身值槽**（`1.0`）不出行；**字典的键元素**（`1.1.0`）是一条真行
   await expect(page.locator(row('1.0')), '标量的 .0 是自身值的保留槽，不出行').toHaveCount(0)
   await expect(page.locator(row('1.1.0')), '字典的键元素是一条真行').toHaveAttribute(
@@ -107,97 +112,44 @@ test('示例卡：1.1（区域）与 1.1.1（地点）都在，标量的 .0 不�
   await expect(page.locator(row('1.1'))).toHaveAttribute('data-depth', '2')
   // 键行画在容器下一层：键值是容器的第一格，视觉上必须与条目里的模板字段同一档
   await expect(page.locator(row('1.1.0'))).toHaveAttribute('data-depth', '3')
-  await expect(page.locator(row('1.1.1'))).toHaveAttribute('data-depth', '3')
+  await expect(page.locator(row('1.1.2'))).toHaveAttribute('data-depth', '3')
+  await expect(page.locator(row('1.1.2.0')), '地点字典的键在它下一层').toHaveAttribute('data-depth', '4')
 })
 
-test('示例卡：新建存档的 tree 就是全量契约 §4.3 / §4.4 那张扁平表（容器自己一条路径）', async ({ page }) => {
+test('示例卡：新建存档的 tree 就是卡自己的初始值表（容器自己一条路径）', async ({ page }) => {
   await boot(page, { sample: true })
   const cards = await readStorage(page, KEYS.cards)
   await page.locator(`[data-card-id="${cards[0].id}"]`).click()
   await page.locator('[data-new-save]').click()
   const saves = await readStorage(page, KEYS.saves)
-  expect(saves.at(-1).tree).toEqual({
-    0: { year: 1024, month: 9, day: 17, hour: 18, minute: 30 },
-    '1.0': '',
-    // 字典的值就是它的条目列表（键 `1.1` 一条路径；条目的键值是 `1.1.0` 这一格）
-    1.1: [
-      {
-        id: 'id_1',
-        '1.1.0': '晨风镇',
-        '1.1.1': [
-          {
-            id: 'id_1',
-            '1.1.1.0': '醉猫旅店',
-            '1.1.1.1': '壁炉一直烧着，木地板有点潮。',
-            '1.1.1.2': [
-              { id: 'id_1', '1.1.1.2.0': '旅店大堂', '1.1.1.2.1': '几张旧桌子，靠门那张空着。' },
-              { id: 'id_2', '1.1.1.2.0': '二楼客房', '1.1.1.2.1': '走廊尽头那间，窗子关不严。' },
-            ],
-          },
-          {
-            id: 'id_2',
-            '1.1.1.0': '萨伦铁匠铺',
-            '1.1.1.1': '炉火旺，墙上挂满旧铁器。',
-            '1.1.1.2': [{ id: 'id_1', '1.1.1.2.0': '铺面', '1.1.1.2.1': '铁砧边堆着待修的犁头。' }],
-          },
-        ],
-      },
-      {
-        id: 'id_2',
-        '1.1.0': '镇郊',
-        '1.1.1': [
-          {
-            id: 'id_1',
-            '1.1.1.0': '雾林',
-            '1.1.1.1': '树很密，下午也像傍晚。',
-            '1.1.1.2': [{ id: 'id_1', '1.1.1.2.0': '林间空地', '1.1.1.2.1': '地上有旧火堆的痕迹。' }],
-          },
-        ],
-      },
-    ],
-    1.2: '雨',
-    1.3: '炉火噼啪，麦酒和湿羊毛的味道',
-    1.4: [
-      { id: 'id_1', '1.4.1': '微醺', '1.4.2': '脚步有点飘' },
-      { id: 'id_2', '1.4.1': '潮湿', '1.4.2': '衣服贴在身上' },
-      { id: 'id_3', '1.4.1': '受伤', '1.4.2': '肋下隐隐作痛' },
-    ],
-    '2.0': '',
-    2.1: '旅人',
-    2.2: 80,
-    2.3: '正常',
-    2.4: [
-      { id: 'id_1', '2.4.1': '短剑', '2.4.2': 1 },
-      { id: 'id_2', '2.4.1': '斗篷', '2.4.2': 1 },
-      { id: 'id_3', '2.4.1': '银币', '2.4.2': 3 },
-    ],
-    2.6: [
-      { id: 'id_1', '2.6.1': 'id_1', '2.6.2': '轻' },
-      { id: 'id_2', '2.6.1': 'id_2', '2.6.2': '中' },
-    ],
-    // 嵌套源的单引用：`scope` 逐层选出区域 / 地点，`id` 是场景
-    2.7: { scope: ['id_1', 'id_1'], id: 'id_2' },
-    3: [
-      {
-        id: 'id_1',
-        '3.0': '萨伦',
-        3.1: '女',
-        3.2: 26,
-        3.3: '红头发，话不多，手稳。',
-        3.4: { scope: ['id_1', 'id_1'], id: 'id_2' },
-        3.5: [{ id: 'id_1', '3.5.1': 'id_3' }],
-      },
-      {
-        id: 'id_2',
-        '3.0': '酒保',
-        3.1: '男',
-        3.2: 40,
-        3.3: '知道很多镇上的旧事。',
-        3.4: { scope: ['id_1', 'id_1'], id: 'id_1' },
-        3.5: [{ id: 'id_1', '3.5.1': 'id_1' }],
-      },
-    ],
-  })
+
+  // 期望侧从**资产本身**推（不抄一份卡内容）：根 initial 就是整棵子树的扁平表，时间根是时间值
+  const asset = JSON.parse(readFileSync(SAMPLE_PATH, 'utf8'))
+  const expected = {}
+  for (const root of asset.state) {
+    if (root.code.includes('.')) continue
+    if (root.type === 'time') {
+      expected[root.code] = { ...root.initial }
+    } else if (root.type === 'array' || root.type === 'dictionary') {
+      expected[root.code] = JSON.parse(JSON.stringify(root.initial[root.code]))
+    } else {
+      Object.assign(expected, JSON.parse(JSON.stringify(root.initial)))
+    }
+  }
+  expect(saves.at(-1).tree).toEqual(expected)
+
+  // 关键形状再点一遍：字典一条值路径、数组一条值路径、嵌套引用是 { scope, id }
+  expect(saves.at(-1).tree['1.1'].map((region) => region['1.1.0'])).toEqual([
+    '晨风镇',
+    '北部森林',
+    '谜之地牢',
+  ])
+  expect(saves.at(-1).tree['4.4']).toEqual([
+    { id: 'id_4', '4.4.1': '银币', '4.4.2': 10 },
+    { id: 'id_5', '4.4.1': '干面包', '4.4.2': 3 },
+  ])
+  expect(saves.at(-1).tree['4.5']).toEqual({ scope: ['id_1', 'id_1'], id: 'id_1' })
+  expect(saves.at(-1).tree['5'][0]['5.0']).toBe('明石')
 })
 
 test('文字按钮：【读】【写】在每一行都有，父行只有 all / none', async ({ page }) => {
@@ -454,15 +406,18 @@ test('enum values 改成不含旧值：initial 自动重置为第一项，保存
   expect(saved.state.find((item) => item.code === '1').initial['1.1.0']).toBe('B1')
 })
 
-test('类型下拉六档（无结构体 / 无时间，含引用与字典）；示例卡 1/2 是 text 空自身值；加孩子仍是 text', async ({
+test('类型下拉六档（无结构体 / 无时间，含引用与字典）；示例卡 1/4 是 text 自身值；加孩子仍是 text', async ({
   page,
 }) => {
   await openSample(page)
 
-  for (const code of ['1', '2']) {
+  for (const [code, own] of [
+    ['1', ''],
+    ['4', '无名者'],
+  ]) {
     await selectElement(page, code)
     await expect(page.locator('[data-state-type]'), `示例卡 ${code} 应是文字`).toHaveValue('text')
-    await expect(page.locator('[data-field="initial"]')).toHaveValue('')
+    await expect(page.locator('[data-field="initial"]')).toHaveValue(own)
   }
 
   // 非时间行的类型下拉六档（最终 6 型矩阵）：结构体是后台形态，时间只住在根 0（它的类型行是模式选择器）
@@ -473,17 +428,17 @@ test('类型下拉六档（无结构体 / 无时间，含引用与字典）；�
   expect(types, '类型下拉不许出现 object / 结构体').not.toContain('object')
   expect(types, '非时间行不许出现 time').not.toContain('time')
 
-  // 给 text 容器加孩子：类型不变，孩子落到下一个空位（示例卡 1.4 已是状态）
+  // 给 text 容器加孩子：类型不变，孩子落到下一个空位（根 1 只有 1.1 ⇒ 新孩子是 1.2）
   await selectElement(page, '1')
   await page.locator(addChild('1')).click()
-  await expect(page.locator(row('1.5'))).toBeVisible()
+  await expect(page.locator(row('1.2'))).toBeVisible()
   await expect(page.locator('[data-state-type]'), '加孩子不转换类型').toHaveValue('text')
   expect(await save(page)).toBe(0)
   const saved = (await readStorage(page, KEYS.cards))[0]
   expect(saved.state.find((element) => element.code === '1')).toMatchObject({ type: 'text' })
   expect(saved.state.find((element) => element.code === '1').initial['1.0'], '根的自身值在 1.0').toBe('')
-  expect(saved.state.find((element) => element.code === '1').initial['1.5'], '新孩子的默认值补进根').toBe('')
-  expect(saved.state.some((element) => element.code === '1.5')).toBe(true)
+  expect(saved.state.find((element) => element.code === '1').initial['1.2'], '新孩子的默认值补进根').toBe('')
+  expect(saved.state.some((element) => element.code === '1.2')).toBe(true)
 })
 
 test('时间初值五格：每个输入框右边带自己的单位 年/月/日/时/分（秒没有了）', async ({ page }) => {

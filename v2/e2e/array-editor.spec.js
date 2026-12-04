@@ -50,32 +50,34 @@ async function storedItems(page) {
   return card.state.find((element) => element.code === '2').initial['2.4']
 }
 
-test('示例卡 2.4 背包：三项 item、字段显示中文名、值正确、没有 .0 行', async ({ page }) => {
+test('示例卡 4.4 背包：两项 item、字段显示中文名、值正确、没有 .0 行', async ({ page }) => {
   await boot(page, { sample: true })
   const cards = await readStorage(page, KEYS.cards)
   await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
 
-  // 状态树：2.4 与两个字段行都在，2.4.0 不出行
-  await expect(page.locator(row('2.4'))).toBeVisible()
-  await expect(page.locator(row('2.4.1'))).toBeVisible()
-  await expect(page.locator(row('2.4.2'))).toBeVisible()
-  await expect(page.locator(row('2.4.0'))).toHaveCount(0)
+  // 状态树：4.4 与两个字段行都在，4.4.0 不出行
+  await expect(page.locator(row('4.4'))).toBeVisible()
+  await expect(page.locator(row('4.4.1'))).toBeVisible()
+  await expect(page.locator(row('4.4.2'))).toBeVisible()
+  await expect(page.locator(row('4.4.0'))).toHaveCount(0)
 
-  await selectElement(page, '2')
-  await expect(page.locator(ITEMS)).toHaveCount(3)
-  for (let at = 1; at <= 3; at += 1) {
-    await expect(page.locator(`${itemAt(at)} [data-array-field-name="2.4.1"]`)).toHaveText('物品')
-    await expect(page.locator(`${itemAt(at)} [data-array-field-name="2.4.2"]`)).toHaveText('数量')
+  const bag = '[data-array="4.4"]'
+  const bagAt = (index) => `${bag} [data-array-item][data-array-index="${index}"]`
+  await selectElement(page, '4')
+  await expect(page.locator(`${bag} [data-array-item]`), '示例卡 4.4 背包两项').toHaveCount(2)
+  for (let at = 1; at <= 2; at += 1) {
+    await expect(page.locator(`${bagAt(at)} [data-array-field-name="4.4.1"]`)).toHaveText('物品')
+    await expect(page.locator(`${bagAt(at)} [data-array-field-name="4.4.2"]`)).toHaveText('数量')
   }
-  await expect(page.locator(`${itemAt(1)} [data-array-field="2.4.1"]`)).toHaveValue('短剑')
-  await expect(page.locator(`${itemAt(1)} [data-array-field="2.4.2"]`)).toHaveValue('1')
-  await expect(page.locator(`${itemAt(3)} [data-array-field="2.4.1"]`)).toHaveValue('银币')
-  await expect(page.locator(`${itemAt(3)} [data-array-field="2.4.2"]`)).toHaveValue('3')
+  await expect(page.locator(`${bagAt(1)} [data-array-field="4.4.1"]`)).toHaveValue('银币')
+  await expect(page.locator(`${bagAt(1)} [data-array-field="4.4.2"]`)).toHaveValue('10')
+  await expect(page.locator(`${bagAt(2)} [data-array-field="4.4.1"]`)).toHaveValue('干面包')
+  await expect(page.locator(`${bagAt(2)} [data-array-field="4.4.2"]`)).toHaveValue('3')
 
-  const text = await page.locator(ARRAY).innerText()
-  expect(text, '可见文字里不许出现字段 code').not.toContain('2.4.1')
-  expect(text).not.toContain('2.4.2')
+  const text = await page.locator(bag).innerText()
+  expect(text, '可见文字里不许出现字段 code').not.toContain('4.4.1')
+  expect(text).not.toContain('4.4.2')
 })
 
 test('加一项：默认值（物品空串 / 数量 0），保存后初始值多一项', async ({ page }) => {

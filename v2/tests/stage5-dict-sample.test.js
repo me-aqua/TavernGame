@@ -1,18 +1,18 @@
 /**
  * 阶段 5 · 字典类型 · 判据：**样例卡目标形状**（本批契约 D13 / D14；草案 §4.3 / §4.4 / §8）。
  *
- * `v2/src/data/sample-card.json` 是产品资产（玩家第一次打开看到的就是它）。本批要把它改成
- * 「区域 → 地点 → 场景」三层字典 + 主要角色字典 + 一个三层路径的当前场景 ref：
+ * 这一批把 `v2/src/data/sample-card.json` 钉成「区域 → 地点 → 场景」三层字典 + 主要角色字典 +
+ * 一个三层路径的当前场景 ref：
  *
  * ```text
  * 1.1 区域（dictionary，键 1.1.0 区域名）
- *   1.1.1 地点（dictionary，键 1.1.1.0 地点名 · 1.1.1.1 描述）
- *     1.1.1.2 场景（dictionary，键 1.1.1.2.0 场景名 · 1.1.1.2.1 描述）
- * 2.7 当前场景（ref → 1.1.1.2，值 { scope: [区域 id, 地点 id], id: 场景 id }）
- * 3 主要角色（dictionary，键 3.0 角色名）
- *   3.1 性别 / 3.2 年龄 / 3.3 简介
- *   3.4 当前场景（ref → 1.1.1.2，值 { scope: [区域 id, 地点 id], id: 场景 id }）
- *   3.5 当前状态（array，3.5.1 状态 ref → 1.4，每个 item 恰好一个单引用，可为 0 条）
+ *   1.1.2 地点（dictionary，键 1.1.2.0 地点名 · 1.1.2.1 描述）
+ *     1.1.2.2 场景（dictionary，键 1.1.2.2.0 场景名 · 1.1.2.2.1 描述）
+ * 4.5 玩家当前场景（ref → 1.1.2.2，值 { scope: [区域 id, 地点 id], id: 场景 id }）
+ * 5 主要角色（dictionary，键 5.0 角色名）
+ *   5.1 性别 / 5.2 年龄 / 5.3 简介 / 5.4 装备
+ *   5.5 当前场景（ref → 1.1.2.2，值 { scope: [区域 id, 地点 id], id: 场景 id }）
+ *   5.6 当前状态（ref → 2）/ 5.7 当前心情（ref → 3）
  * ```
  *
  * 判据只钉**形状与可解析性**，不抄卡里的具体文字：期望值从卡自己的树里推，避免把判据
@@ -54,12 +54,12 @@ function errorOf(run) {
 }
 
 describe('D13.1 · 样例卡元素表', () => {
-  it('样例卡元素表：1.1 / 1.1.1 / 1.1.1.2 是字典且各有键元素', () => {
+  it('样例卡元素表：1.1 / 1.1.2 / 1.1.2.2 是字典且各有键元素', () => {
     const card = sampleCard()
     const expectation = [
       ['1.1', '区域', '1.1.0', '区域名'],
-      ['1.1.1', '地点', '1.1.1.0', '地点名'],
-      ['1.1.1.2', '场景', '1.1.1.2.0', '场景名'],
+      ['1.1.2', '地点', '1.1.2.0', '地点名'],
+      ['1.1.2.2', '场景', '1.1.2.2.0', '场景名'],
     ]
     for (const [code, name, keyCode, keyName] of expectation) {
       const element = elementOf(card, code)
@@ -69,33 +69,37 @@ describe('D13.1 · 样例卡元素表', () => {
       expect(key, `${code} 必须有键元素 ${keyCode} ${keyName}`).toBeTruthy()
       expect(key.type, `${keyCode} 是键元素（text）`).toBe('text')
     }
-    expect(elementOf(card, '1.1.1.1'), '地点描述').toBeTruthy()
-    expect(elementOf(card, '1.1.1.2.1'), '场景描述').toBeTruthy()
+    expect(elementOf(card, '1.1.2.1'), '地点描述').toBeTruthy()
+    expect(elementOf(card, '1.1.2.2.1'), '场景描述').toBeTruthy()
     expect(card.schemaVersion, '草案 §8：schemaVersion 不升').toBe(1)
   })
 
-  it('样例卡元素表：3 是主要角色字典，3.0 … 3.5 齐全；2.7 是当前场景 ref', () => {
+  it('样例卡元素表：5 是主要角色字典，5.0 … 5.8 齐全；4.5 是当前场景 ref', () => {
     const card = sampleCard()
-    expect(elementOf(card, '3')?.type, '3 是字典').toBe('dictionary')
-    expect(elementOf(card, '3.0')?.type, '键元素 3.0 角色名').toBe('text')
-    expect(elementOf(card, '3.1')?.type).toBe('enum')
-    expect(elementOf(card, '3.2')?.type).toBe('integer')
-    expect(elementOf(card, '3.3')?.type).toBe('text')
-    const sceneRef = elementOf(card, '3.4')
-    expect(sceneRef?.type, '3.4 当前场景是 ref').toBe('ref')
-    expect(sceneRef.refSource, '3.4 的源是场景字典（7.5 起不再是地点字典）').toBe('1.1.1.2')
-    expect(sceneRef.refFields, '3.4 投影场景名 + 描述').toEqual(['1.1.1.2.0', '1.1.1.2.1'])
-    expect(elementOf(card, '3.5')?.type, '3.5 是数组').toBe('array')
-    const status = elementOf(card, '3.5.1')
-    expect(status?.type, '3.5.1 状态是 ref').toBe('ref')
-    expect(status.refSource, '3.5.1 的源是 1.4 状态').toBe('1.4')
-    expect(status.refFields).toEqual(['1.4.1', '1.4.2'])
-    const scene = elementOf(card, '2.7')
-    expect(scene?.type, '2.7 当前场景是 ref').toBe('ref')
-    expect(scene.refSource, '2.7 的源是场景字典').toBe('1.1.1.2')
-    expect(scene.refFields, '2.7 投影场景名 + 描述').toEqual(['1.1.1.2.0', '1.1.1.2.1'])
-    const reader = card.chain.find((node) => node.type !== 'output' && node.reads.includes('2.7'))
-    expect(reader, '草案 §4.3 第 10 条：chain 的 reads 要有 2.7 对应项').toBeTruthy()
+    expect(elementOf(card, '5')?.type, '5 是字典').toBe('dictionary')
+    expect(elementOf(card, '5.0')?.type, '键元素 5.0 角色名').toBe('text')
+    expect(elementOf(card, '5.1')?.type).toBe('enum')
+    expect(elementOf(card, '5.2')?.type).toBe('integer')
+    expect(elementOf(card, '5.3')?.type).toBe('text')
+    expect(elementOf(card, '5.4')?.type).toBe('text')
+    const sceneRef = elementOf(card, '5.5')
+    expect(sceneRef?.type, '5.5 当前场景是 ref').toBe('ref')
+    expect(sceneRef.refSource, '5.5 的源是场景字典').toBe('1.1.2.2')
+    expect(sceneRef.refFields, '5.5 投影场景名').toEqual(['1.1.2.2.0'])
+    const statusRef = elementOf(card, '5.6')
+    expect(statusRef?.type, '5.6 当前状态是 ref').toBe('ref')
+    expect(statusRef.refSource, '5.6 的源是合法状态列表 2').toBe('2')
+    expect(statusRef.refFields).toEqual(['2.1'])
+    const moodRef = elementOf(card, '5.7')
+    expect(moodRef?.type, '5.7 当前心情是 ref').toBe('ref')
+    expect(moodRef.refSource, '5.7 的源是合法心情列表 3').toBe('3')
+    expect(moodRef.refFields).toEqual(['3.1'])
+    const scene = elementOf(card, '4.5')
+    expect(scene?.type, '4.5 玩家当前场景是 ref').toBe('ref')
+    expect(scene.refSource, '4.5 的源是场景字典').toBe('1.1.2.2')
+    expect(scene.refFields, '4.5 投影场景名').toEqual(['1.1.2.2.0'])
+    const reader = card.chain.find((node) => node.type !== 'output' && node.reads.includes('4.5'))
+    expect(reader, 'chain 的 reads 要有 4.5 对应项').toBeTruthy()
   })
 })
 
@@ -109,62 +113,64 @@ describe('D13.2 / D13.3 · 样例卡的树与引用', () => {
     for (const region of regions) {
       expect(typeof region.id, '区域条目带 id').toBe('string')
       expect(typeof region['1.1.0'], '区域条目带键值').toBe('string')
-      expect(Array.isArray(region['1.1.1']), '区域条目带地点字典').toBe(true)
-      expect(region['1.1.1'].length, '至少一个地点').toBeGreaterThan(0)
-      for (const place of region['1.1.1']) {
+      expect(Array.isArray(region['1.1.2']), '区域条目带地点字典').toBe(true)
+      expect(region['1.1.2'].length, '至少一个地点').toBeGreaterThan(0)
+      for (const place of region['1.1.2']) {
         expect(typeof place.id, '地点条目带 id').toBe('string')
-        expect(typeof place['1.1.1.0'], '地点条目带键值').toBe('string')
-        expect(typeof place['1.1.1.1'], '地点条目带描述').toBe('string')
-        expect(Array.isArray(place['1.1.1.2']), '地点条目带场景字典').toBe(true)
-        expect(place['1.1.1.2'].length, '至少一个场景').toBeGreaterThan(0)
-        for (const scene of place['1.1.1.2']) {
+        expect(typeof place['1.1.2.0'], '地点条目带键值').toBe('string')
+        expect(typeof place['1.1.2.1'], '地点条目带描述').toBe('string')
+        expect(Array.isArray(place['1.1.2.2']), '地点条目带场景字典').toBe(true)
+        for (const scene of place['1.1.2.2']) {
           expect(typeof scene.id, '场景条目带 id').toBe('string')
-          expect(typeof scene['1.1.1.2.0'], '场景条目带键值').toBe('string')
-          expect(typeof scene['1.1.1.2.1'], '场景条目带描述').toBe('string')
+          expect(typeof scene['1.1.2.2.0'], '场景条目带键值').toBe('string')
+          expect(typeof scene['1.1.2.2.1'], '场景条目带描述').toBe('string')
         }
       }
     }
-    const roles = tree['3']
-    expect(Array.isArray(roles), 'tree[3] 是角色条目列表').toBe(true)
+    const roles = tree['5']
+    expect(Array.isArray(roles), 'tree[5] 是角色条目列表').toBe(true)
     expect(roles.length, '至少一个角色').toBeGreaterThan(0)
     for (const role of roles) {
-      expect(typeof role['3.0'], '角色条目带键值').toBe('string')
-      expect(role['3.4'], '角色条目带当前场景').toBeTruthy()
-      expect(Array.isArray(role['3.5']), '角色条目带当前状态数组').toBe(true)
+      expect(typeof role['5.0'], '角色条目带键值').toBe('string')
+      expect(role['5.5'], '角色条目带当前场景').toBeTruthy()
+      expect(typeof role['5.6'], '角色条目带当前状态引用').toBe('string')
+      expect(typeof role['5.7'], '角色条目带当前心情引用').toBe('string')
     }
   })
 
-  it('样例卡的引用：2.7 / 3.4 / 3.5.1 的值都能逐层解析到真实条目', async () => {
+  it('样例卡的引用：4.5 / 5.5 / 5.6 / 5.7 的值都能逐层解析到真实条目', async () => {
     const { initialTreeOf } = await loadState()
     const tree = initialTreeOf(sampleCard())
     const findById = (list, id) => list.find((entry) => entry.id === id)
 
-    const scene = tree['2.7']
-    expect(scene, '2.7 有值').toBeTruthy()
+    const scene = tree['4.5']
+    expect(scene, '4.5 有值').toBeTruthy()
     expect(Array.isArray(scene.scope), '嵌套源的值是 { scope, id }').toBe(true)
-    expect(scene.scope, '2.7 的 scope 两层（区域 → 地点）').toHaveLength(2)
+    expect(scene.scope, '4.5 的 scope 两层（区域 → 地点）').toHaveLength(2)
     const region = findById(tree['1.1'], scene.scope[0])
-    expect(region, `2.7 的 scope[0] 应当在区域字典里：${scene.scope[0]}`).toBeTruthy()
-    const place = findById(region['1.1.1'], scene.scope[1])
-    expect(place, `2.7 的 scope[1] 应当在那个区域的地点字典里：${scene.scope[1]}`).toBeTruthy()
-    expect(findById(place['1.1.1.2'], scene.id), `2.7 的 id 应当指向真实场景：${scene.id}`).toBeTruthy()
+    expect(region, `4.5 的 scope[0] 应当在区域字典里：${scene.scope[0]}`).toBeTruthy()
+    const place = findById(region['1.1.2'], scene.scope[1])
+    expect(place, `4.5 的 scope[1] 应当在那个区域的地点字典里：${scene.scope[1]}`).toBeTruthy()
+    expect(findById(place['1.1.2.2'], scene.id), `4.5 的 id 应当指向真实场景：${scene.id}`).toBeTruthy()
 
-    for (const role of tree['3']) {
-      const roleScene = role['3.4']
-      expect(Array.isArray(roleScene.scope), '3.4 是 { scope, id }').toBe(true)
-      expect(roleScene.scope, '3.4 的 scope 两层（区域 → 地点）').toHaveLength(2)
+    for (const role of tree['5']) {
+      const roleScene = role['5.5']
+      expect(Array.isArray(roleScene.scope), '5.5 是 { scope, id }').toBe(true)
+      expect(roleScene.scope, '5.5 的 scope 两层（区域 → 地点）').toHaveLength(2)
       const inRegion = findById(tree['1.1'], roleScene.scope[0])
-      expect(inRegion, `3.4 的 scope[0] 应当是区域：${roleScene.scope[0]}`).toBeTruthy()
-      const inPlace = findById(inRegion['1.1.1'], roleScene.scope[1])
-      expect(inPlace, `3.4 的 scope[1] 应当是那个区域的地点：${roleScene.scope[1]}`).toBeTruthy()
+      expect(inRegion, `5.5 的 scope[0] 应当是区域：${roleScene.scope[0]}`).toBeTruthy()
+      const inPlace = findById(inRegion['1.1.2'], roleScene.scope[1])
+      expect(inPlace, `5.5 的 scope[1] 应当是那个区域的地点：${roleScene.scope[1]}`).toBeTruthy()
       expect(
-        findById(inPlace['1.1.1.2'], roleScene.id),
-        `3.4 的 id 应当指向真实场景：${roleScene.id}`,
+        findById(inPlace['1.1.2.2'], roleScene.id),
+        `5.5 的 id 应当指向真实场景：${roleScene.id}`,
       ).toBeTruthy()
-      for (const item of role['3.5']) {
-        expect(Object.keys(item).sort(), '3.5 的每个 item 只有 id + 一个单引用').toEqual(['3.5.1', 'id'])
-        expect(typeof item['3.5.1'], '3.5.1 是单个 id 字符串').toBe('string')
-        expect(findById(tree['1.4'], item['3.5.1']), `3.5.1 应当指向真实状态：${item['3.5.1']}`).toBeTruthy()
+      for (const [code, source] of [
+        ['5.6', '2'],
+        ['5.7', '3'],
+      ]) {
+        expect(typeof role[code], `${code} 是单个 id 字符串`).toBe('string')
+        expect(findById(tree[source], role[code]), `${code} 应当指向真实条目：${role[code]}`).toBeTruthy()
       }
     }
   })
@@ -187,13 +193,13 @@ describe('D13.4 / D13.5 · 整卡校验与投影', () => {
     expect(error === null ? null : `${error.code} ${error.message}`, '存档校验也过').toBeNull()
   })
 
-  it('2.7 的投影带出区域名 / 地点名 / 场景名 / 场景描述（期望值从卡自己的树里推）', async () => {
+  it('4.5 的投影带出区域名 / 地点名 / 场景名（refFields 只投影场景名，描述不进来）', async () => {
     const { initialTreeOf } = await loadState()
     const { buildPrompt } = await loadPrompt()
     const card = sampleCard()
     const tree = initialTreeOf(card)
-    const node = card.chain.find((item) => item.type !== 'output' && item.reads.includes('2.7'))
-    expect(node, '样例卡的 chain 里必须有一个节点读 2.7（草案 §4.3 第 10 条）').toBeTruthy()
+    const node = card.chain.find((item) => item.type !== 'output' && item.reads.includes('4.5'))
+    expect(node, '样例卡的 chain 里必须有一个节点读 4.5').toBeTruthy()
     const prompt = buildPrompt({
       card,
       save: saveOf(card, { tree }),
@@ -201,16 +207,17 @@ describe('D13.4 / D13.5 · 整卡校验与投影', () => {
       action: 'ACT',
       outputs: {},
     })
-    const line = stateLineOf(prompt, '2.7')
-    expect(line, `状态段里应当有 2.7 那一行（实际提示词：\n${prompt}）`).toBeTruthy()
-    const payload = statePayloadOf(prompt, '2.7')
-    const value = tree['2.7']
+    const line = stateLineOf(prompt, '4.5')
+    expect(line, `状态段里应当有 4.5 那一行（实际提示词：\n${prompt}）`).toBeTruthy()
+    const payload = statePayloadOf(prompt, '4.5')
+    const value = tree['4.5']
     const region = tree['1.1'].find((entry) => entry.id === value.scope[0])
-    const place = region['1.1.1'].find((entry) => entry.id === value.scope[1])
-    const scene = place['1.1.1.2'].find((entry) => entry.id === value.id)
-    for (const name of [region['1.1.0'], place['1.1.1.0'], scene['1.1.1.2.0'], scene['1.1.1.2.1']]) {
-      expect(payload, `2.7 的投影里必须有「${name}」（实际：${payload}）`).toContain(name)
+    const place = region['1.1.2'].find((entry) => entry.id === value.scope[1])
+    const scene = place['1.1.2.2'].find((entry) => entry.id === value.id)
+    for (const name of [region['1.1.0'], place['1.1.2.0'], scene['1.1.2.2.0']]) {
+      expect(payload, `4.5 的投影里必须有「${name}」（实际：${payload}）`).toContain(name)
     }
+    expect(payload, 'refFields 只有场景名 ⇒ 场景描述不投影').not.toContain(scene['1.1.2.2.1'])
     expect(payload, '投影报文里必须有中文键名（不是纯英文）').toMatch(CJK)
   })
 })

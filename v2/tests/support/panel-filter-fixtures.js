@@ -125,9 +125,24 @@ export function literalFilter(source, field, value) {
   return { source, field, equals: { kind: 'literal', value } }
 }
 
+/** 某个容器 code 的直接字典孩子（`1.1` → `1.1.2`；样例卡与阶段 7 夹具的编号不同，两边都收） */
+function dictionaryChildOf(state, code) {
+  const depth = code.split('.').length + 1
+  return state.find(
+    (element) =>
+      element.type === 'dictionary' &&
+      element.code.startsWith(`${code}.`) &&
+      element.code.split('.').length === depth,
+  )
+}
+
 /**
  * 一个场景引用值解析出来的**身份**：逐层按 scope 找区域 / 地点，再按 id 找场景。
  * 解析不到 ⇒ `undefined`（判据要能说出「悬空」这个结果，而不是抛错）。
+ *
+ * 容器 code 从卡自己的 state 里推（区域 `1.1` → 它下面第一个字典是地点 → 再下面第一个字典是场景），
+ * 不写死某一版的编号 —— 样例卡换成 `1.1.2` / `1.1.2.2` 之后，阶段 7 夹具（`1.1.1` / `1.1.1.2`）
+ * 与样例卡共用这一份。
  *
  * 拿**卡上的初值**自己走一遍，不借产品的引用解析器 —— 用产品验产品的数据等于自己跟自己对账。
  */
@@ -136,12 +151,28 @@ export function sceneIdentityOf(card, value) {
   const { scope, id } = value
   if (!Array.isArray(scope) || scope.length !== 2 || typeof id !== 'string') return undefined
   const world = card.state.find((element) => element.code === '1')
-  const regions = world.initial['1.1']
+  const placeDict = dictionaryChildOf(card.state, '1.1')
+  const sceneDict = placeDict === undefined ? undefined : dictionaryChildOf(card.state, placeDict.code)
+  if (sceneDict === undefined) return undefined
+  const regions = world?.initial?.['1.1'] ?? []
   const region = regions.find((item) => item.id === scope[0])
-  const location = region?.['1.1.1']?.find((item) => item.id === scope[1])
-  const scene = location?.['1.1.1.2']?.find((item) => item.id === id)
+  const location = region?.[placeDict.code]?.find((item) => item.id === scope[1])
+  const scene = location?.[sceneDict.code]?.find((item) => item.id === id)
   if (scene === undefined) return undefined
-  return { region: scope[0], location: scope[1], scene: id, name: scene['1.1.1.2.0'] }
+  const key = sceneKeyOf(card.state, sceneDict.code)
+  return { region: scope[0], location: scope[1], scene: id, name: scene[key] }
+}
+
+/** 字典的键元素（直接孩子里第一个 text：`1.1.0` / `1.1.2.0` / `1.1.1.0` / `1.1.1.2.0` 都是这个位置） */
+function sceneKeyOf(state, code) {
+  const depth = code.split('.').length + 1
+  const key = state.find(
+    (element) =>
+      element.type === 'text' &&
+      element.code.startsWith(`${code}.`) &&
+      element.code.split('.').length === depth,
+  )
+  return key === undefined ? undefined : key.code
 }
 
 /** 身份的字符串形式（判等用；三段缺一不可） */

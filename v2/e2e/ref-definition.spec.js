@@ -357,7 +357,7 @@ test.describe('嵌套源：逐层选实例 + 选目标，保存 / 刷新 / 提�
     await expect(page.locator(`${initialRow('2.8')} [data-ref-row]`)).toContainText('药膏')
   })
 
-  test('三层字典容器（示例卡 2.7 → 1.1.1.2）：两格 scope，按名字逐层选中，提示词投影带祖先层名字', async ({
+  test('三层字典容器（示例卡 4.5 → 1.1.2.2）：两格 scope，按名字逐层选中，提示词投影带祖先层名字', async ({
     page,
   }) => {
     await boot(page, {
@@ -370,38 +370,38 @@ test.describe('嵌套源：逐层选实例 + 选目标，保存 / 刷新 / 提�
     await expect(page.locator('[data-state-tree]')).toBeVisible()
 
     // 定义层：源就是场景字典
-    await select(page, '2.7')
-    await expect(page.locator(source)).toHaveValue('1.1.1.2')
+    await select(page, '4.5')
+    await expect(page.locator(source)).toHaveValue('1.1.2.2')
 
     // 值层：两层 scope（区域 / 地点），文字用键值，不出现裸 id
-    await select(page, '2')
-    const scope0 = `${initialRow('2.7')} [data-ref-scope="0"]`
-    const scope1 = `${initialRow('2.7')} [data-ref-scope="1"]`
-    await expect(page.locator(`${initialRow('2.7')} [data-ref-scope]`), '两层 scope').toHaveCount(2)
+    await select(page, '4')
+    const scope0 = `${initialRow('4.5')} [data-ref-scope="0"]`
+    const scope1 = `${initialRow('4.5')} [data-ref-scope="1"]`
+    await expect(page.locator(`${initialRow('4.5')} [data-ref-scope]`), '两层 scope').toHaveCount(2)
     await expect(page.locator(scope0), '卡里的值选中晨风镇').toHaveValue('id_1')
     await expect(page.locator(scope1), '卡里的值选中醉猫旅店').toHaveValue('id_1')
     const scope0Text = await page.locator(`${scope0} option[value="id_1"]`).textContent()
     expect(scope0Text, '第一格用区域名').toContain('晨风镇')
     const scope1Text = await page.locator(`${scope1} option[value="id_1"]`).textContent()
     expect(scope1Text, '第二格用地点名').toContain('醉猫旅店')
-    await expect(page.locator(`${initialRow('2.7')} [data-ref-row]`), '目标行显示场景名').toContainText(
-      '二楼客房',
+    await expect(page.locator(`${initialRow('4.5')} [data-ref-row]`), '目标行显示场景名').toContainText(
+      '旅店前台',
     )
 
-    // 换第二层实例（醉猫旅店 → 萨伦铁匠铺）：目标属于旧实例 ⇒ 作废回到「没选」，保存被拦
+    // 换第二层实例（醉猫旅店 → 冒险者协会）：目标属于旧实例 ⇒ 作废回到「没选」，保存被拦
     await page.locator(scope1).selectOption('id_2')
-    await expect(page.locator(`${initialRow('2.7')} [data-ref-row]`), '旧目标作废').toHaveCount(0)
+    await expect(page.locator(`${initialRow('4.5')} [data-ref-row]`), '旧目标作废').toHaveCount(0)
     expect(await save(page), '目标空着 ⇒ 保存被拦').toBeGreaterThan(0)
-    await expect(page.locator('[data-save-errors]')).toContainText('2.7')
+    await expect(page.locator('[data-save-errors]')).toContainText('4.5')
 
-    // 重新选目标「铺面」⇒ 保存 0 错，盘上是 { scope: ['id_1','id_2'], id: 'id_1' }
-    await page.locator(`${initialRow('2.7')} [data-ref-choose]`).click()
-    await expect(page.locator('[data-ref-candidate="id_1"]'), '选中的实例里只有一条场景').toHaveCount(1)
+    // 重新选目标「任务前台」⇒ 保存 0 错，盘上是 { scope: ['id_1','id_2'], id: 'id_1' }
+    await page.locator(`${initialRow('4.5')} [data-ref-choose]`).click()
+    await expect(page.locator('[data-ref-candidate="id_1"]'), '选中的实例里第一条场景').toHaveCount(1)
     await page.locator('[data-ref-candidate="id_1"]').click()
-    await expect(page.locator(`${initialRow('2.7')} [data-ref-row]`)).toContainText('铺面')
+    await expect(page.locator(`${initialRow('4.5')} [data-ref-row]`)).toContainText('任务前台')
     expect(await save(page), '两层 scope + 一个目标应当能保存').toBe(0)
     const stored = (await readStorage(page, KEYS.cards))[0]
-    expect(stored.state.find((item) => item.code === '2').initial['2.7']).toEqual({
+    expect(stored.state.find((item) => item.code === '4').initial['4.5']).toEqual({
       scope: ['id_1', 'id_2'],
       id: 'id_1',
     })
@@ -413,7 +413,7 @@ test.describe('嵌套源：逐层选实例 + 选目标，保存 / 刷新 / 提�
     await playTurn(page, 'act one', 2)
     const prompt = page.locator(tracePrompt('check'))
     await expect(prompt).toContainText('"区域名":"晨风镇"')
-    await expect(prompt).toContainText('"地点名":"萨伦铁匠铺"')
-    await expect(prompt).toContainText('"场景名":"铺面"')
+    await expect(prompt).toContainText('"地点名":"冒险者协会"')
+    await expect(prompt).toContainText('"场景名":"任务前台"')
   })
 })

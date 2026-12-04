@@ -13,8 +13,9 @@
  * 判据只用 `data-*` 钩子；文案不在这里钉。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { KEYS, MOCK_PRESET, boot, route } from './support/app.js'
 import { defCard } from './support/ref-fixtures.js'
+import { refCard } from '../tests/support/ref-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
 const source = '[data-ref-source]'
@@ -92,9 +93,12 @@ test('深层 ref（2.4.5.1）的引用自：容器全列，包含自己的 2.4 /
 })
 
 test('item 级引用也能加子元素；同 item 的普通字段照旧有', async ({ page }) => {
-  await boot(page, { sample: true })
-  const cards = await readStorage(page, KEYS.cards)
-  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
+  // 新样例卡已不再有 item 级 ref；这一条改用引用夹具卡（`2.6` 的 item 里是 `2.6.1` 引用）
+  const card = refCard()
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.edit(card.id),
+  })
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
   await expect(page.locator('[data-state-tree]')).toBeVisible()
   // 「加子元素」只在 S2（选中了某个元素）才渲染

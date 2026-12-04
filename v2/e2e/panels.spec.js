@@ -91,28 +91,30 @@ async function storedPanels(page) {
 }
 
 test.describe('细条上下对半：两个独立面板列表（契约 §4.1 / §8.3-1/5）', () => {
-  test('样例卡：左 1 块 / 右 2 块，序号每表独立，每行都有 ×，列表在下半区', async ({ page }) => {
+  test('样例卡：左 1 块 / 右 3 块，序号每表独立，每行都有 ×，列表在下半区', async ({ page }) => {
     await openEditor(page, sampleCardAsset())
 
     await expect(page.locator(`${list('left')}`), '左面板列表').toBeVisible()
     await expect(page.locator(`${list('right')}`), '右面板列表').toBeVisible()
     expect(await panelIds(page, 'left')).toEqual(['panel-1'])
-    expect(await panelIds(page, 'right')).toEqual(['panel-2', 'panel-3'])
+    expect(await panelIds(page, 'right')).toEqual(['panel-2', 'panel-4', 'panel-3'])
     expect(await panelIndexes(page, 'left'), '序号每表各自 1..n').toEqual(['1'])
-    expect(await panelIndexes(page, 'right')).toEqual(['1', '2'])
+    expect(await panelIndexes(page, 'right')).toEqual(['1', '2', '3'])
 
     await expect(page.locator(countOf('left'))).toContainText('1')
-    await expect(page.locator(countOf('right'))).toContainText('2')
-    await expect(page.locator(countOf('total'))).toContainText('3')
+    await expect(page.locator(countOf('right'))).toContainText('3')
+    await expect(page.locator(countOf('total'))).toContainText('4')
 
     // 每一行都有 ×，不只是所选行
-    await expect(page.locator('[data-panel-remove]'), '三块面板 ⇒ 三颗 ×').toHaveCount(3)
-    for (const id of ['panel-1', 'panel-2', 'panel-3']) {
+    await expect(page.locator('[data-panel-remove]'), '四块面板 ⇒ 四颗 ×').toHaveCount(4)
+    for (const id of ['panel-1', 'panel-2', 'panel-4', 'panel-3']) {
       await expect(page.locator(`${panelRow(id)} [data-panel-remove]`), `${id} 行要有 ×`).toHaveCount(1)
     }
     // 面板行 = 序号 + 名字，名字里不带序号
-    await expect(page.locator(panelRow('panel-1'))).toContainText('世界')
+    await expect(page.locator(panelRow('panel-1'))).toContainText('地图')
     await expect(page.locator(panelRow('panel-2'))).toContainText('时间')
+    await expect(page.locator(panelRow('panel-4'))).toContainText('玩家')
+    await expect(page.locator(panelRow('panel-3'))).toContainText('场景中的角色')
 
     // 下半区在节点列表下方（细条上下对半）
     const geometry = await page.evaluate(`(() => {
@@ -192,7 +194,7 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     await page.locator(panelRow('panel-1')).click()
 
     await expect(page.locator(form)).toBeVisible()
-    await expect(page.locator(nameInput)).toHaveValue('世界')
+    await expect(page.locator(nameInput)).toHaveValue('地图')
     await expect(page.locator(showNames), 'showNames=false').not.toBeChecked()
 
     // 表单里没有左右 / 增删 / 改名控件（归属由列表决定）
@@ -211,15 +213,15 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
 
     // 预览就是 §3 渲染器：卡编辑器用 initialTreeOf（样例卡初值）
     await expect(page.locator(preview)).toBeVisible()
-    for (const text of ['晨风镇', '雨', '炉火噼啪']) {
+    for (const text of ['晨风镇', '醉猫旅店', '旅店前台', '可爱猫娘明石经营的旅店']) {
       await expect(page.locator(preview), `预览要显示初始值「${text}」`).toContainText(text)
     }
     await expect(page.locator(preview), '数组不显示序号').not.toContainText('#1')
 
     await page.locator(panelRow('panel-3')).click()
-    await expect(page.locator(nameInput)).toHaveValue('主要角色')
+    await expect(page.locator(nameInput)).toHaveValue('场景中的角色')
     await expect(page.locator(showNames), 'showNames=true').toBeChecked()
-    for (const text of ['萨伦', '女', '26', '受伤']) {
+    for (const text of ['明石', '女', '25']) {
       await expect(page.locator(preview), `预览要显示「${text}」`).toContainText(text)
     }
     await expect(page.locator(preview)).not.toContainText('#1')
@@ -336,10 +338,13 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
 
     await page.locator(panelRow('panel-1')).click()
     await expect(page.locator('[data-col="left"] [data-eyes]'), '面板模式没有读写眼睛').toHaveCount(0)
-    expect(await includeState(page, '1.1'), 'items 里的容器 E').toBe('E')
-    expect(await includeState(page, '1.1.1'), '容器后代 C').toBe('C')
-    expect(await includeState(page, '1.1.0'), '容器覆盖到键行 ⇒ C').toBe('C')
-    expect(await includeState(page, '1.2'), 'items 里的标量 E').toBe('E')
+    expect(await includeState(page, '1.1.2.2.0'), 'items 里的场景键 E').toBe('E')
+    expect(await includeState(page, '1.1.2.1'), 'items 里的地点描述 E').toBe('E')
+    expect(await includeState(page, '1.1.2'), '祖先容器 N（键链 C 不算容器选中）').toBe('N')
+    expect(await includeState(page, '1.1.2.2'), '场景容器 N').toBe('N')
+    expect(await includeState(page, '1.1'), '区域容器 N').toBe('N')
+    expect(await includeState(page, '1.1.0'), '祖先键链 C').toBe('C')
+    expect(await includeState(page, '1.1.2.0'), '祖先键链 C').toBe('C')
     expect(await includeState(page, '0'), '无关元素 N').toBe('N')
     expect(await includeState(page, '2.1')).toBe('N')
 
@@ -406,27 +411,34 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     expect(items).toEqual(expect.arrayContaining(['1.1.1.2.1', '1.1.1.2.0']))
   })
 
-  test('只勾字典键（1.1.1.0 / +1.1.1.2.0）⇒ 预览显示地点 / 场景名，不是「无」；保存刷新后还在', async ({
+  test('只勾字典键（1.1.0 / 1.1.2.0 / 1.1.2.2.0）⇒ 预览显示区域 / 地点 / 场景名，不是「无」；保存刷新后还在', async ({
     page,
   }) => {
     await openEditor(page, sampleCardAsset())
     await page.locator(panelRow('panel-1')).click()
     const previewBox = page.locator(preview)
 
-    // 样例「世界」面板原本勾着 1.1 / 1.2 / 1.3：先全部取消，才叫「只勾键」
-    for (const code of ['1.1', '1.2', '1.3']) {
+    // 样例「地图」面板原本勾着场景键与地点描述：先全部取消，才叫「只勾键」
+    for (const code of ['1.1.2.2.0', '1.1.2.1']) {
       expect(await includeState(page, code), `前提：${code} 原本是 E`).toBe('E')
       await page.locator(include(code)).click()
       expect(await includeState(page, code), `${code} 取消后回 N`).toBe('N')
     }
 
-    await page.locator(include('1.1.1.0')).click()
-    expect(await includeState(page, '1.1.1.0'), '键 N ⇒ E').toBe('E')
-    await expect(previewBox.locator('.empty-node'), '只勾地点名不许显示「无」').toHaveCount(0)
+    await page.locator(include('1.1.0')).click()
+    expect(await includeState(page, '1.1.0'), '区域键 N ⇒ E').toBe('E')
+    await expect(previewBox.locator('.empty-node'), '只勾区域名不许显示「无」').toHaveCount(0)
     await expect(previewBox.locator('.panel-empty'), '也不许是「未选择显示内容」').toHaveCount(0)
-    await expect(previewBox.locator('.group'), '区域 → 地点至少要形成分组').not.toHaveCount(0)
+    await expect(previewBox.locator('.group'), '区域至少要形成分组').not.toHaveCount(0)
+    const regionText = await previewBox.innerText()
+    for (const text of ['晨风镇', '北部森林', '谜之地牢']) {
+      expect(regionText, `区域名「${text}」要出现在预览里`).toContain(text)
+    }
+
+    await page.locator(include('1.1.2.0')).click()
+    expect(await includeState(page, '1.1.2.0'), '地点键 N ⇒ E').toBe('E')
     const placeText = await previewBox.innerText()
-    for (const text of ['晨风镇', '镇郊', '萨伦铁匠铺', '醉猫旅店', '雾林']) {
+    for (const text of ['醉猫旅店', '冒险者协会', '教堂', '辉夜家的豪宅', '地牢一层']) {
       expect(placeText, `地点名「${text}」要出现在预览里`).toContain(text)
     }
     expect(
@@ -435,44 +447,46 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     ).toContain('醉猫旅店')
     await expect(previewBox.locator('[data-panel-field]'), '键值不单独成一行').toHaveCount(0)
 
-    await page.locator(include('1.1.1.2.0')).click()
-    expect(await includeState(page, '1.1.1.2.0'), '场景键 N ⇒ E').toBe('E')
+    await page.locator(include('1.1.2.2.0')).click()
+    expect(await includeState(page, '1.1.2.2.0'), '场景键 N ⇒ E').toBe('E')
     const sceneText = await previewBox.innerText()
-    for (const text of ['旅店大堂', '二楼客房', '铺面', '林间空地']) {
+    for (const text of ['旅店前台', '醉猫酒馆', '二楼客房', '任务前台', '礼拜厅']) {
       expect(sceneText, `场景名「${text}」要出现在预览里`).toContain(text)
     }
     await expect(previewBox.locator('.empty-node')).toHaveCount(0)
     await expect(previewBox.locator('[data-panel-field]')).toHaveCount(0)
 
-    // showNames=false（样例原值）只显示键值；打开后键名（地点 / 场景）才出现
+    // showNames=false（样例原值）只显示键值；打开后键名（区域 / 地点 / 场景）才出现
     await expect(previewBox.locator('.key-name'), '样例面板 showNames=false').toHaveCount(0)
     await page.locator(showNames).check()
     await expect(previewBox.locator('.key-name').first()).toBeVisible()
     const namesShown = (await previewBox.locator('.key-name').allTextContents()).join(' | ')
+    expect(namesShown).toContain('区域')
     expect(namesShown).toContain('地点')
     expect(namesShown).toContain('场景')
-    for (const text of ['醉猫旅店', '旅店大堂']) {
+    for (const text of ['醉猫旅店', '旅店前台']) {
       expect(await previewBox.innerText(), `showNames=true 时键值「${text}」照旧`).toContain(text)
     }
     await page.locator(showNames).uncheck()
     await expect(previewBox.locator('.key-name'), 'showNames=false 只留键值').toHaveCount(0)
-    for (const text of ['醉猫旅店', '旅店大堂']) {
+    for (const text of ['醉猫旅店', '旅店前台']) {
       expect(await previewBox.innerText(), `showNames=false 时键值「${text}」仍在`).toContain(text)
     }
 
     await saveCard(page)
     const stored = (await readStorage(page, KEYS.cards)).find((card) => card.id === 'c-sample')
-    expect(stored.panels.left[0].items, '只落显式勾选的键').toEqual(['1.1.1.0', '1.1.1.2.0'])
+    expect(stored.panels.left[0].items, '只落显式勾选的键').toEqual(['1.1.0', '1.1.2.0', '1.1.2.2.0'])
     expect(stored.panels.left[0].showNames, '关掉勾选框后保存 = false').toBe(false)
 
     await page.reload()
     await expect(page.locator('[data-page="editor"]')).toBeVisible()
     await page.locator(panelRow('panel-1')).click()
-    expect(await includeState(page, '1.1.1.0'), '刷新后地点键仍是 E').toBe('E')
-    expect(await includeState(page, '1.1.1.2.0'), '刷新后场景键仍是 E').toBe('E')
+    expect(await includeState(page, '1.1.0'), '刷新后区域键仍是 E').toBe('E')
+    expect(await includeState(page, '1.1.2.0'), '刷新后地点键仍是 E').toBe('E')
+    expect(await includeState(page, '1.1.2.2.0'), '刷新后场景键仍是 E').toBe('E')
     await expect(previewBox.locator('.empty-node')).toHaveCount(0)
     const reloaded = await previewBox.innerText()
-    for (const text of ['醉猫旅店', '旅店大堂', '铺面', '林间空地']) {
+    for (const text of ['醉猫旅店', '旅店前台', '任务前台', '礼拜厅']) {
       expect(reloaded, `刷新后「${text}」仍在预览里`).toContain(text)
     }
     await expect(previewBox.locator('[data-panel-field]'), '刷新后键值仍不单独成行').toHaveCount(0)

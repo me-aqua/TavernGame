@@ -37,7 +37,7 @@ const NODE_MARKER = '<节点提示词>'
 const loadPrompt = () => loadModule('core/prompt.ts', () => import('../src/core/prompt.ts'))
 const loadState = () => loadModule('core/statetree.ts', () => import('../src/core/statetree.ts'))
 
-/** 示例卡（晨风镇）：check 可写 1.1 / 1.2 / 1.3 / 2.1–2.4，output 可写为空，time 只写 0 */
+/** 示例卡（晨风镇）：check 可写 1 / 1.1，node-1 可写 2 / 3 / 4.x / 5，output 可写为空，time 只写 0 */
 function sampleCard() {
   return JSON.parse(readFileSync(SAMPLE, 'utf8'))
 }
@@ -271,10 +271,10 @@ function expectWritableLines(prompt, specs) {
 }
 
 describe('可写状态块：非 output 节点都有，位置在状态树之后', () => {
-  it('示例卡 time / check 各一个 <可写状态>；output 节点一个都没有', async () => {
+  it('示例卡 time / check / node-1 各一个 <可写状态>；output 节点一个都没有', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
-    const expected = { time: 1, check: 1, output: 0 }
+    const expected = { time: 1, check: 1, 'node-1': 1, output: 0 }
     for (const [id, count] of Object.entries(expected)) {
       const prompt = await promptOf({ card, save, node: nodeOf(card, id) })
       const hits = prompt.split(MARKER).length - 1
@@ -287,14 +287,14 @@ describe('可写状态块：非 output 节点都有，位置在状态树之后',
     const save = await sampleSave(card)
     const node = {
       ...nodeOf(card, 'check'),
-      reads: ['prompt-world', '1.1'],
-      writable: ['1.2'],
+      reads: ['prompt-style', '1.1'],
+      writable: ['1.1.1'],
       readsUpstream: [],
       historyTurns: 1,
       prompt: 'NODE_CHECK',
     }
     const prompt = await promptOf({ card, save, node })
-    const order = ['<公共提示词·世界观>', STATE_MARKER, MARKER, HISTORY_MARKER, NODE_MARKER]
+    const order = ['<公共提示词·叙事风格>', STATE_MARKER, MARKER, HISTORY_MARKER, NODE_MARKER]
     for (let index = 1; index < order.length; index += 1) {
       const before = prompt.indexOf(order[index - 1])
       const after = prompt.indexOf(order[index])
@@ -306,37 +306,38 @@ describe('可写状态块：非 output 节点都有，位置在状态树之后',
 })
 
 describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），未列出的只读', () => {
-  /** 样例卡 check 的 11 条值路径（字典 / 数组各占容器一条，引用一条） */
-  const CHECK_SPECS = [
+  /** 样例卡 node-1 的 14 条值路径（数组 / 字典各占容器一条，三个引用各一条，4.6 / 4.7 是派生） */
+  const NODE1_SPECS = [
     {
-      path: '1.1',
-      name: '区域',
-      type: 'dictionary',
-      fields: [
-        { name: '区域名' },
-        { name: '地点' },
-        { name: '地点名' },
-        { name: '描述' },
-        { name: '场景' },
-        { name: '场景名' },
-      ],
-    },
-    { path: '1.2', name: '天气', type: 'enum', values: ['晴', '阴', '雨', '雪', '雾'] },
-    { path: '1.3', name: '氛围', type: 'text' },
-    {
-      path: '1.4',
-      name: '状态',
+      path: '2',
+      name: '合法状态列表',
       type: 'array',
-      fields: [
-        { name: '名称', type: 'text' },
-        { name: '描述', type: 'text' },
-      ],
+      fields: [{ name: '状态名称' }],
     },
-    { path: '2.1', name: '名字', type: 'text' },
-    { path: '2.2', name: '体力', type: 'integer', min: 0, max: 100, stepMin: 1, stepMax: 10 },
-    { path: '2.3', name: '状态', type: 'enum', values: ['正常', '受伤', '疲惫', '中毒'] },
     {
-      path: '2.4',
+      path: '3',
+      name: '合法心情列表',
+      type: 'array',
+      fields: [{ name: '心情名称' }],
+    },
+    { path: '4.0', name: '玩家', type: 'text' },
+    { path: '4.1', name: '性别', type: 'enum', values: ['男', '女'] },
+    // 卡上的 4.2 没写 stepMin / stepMax ⇒ 产品默认 0..1e9（判据按实际约束文本来）
+    {
+      path: '4.2',
+      name: '体力',
+      type: 'integer',
+      min: 0,
+      max: 100,
+      stepMin: 0,
+      stepMax: 1_000_000_000,
+    },
+    { path: '4.3.0', name: '装备', type: 'text' },
+    { path: '4.3.1', name: '衣服', type: 'text' },
+    { path: '4.3.2', name: '武器', type: 'text' },
+    { path: '4.3.3', name: '配饰', type: 'text' },
+    {
+      path: '4.4',
       name: '背包',
       type: 'array',
       fields: [
@@ -345,24 +346,27 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
       ],
     },
     {
-      path: '2.6',
-      name: '当前状态',
-      type: 'array',
-      fields: [
-        { name: '来源', type: 'ref' },
-        { name: '严重程度', type: 'enum' },
-      ],
-    },
-    {
-      path: '2.7',
-      name: '当前场景',
+      path: '4.5',
+      name: '玩家当前场景',
       type: 'ref',
-      source: '1.1.1.2',
+      source: '1.1.2.2',
       nested: true,
       scopeLength: 2,
     },
     {
-      path: '3',
+      path: '4.6',
+      name: '玩家当前状态',
+      type: 'ref',
+      source: '2',
+    },
+    {
+      path: '4.7',
+      name: '玩家当前心情',
+      type: 'ref',
+      source: '3',
+    },
+    {
+      path: '5',
       name: '主要角色',
       type: 'dictionary',
       fields: [
@@ -370,17 +374,36 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
         { name: '性别' },
         { name: '年龄' },
         { name: '简介' },
+        { name: '装备' },
         { name: '当前场景' },
-        { name: '角色状态' },
+        { name: '当前状态' },
+        { name: '当前心情' },
+        { name: '好感' },
       ],
     },
   ]
 
-  it('示例卡 check：11 条值路径（1.1 / 3 是字典、2.7 是嵌套引用；含 1.4 / 2.4 / 2.6），且不含时间 0', async () => {
+  /** 单个字典：`writable: ['1.1']` 只出一行 */
+  const REGION_SPEC = {
+    path: '1.1',
+    name: '区域',
+    type: 'dictionary',
+    fields: [
+      { name: '区域名' },
+      { name: '天气氛围' },
+      { name: '地点' },
+      { name: '地点名' },
+      { name: '描述' },
+      { name: '场景' },
+      { name: '场景名' },
+    ],
+  }
+
+  it('示例卡 node-1：14 条值路径（2 / 3 数组、4.5 嵌套引用、4.6 / 4.7 派生、5 字典），且不含时间 0', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
-    const prompt = await promptOf({ card, save, node: nodeOf(card, 'check') })
-    expectWritableLines(prompt, CHECK_SPECS)
+    const prompt = await promptOf({ card, save, node: nodeOf(card, 'node-1') })
+    expectWritableLines(prompt, NODE1_SPECS)
 
     // 容器写覆盖整张字典：`writable: ['1.1']` ⇒ 只有 1.1 这一行（键列 1.1.0 是它里面的字段，不单独列）
     const ownOnly = await promptOf({
@@ -388,31 +411,31 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
       save,
       node: { ...nodeOf(card, 'check'), reads: [], writable: ['1.1'] },
     })
-    expectWritableLines(ownOnly, [CHECK_SPECS[0]])
+    expectWritableLines(ownOnly, [REGION_SPEC])
     expect(
       parsedLines(ownOnly).map((item) => item.path),
-      '容器写不把模板字段（1.1.0 / 1.1.1）单独列成行',
+      '容器写不把模板字段（1.1.0 / 1.1.2）单独列成行',
     ).toEqual(['1.1'])
 
     const paths = parsedLines(prompt).map((item) => item.path)
-    expect(paths, 'check 的 writable 里没有时间').not.toContain('0')
-    expect(writableSection(prompt), 'check 的 writable 里没有时间，不许提 advance_time').not.toContain(
+    expect(paths, 'node-1 的 writable 里没有时间').not.toContain('0')
+    expect(writableSection(prompt), 'node-1 的 writable 里没有时间，不许提 advance_time').not.toContain(
       'advance_time',
     )
   })
 
-  it('示例卡 check：11 条路径每一行都写明值形态；2.2「体力」行明确是 JSON 整数', async () => {
+  it('示例卡 node-1：14 条路径每一行都写明值形态；4.2「体力」行明确是 JSON 整数', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
-    const prompt = await promptOf({ card, save, node: nodeOf(card, 'check') })
+    const prompt = await promptOf({ card, save, node: nodeOf(card, 'node-1') })
     const lines = parsedLines(prompt)
 
     expect(
       lines.map((line) => line.path),
-      '示例卡 check 的可写路径清单',
-    ).toHaveLength(11)
+      '示例卡 node-1 的可写路径清单',
+    ).toHaveLength(14)
     for (const line of lines) {
-      const spec = CHECK_SPECS.find((item) => item.path === line.path)
+      const spec = NODE1_SPECS.find((item) => item.path === line.path)
       expect(spec, `${line.path} 不在期望清单里`).toBeDefined()
       if (spec.type === 'ref') {
         // 引用行写的是「一个目标」（id / `{ scope, id }`），不是 JSON 标量
@@ -422,11 +445,11 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
       expect(line.constraint, `${line.path} 这一行没写合法值形态`).toMatch(/JSON 字符串|JSON 整数|JSON 数组/)
     }
 
-    const stamina = lines.find((line) => line.path === '2.2')
-    expect(stamina, '示例卡 check 应当有 2.2「体力」这一行').toBeDefined()
+    const stamina = lines.find((line) => line.path === '4.2')
+    expect(stamina, '示例卡 node-1 应当有 4.2「体力」这一行').toBeDefined()
     expect(stamina.name).toBe('体力')
-    expect(stamina.constraint, '2.2「体力」的范围与步幅').toContain('整数 0..100，步幅 1..10')
-    expectIntegerValueShape(stamina.constraint, '2.2「体力」行')
+    expect(stamina.constraint, '4.2「体力」的范围与步幅').toContain('整数 0..100，步幅 0..1000000000')
+    expectIntegerValueShape(stamina.constraint, '4.2「体力」行')
   })
 
   it('示例卡 output（type=output，writable 空）：整段不出现，连「无可写状态」都不留', async () => {
@@ -472,12 +495,17 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
     const save = await sampleSave(card)
     const node = {
       ...nodeOf(card, 'check'),
-      reads: ['0', '1.2'],
-      writable: ['1.2'],
+      reads: ['0', '4.1'],
+      writable: ['4.1'],
     }
     const prompt = await promptOf({ card, save, node })
     expectWritableLines(prompt, [
-      { path: '1.2', name: '天气', type: 'enum', values: ['晴', '阴', '雨', '雪', '雾'] },
+      {
+        path: '4.1',
+        name: '性别',
+        type: 'enum',
+        values: ['男', '女'],
+      },
     ])
     const stateSection = prompt.split('\n\n').find((block) => block.startsWith(STATE_MARKER))
     expect(stateSection, '读了时间，状态块里应当有时间那一行').toContain('- 0「时间」：')
@@ -493,9 +521,9 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
     const save = await sampleSave(card)
     const node = { ...nodeOf(card, 'check'), reads: [], writable: ['1'] }
     const prompt = await promptOf({ card, save, node })
-    expectWritableLines(prompt, [{ path: '1.0', name: '世界', type: 'text' }])
+    expectWritableLines(prompt, [{ path: '1.0', name: '世界地理', type: 'text' }])
     const paths = parsedLines(prompt).map((item) => item.path)
-    for (const child of ['1.1.0', '1.1.1', '1.2', '1.3']) {
+    for (const child of ['1.1.0', '1.1.1', '1.1.2']) {
       expect(paths, `1 是标量 ⇒ 孩子 ${child} 不在权限里`).not.toContain(child)
     }
   })
@@ -519,16 +547,16 @@ describe('可写状态块：路径来自 node.writable（refPathsOf 覆盖），
     // 键元素是字典的 `x.0`：写的是**一列键值**（按当前条数），不是单个文本、也不是整表
     expectWritableLines(prompt, [{ path: '1.1.0', name: '区域名', type: 'column', inner: '文本' }])
     const paths = parsedLines(prompt).map((item) => item.path)
-    expect(paths, '键列引用不许把条目字段带进来').not.toContain('1.1.1')
+    expect(paths, '键列引用不许把条目字段带进来').not.toContain('1.1.2')
     expect(paths, '键列引用不许把整个容器带进来').not.toContain('1.1')
   })
 })
 
 describe('可写状态块：行序按 code 数字序（与 writable 的点击顺序无关）', () => {
-  it('writable 故意点成 3 / 2.2 / 2.0 / 2.1 ⇒ 行序 2.0 / 2.1 / 2.2 / 3，卡与节点一个字不动', async () => {
+  it('writable 故意点成 5 / 4.2 / 4.0 / 4.1 ⇒ 行序 4.0 / 4.1 / 4.2 / 5，卡与节点一个字不动', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
-    const clicked = ['3', '2.2', '2.0', '2.1']
+    const clicked = ['5', '4.2', '4.0', '4.1']
     const node = { ...nodeOf(card, 'check'), reads: [], writable: [...clicked] }
     const cardBefore = JSON.parse(JSON.stringify(card))
     const nodeBefore = JSON.parse(JSON.stringify(node))
@@ -538,16 +566,16 @@ describe('可写状态块：行序按 code 数字序（与 writable 的点击顺
     expect(
       parsedLines(prompt).map((item) => item.path),
       '可写状态行必须按 code 数字序，不按 writable 的点击顺序',
-    ).toEqual(['2.0', '2.1', '2.2', '3'])
+    ).toEqual(['4.0', '4.1', '4.2', '5'])
     // 行内容跟着路径走：顺序变了，名字 / 约束不许串行
-    expect(parsedLines(prompt).map((item) => item.name)).toEqual(['玩家', '名字', '体力', '主要角色'])
+    expect(parsedLines(prompt).map((item) => item.name)).toEqual(['玩家', '性别', '体力', '主要角色'])
     expect(
       parsedLines(prompt).map((item) => item.constraint),
-      '行内容与顺序一起搬：2.0 仍是文本、2.2 仍是整数 0..100、3 仍是字典',
+      '行内容与顺序一起搬：4.0 仍是文本、4.1 仍是下拉、4.2 仍是整数 0..100、5 仍是字典',
     ).toEqual([
       expect.stringContaining('JSON 字符串'),
       expect.stringContaining('JSON 字符串'),
-      expect.stringContaining('整数 0..100，步幅 1..10'),
+      expect.stringContaining('整数 0..100，步幅 0..1000000000'),
       expect.stringMatching(/^字典/),
     ])
 
@@ -557,20 +585,20 @@ describe('可写状态块：行序按 code 数字序（与 writable 的点击顺
     expect(card, '卡对象不许被提示词拼装改写').toEqual(cardBefore)
   })
 
-  it('数组字段引用 + 派生写权限也按数字序：1.4 / 2.4.1 / 3（3 已覆盖 3.5.1，不再派生）', async () => {
+  it('数组字段引用 + 派生写权限也按数字序：2 / 4.4.1 / 4.6 / 5（5 已覆盖 5.6，不再派生）', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
-    // 1.4 是数组容器：写它会派生 2.6.1（同源字段引用）；2.4.1 是数组字段列；
-    // 3 已经显式可写 ⇒ 它里面的 3.5.1 不再单独派生（同一棵容器只出一行）。
-    const node = { ...nodeOf(card, 'check'), reads: [], writable: ['3', '1.4', '2.4.1'] }
+    // 2 是合法状态数组：写它会派生 4.6（同源单值引用）；4.4.1 是数组字段列；
+    // 5 已经显式可写 ⇒ 它里面的 5.6 不再单独派生（同一棵容器只出一行）。
+    const node = { ...nodeOf(card, 'check'), reads: [], writable: ['5', '2', '4.4.1'] }
     const cardBefore = JSON.parse(JSON.stringify(card))
 
     const prompt = await promptOf({ card, save, node })
     const paths = parsedLines(prompt).map((item) => item.path)
 
-    expect(paths, '容器行 / 字段列行 / 派生行都按 code 数字段升序').toEqual(['1.4', '2.4.1', '2.6.1', '3'])
-    const field = parsedLines(prompt).find((item) => item.path === '2.4.1')
-    expect(field, '2.4.1 是数组字段列').toBeDefined()
+    expect(paths, '容器行 / 字段列行 / 派生行都按 code 数字段升序').toEqual(['2', '4.4.1', '4.6', '5'])
+    const field = parsedLines(prompt).find((item) => item.path === '4.4.1')
+    expect(field, '4.4.1 是数组字段列').toBeDefined()
     expect(field.constraint, '字段列行内容不能因为排序换掉').toMatch(/^字段/)
     expect(card, '卡对象不许被提示词拼装改写').toEqual(cardBefore)
   })
@@ -598,19 +626,27 @@ describe('可写状态块：行序按 code 数字序（与 writable 的点击顺
 })
 
 describe('可写状态块：与 reads 无关，writable 空 / 满各有各的形态', () => {
-  it('reads 为空、节点提示词为空，只写 0 与 2.2 ⇒ 块里恰好两行（时间 + 整数）', async () => {
+  it('reads 为空、节点提示词为空，只写 0 与 4.2 ⇒ 块里恰好两行（时间 + 整数）', async () => {
     const card = sampleCard()
     const save = await sampleSave(card)
     const node = {
       ...nodeOf(card, 'check'),
       reads: [],
-      writable: ['0', '2.2'],
+      writable: ['0', '4.2'],
       prompt: '',
     }
     const prompt = await promptOf({ card, save, node })
     expectWritableLines(prompt, [
       { path: '0', name: '时间', type: 'time' },
-      { path: '2.2', name: '体力', type: 'integer', min: 0, max: 100, stepMin: 1, stepMax: 10 },
+      {
+        path: '4.2',
+        name: '体力',
+        type: 'integer',
+        min: 0,
+        max: 100,
+        stepMin: 0,
+        stepMax: 1_000_000_000,
+      },
     ])
     expect(prompt, '没读状态，就不该有状态块').not.toContain(STATE_MARKER)
     expect(prompt, '节点提示词为空，可写状态块照样生成').toContain(MARKER)

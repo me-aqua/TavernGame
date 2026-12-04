@@ -16,64 +16,29 @@
  * ⚠️ 这是唯一用 `boot(page, { sample: true })` 的用例（它不写标记 = 模拟真·首次打开）。
  *    其它所有用例靠 `boot()` 的默认标记躲开这张卡。
  */
-import { URL } from 'node:url'
+import { URL, fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { APP_PATH, boot, KEYS, readStorage, route } from './support/app.js'
 
 /**
- * 内置样例的事实（来自 `v2/src/data/sample-card.json`；文案与结构都在这儿对一遍）。
+ * 内置样例的事实（来自 `v2/src/data/sample-card.json`；e2e 只钉「种进玩家盘里的就是这份资产」，
+ * 逐条树形归 `v2/tests/sample-card-v5.test.js` 等单元判据）。
  *
- * 阶段 5 · 全量契约 §4.3 / §4.4（`.team/leader/2026-11-29/阶段5-字典-全量契约草案.md`）：
  * ```text
- * 1 世界          1.1 区域（字典：1.1.0 区域名 / 1.1.1 地点字典 → 1.1.1.2 场景字典）
- *                 1.4 状态（数组：1.4.1 名称 / 1.4.2 描述；items 微醺 / 潮湿 / 受伤）
- * 2 玩家          2.3 状态（下拉，名字与 1.4 相同、代码不同）/ 2.4 背包（物品 / 数量）/
- *                 2.6 当前状态（2.6.1 来源 → 1.4，投影名称 + 描述；2.6.2 严重程度 轻/中/重）/
- *                 2.7 当前场景（ref → 1.1.1.2，值 `{ scope: [区域 id, 地点 id], id: 场景 id }`）
- * 3 主要角色      字典：3.0 角色名 / 3.1 性别 / 3.2 年龄 / 3.3 简介 /
- *                 3.4 当前场景（ref → 1.1.1.2）/ 3.5 角色状态（数组里放单引用 3.5.1）
+ * 0 时间 / 1 世界地理（区域 → 地点 → 场景三层字典）/ 2 合法状态列表 / 3 合法心情列表 /
+ * 4 玩家（4.5 玩家当前场景 ref）/ 5 主要角色（5.5 当前场景 ref）
+ * chain: time / check / node-1 / output；panels: 左「地图」，右「时间 / 玩家 / 场景中的角色」
  * ```
- * 阶段 4 补充契约 §3 的删除项（`2.4.3 可手持` / `2.5 主手`）在阶段 5 仍然成立。
  */
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ASSET = JSON.parse(readFileSync(join(HERE, '..', 'src', 'data', 'sample-card.json'), 'utf8'))
+
 const SAMPLE = {
-  name: '晨风镇',
-  stateCodes: [
-    '0',
-    '1',
-    '1.1',
-    '1.1.0',
-    '1.1.1',
-    '1.1.1.0',
-    '1.1.1.1',
-    '1.1.1.2',
-    '1.1.1.2.0',
-    '1.1.1.2.1',
-    '1.2',
-    '1.3',
-    '1.4',
-    '1.4.1',
-    '1.4.2',
-    '2',
-    '2.1',
-    '2.2',
-    '2.3',
-    '2.4',
-    '2.4.1',
-    '2.4.2',
-    '2.6',
-    '2.6.1',
-    '2.6.2',
-    '2.7',
-    '3',
-    '3.0',
-    '3.1',
-    '3.2',
-    '3.3',
-    '3.4',
-    '3.5',
-    '3.5.1',
-  ],
-  nodeIds: ['time', 'check', 'output'],
+  name: ASSET.name,
+  stateCodes: ASSET.state.map((element) => element.code),
+  nodeIds: ASSET.chain.map((node) => node.id),
 }
 
 /** 种下去的 id 是运行时不透明 id（`c-<uuid>`，与首页新建卡同一套生成器） */
@@ -112,10 +77,13 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
   expect(cards[0].id, '不许沿用资产 id').not.toBe('card-morningwind')
   await expect(page.locator('[data-card-id]')).toHaveAttribute('data-card-id', CARD_ID)
   expect(cards[0].name).toBe(SAMPLE.name)
+  // 种进玩家盘里的就是**这份资产**（只换 id）：资产内容一改，这条立刻翻红
+  expect({ ...cards[0], id: ASSET.id }).toEqual(ASSET)
   expect(cards[0].state.map((element) => element.code)).toEqual(SAMPLE.stateCodes)
   expect(cards[0].chain.map((node) => node.id)).toEqual(SAMPLE.nodeIds)
-  expect(cards[0].chain.map((node) => node.type)).toEqual(['time', 'normal', 'output'])
-  // v5 §7.1 的树：时间 / 世界 / 玩家；1.1 是「区域」（enum + 自身值），1.1.1 是它下面的「地点」
+  expect(cards[0].chain.map((node) => node.type)).toEqual(['time', 'normal', 'normal', 'output'])
+
+  // 新样例的关键形状（逐条树形归 v2/tests/sample-card-v5.test.js）
   const stateOf = (code) => cards[0].state.find((element) => element.code === code)
   expect(stateOf('0')).toMatchObject({
     type: 'time',
@@ -123,122 +91,31 @@ test('首次打开就有「晨风镇」：结构完整、卡里没有 presetId',
     holidays: { international: false, china: false, traditional: false },
     initial: { year: 1024, month: 9, day: 17, hour: 18, minute: 30 },
   })
-  // 2.2：世界 / 玩家是「text + 空自身值 + 子节点」，根 initial 是整棵子树的扁平表
-  expect(stateOf('1'), '世界是 text + 空自身值 + 子节点').toMatchObject({ type: 'text' })
-  expect(stateOf('2'), '玩家是 text + 空自身值 + 子节点').toMatchObject({ type: 'text' })
-  expect(stateOf('1').initial['1.0']).toBe('')
-  expect(stateOf('2').initial['2.0']).toBe('')
-  // 阶段 5：`1.1 区域` 是字典（不是下拉），键元素 `1.1.0`；`1.1.1 地点` 也是字典，`1.1.1.2 场景` 再嵌一层
-  expect(stateOf('1.1'), '1.1 是字典').toMatchObject({ type: 'dictionary', name: '区域' })
-  expect(stateOf('1.1')).not.toHaveProperty('initial')
-  expect(stateOf('1.1.0'), '字典的键元素').toMatchObject({ type: 'text', name: '区域名' })
-  expect(stateOf('1.1.1'), '1.1.1 是地点字典').toMatchObject({ type: 'dictionary', name: '地点' })
-  expect(stateOf('1.1.1.0')).toMatchObject({ type: 'text', name: '地点名' })
-  expect(stateOf('1.1.1.1')).toMatchObject({ type: 'text', name: '描述' })
-  expect(stateOf('1.1.1.2'), '1.1.1.2 是场景字典').toMatchObject({ type: 'dictionary', name: '场景' })
-  expect(stateOf('1.1.1.2.0')).toMatchObject({ type: 'text', name: '场景名' })
-  expect(stateOf('1.1.1.2.1')).toMatchObject({ type: 'text', name: '描述' })
-  const regions = stateOf('1').initial['1.1']
-  expect(
-    regions.map((entry) => entry['1.1.0']),
-    '1.1 两条区域',
-  ).toEqual(['晨风镇', '镇郊'])
-  for (const entry of regions) {
-    expect(entry.id, '每条都带隐藏 id').toMatch(/^id_\d+$/)
-    expect(Array.isArray(entry['1.1.1']), '每个区域自己的地点字典').toBe(true)
-  }
-  expect(stateOf('2.3')).toMatchObject({ type: 'enum', values: ['正常', '受伤', '疲惫', '中毒'] })
-  expect(stateOf('2').initial['2.3']).toBe('正常')
-  // §3：1.4 原「增益定义」改名「状态」；2.3 与 1.4 **同名不同码**
-  expect(stateOf('1.4'), '1.4 改名「状态」').toMatchObject({ type: 'array', name: '状态' })
-  expect(stateOf('2.3').name, '2.3 与 1.4 同名「状态」').toBe(stateOf('1.4').name)
-  expect(stateOf('1.4.1')).toMatchObject({ type: 'text', name: '名称' })
-  expect(stateOf('1.4.2')).toMatchObject({ type: 'text', name: '描述' })
-  // §3：1.4 的 items 是 微醺 / 潮湿 / 受伤（多了「受伤」；item 带隐藏 id，描述不在这里钉）
-  const statuses = stateOf('1').initial['1.4']
-  expect(
-    statuses.map((item) => item['1.4.1']),
-    '1.4 状态三条',
-  ).toEqual(['微醺', '潮湿', '受伤'])
-  for (const item of statuses) {
-    expect(item.id, '每条都带隐藏 id').toMatch(/^id_\d+$/)
-    expect(typeof item['1.4.2'], '每条都有描述').toBe('string')
-  }
-  // 阶段 3：2.4 是背包数组（不是文本）；§3 起只剩「物品 / 数量」两个字段
-  expect(stateOf('2.4')).toMatchObject({ type: 'array', name: '背包' })
-  expect(stateOf('2.4')).not.toHaveProperty('initial')
-  expect(stateOf('2.4.1')).toMatchObject({ type: 'text', name: '物品' })
-  expect(stateOf('2.4.2')).toMatchObject({ type: 'integer', name: '数量', min: 0, max: 999 })
-  expect(stateOf('2.4.3'), '§3：删掉 2.4.3 可手持').toBeUndefined()
-  expect(stateOf('2.5'), '§3：删掉 2.5 主手').toBeUndefined()
-  const bag = stateOf('2').initial['2.4']
-  expect(bag.map((item) => item['2.4.1'])).toEqual(['短剑', '斗篷', '银币'])
-  for (const item of bag) {
-    expect(Object.keys(item).sort(), '2.4 的 item 只有 物品 / 数量（+ 隐藏 id）').toEqual([
-      '2.4.1',
-      '2.4.2',
-      'id',
-    ])
-  }
-  // §3：2.6 改名「当前状态」；`2.6.1 来源` 是一个 ref（→ 1.4，投影名称 + 描述；**没有 min / max**）
-  expect(stateOf('2.6')).toMatchObject({ type: 'array', name: '当前状态' })
-  expect(stateOf('2.6.1')).toMatchObject({
+  expect(stateOf('4.5'), '玩家当前场景是嵌套源引用').toMatchObject({
     type: 'ref',
-    name: '来源',
-    refSource: '1.4',
-    refFields: ['1.4.1', '1.4.2'],
+    name: '玩家当前场景',
+    refSource: '1.1.2.2',
+    refFields: ['1.1.2.2.0'],
   })
-  expect(stateOf('2.6.1'), '阶段 5：ref 不再有 min / max').not.toHaveProperty('min')
-  expect(stateOf('2.6.1')).not.toHaveProperty('max')
-  expect(stateOf('2.6.2')).toMatchObject({ type: 'enum', values: ['轻', '中', '重'] })
-  // 阶段 5 §4.3：`2.7 当前场景` 是**嵌套源**的单引用（源 = 场景字典 `1.1.1.2`），值带两层 scope
-  expect(stateOf('2.7')).toMatchObject({
+  expect(stateOf('5'), '主要角色是字典').toMatchObject({ type: 'dictionary', name: '主要角色' })
+  expect(stateOf('5').initial['5'].map((entry) => entry['5.0'])).toEqual(['明石'])
+  expect(stateOf('5.5'), '角色的当前场景与玩家同源').toMatchObject({
     type: 'ref',
-    name: '当前场景',
-    refSource: '1.1.1.2',
-    refFields: ['1.1.1.2.0', '1.1.1.2.1'],
+    refSource: '1.1.2.2',
   })
-  expect(stateOf('2').initial['2.7'], '一个 ref 带出区域 / 地点 / 场景三层名字').toEqual({
-    scope: ['id_1', 'id_1'],
-    id: 'id_2',
+  // 面板：左「地图」，右「时间 / 玩家 / 场景中的角色（只显示与玩家同场景的角色）」
+  expect(cards[0].panels).toEqual(ASSET.panels)
+  expect(cards[0].panels.right.find((panel) => panel.id === 'panel-3').filter, 'panel-3 的取等筛选').toEqual({
+    source: '5',
+    field: '5.5',
+    equals: { kind: 'state', code: '4.5' },
   })
-  // 阶段 5 §4.4：根 `3 主要角色` 是字典（不动已有编号），字段 3.1 … 3.5
-  expect(stateOf('3'), '3 是主要角色字典').toMatchObject({ type: 'dictionary', name: '主要角色' })
-  expect(stateOf('3.0')).toMatchObject({ type: 'text', name: '角色名' })
-  expect(stateOf('3.1')).toMatchObject({ type: 'enum', values: ['男', '女'] })
-  expect(stateOf('3.2')).toMatchObject({ type: 'integer', name: '年龄' })
-  expect(stateOf('3.3')).toMatchObject({ type: 'text', name: '简介' })
-  expect(stateOf('3.4'), '3.4 当前场景 → 场景字典（7.5 契约 §9.2）').toMatchObject({
-    type: 'ref',
-    refSource: '1.1.1.2',
-    refFields: ['1.1.1.2.0', '1.1.1.2.1'],
-  })
-  expect(stateOf('3.5'), '3.5 是数组，item 里放单引用').toMatchObject({ type: 'array' })
-  expect(stateOf('3.5.1')).toMatchObject({ type: 'ref', refSource: '1.4', refFields: ['1.4.1', '1.4.2'] })
-  const roles = stateOf('3').initial['3']
-  expect(
-    roles.map((entry) => entry['3.0']),
-    '3 两条角色',
-  ).toEqual(['萨伦', '酒保'])
-  for (const entry of roles) {
-    expect(entry['3.4'], '3.4 的 scope 到地点这一层（区域 + 地点两格）').toHaveProperty('scope')
-    expect(Array.isArray(entry['3.5']), '3.5 是数组（可以为空）').toBe(true)
-  }
-  // §3：chain 的 reads / writable / 文案同步 —— 去掉 2.5，文案改「当前状态」
+
+  // 卡里没有 presetId；每一格上游都是数组；也带了「开场」那一块（§2.1）
   for (const node of cards[0].chain) {
-    expect(node.reads, `节点 ${node.id} 的 reads 不许再点名已删掉的 2.5`).not.toContain('2.5')
-    expect(node.writable, `节点 ${node.id} 的 writable 不许再点名已删掉的 2.5`).not.toContain('2.5')
-    expect(node.prompt, `节点 ${node.id} 的文案不许再说「主手」`).not.toContain('主手')
-    expect(node.prompt, `节点 ${node.id} 的文案不许再说「当前增益」`).not.toContain('当前增益')
+    expect(Object.keys(node), `${node.id} 不该带模型绑定`).not.toContain('presetId')
+    expect(Array.isArray(node.readsUpstream), `${node.id} 的上游不是数组`).toBe(true)
   }
-  expect(
-    cards[0].chain.find((node) => node.id === 'check').prompt,
-    '判定节点的文案要说「当前状态」',
-  ).toContain('当前状态')
-  // 人物（字典）与线索不在 2.1 里：不许换个 code 偷偷留着
-  expect(cards[0].state.map((element) => element.name)).not.toEqual(expect.arrayContaining(['人物', '线索']))
-  for (const node of cards[0].chain) expect(Object.keys(node)).not.toContain('presetId')
-  // 也带了「开场」那一块（§2.1：缺它就是不合法的卡）
   expect(cards[0].prompts.some((prompt) => prompt.id === 'opening')).toBe(true)
   // 资产名 / 资产内部 id 不进玩家存储
   const persisted = JSON.stringify(cards)

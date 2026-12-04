@@ -7,32 +7,36 @@
  *   · item 里的 ref 值渲染成**投影字段**（`1.4` 的「微醺」），不是裸 id；
  *   · **一个 ref 恰好一个目标**：item 里那一格没有「添加 / 计数 / 清空」——
  *     `[data-ref-add]` / `[data-ref-count]` / `[data-ref-row-remove]` 一条都不许出现；
- *   · 「更换引用」的选择器只列**本引用源**（`1.4`）的 item（微醺 / 潮湿 / 受伤），不是 `2.4` 背包；
+ *   · 「更换引用」的选择器只列**本引用源**（`1.4`）的 item（微醺 / 潮湿），不是 `2.4` 背包；
  *   · 换一条 ⇒ 写回这一格（`2.6.1`），item 的隐藏 `id` 一个字不动，保存 0 错。
  *
- * 用内置示例卡（`2.6 当前状态` 的第 1 条，`2.6.1 来源` 引用 `1.4`）——
- * 它正是验收 #20 / #21 说的那个形状，不另造一份夹具。
+ * 用 `tests/support/ref-fixtures.js` 的引用卡：它的 `2.6` 是「数组装单引用」（`2.6.1 来源` → `1.4`），
+ * 正是验收 #20 / #21 说的那个形状。新样例卡已不再带 item 级 ref，所以这一层改用这张现成夹具，
+ * 不为 e2e 另造一份卡。
  *
  * 判据只用 `data-*` 钩子；界面文案不在这里钉（字段中文名来自卡数据）。
  */
 import { expect, test } from '@playwright/test'
-import { saveDraft, APP_PATH, KEYS, boot, readStorage, route } from './support/app.js'
+import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { refCard } from '../tests/support/ref-fixtures.js'
 
 const ITEMS = '[data-array="2.6"] [data-array-item]'
 const itemAt = (index) => `${ITEMS}[data-array-index="${index}"]`
 
-/** 打开示例卡的编辑器（示例卡是首次打开时种下来的那张） */
-async function openSampleEditor(page) {
-  await boot(page, { sample: true })
-  const cards = await readStorage(page, KEYS.cards)
-  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
+/** 打开引用卡的编辑器（2.6 的 item 里是 2.6.1 引用） */
+async function openEditor(page) {
+  const card = refCard()
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.edit(card.id),
+  })
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
   await expect(page.locator('[data-state-tree]')).toBeVisible()
   // 初始值块只挂在根元素上：选中 `2 玩家` 才能看到 `2.6` 的 item
   await page.locator('[data-state-item="2"]').click()
 }
 
-/** 盘上示例卡的 `2.6` 初始值 */
+/** 盘上 `2.6` 初始值 */
 async function storedBuffs(page) {
   const card = (await readStorage(page, KEYS.cards))[0]
   return card.state.find((item) => item.code === '2').initial['2.6']
@@ -46,11 +50,11 @@ async function save(page) {
 test('item 里的 ref（2.6.1 来源）：投影成一页、恰好一个目标、选择器只列 1.4、换目标写回且 item id 不动', async ({
   page,
 }) => {
-  await openSampleEditor(page)
+  await openEditor(page)
   const scope = itemAt(1)
 
   // ① 值渲染成投影字段（1.4 的「微醺」），不是裸 id
-  await expect(page.locator(`${ITEMS}`), '示例卡 2.6 有两条').toHaveCount(2)
+  await expect(page.locator(`${ITEMS}`), '夹具卡 2.6 有两条').toHaveCount(2)
   await expect(page.locator(`${scope} [data-ref-row]`), '第 1 条的来源是一条引用').toHaveCount(1)
   const rowText = await page.locator(`${scope} [data-ref-row]`).innerText()
   expect(rowText, 'item 里的 ref 也要显示投影字段').toContain('微醺')
@@ -65,16 +69,15 @@ test('item 里的 ref（2.6.1 来源）：投影成一页、恰好一个目标�
     '没有 min / max',
   ).toHaveCount(0)
 
-  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿 / 受伤），不是 2.4 背包；当前目标也在候选里
+  // ③ 选择器只列**本引用的源**（1.4 的微醺 / 潮湿），不是 2.4 背包；当前目标也在候选里
   await page.locator(`${scope} [data-ref-choose]`).click()
   await expect(page.locator('[data-ref-picker]')).toBeVisible()
   const ids = await page
     .locator('[data-ref-candidate]:not([disabled])')
     .evaluateAll((rows) => rows.map((item) => item.getAttribute('data-ref-candidate')))
-  expect(ids, '候选来自 1.4（当前目标微醺 + 潮湿 / 受伤）').toEqual(['id_1', 'id_2', 'id_3'])
+  expect(ids, '候选来自 1.4（当前目标微醺 + 潮湿）').toEqual(['id_1', 'id_2'])
   const pickerText = await page.locator('[data-ref-picker]').innerText()
   expect(pickerText, '候选显示 1.4 的投影字段').toContain('潮湿')
-  expect(pickerText, '第三条也在').toContain('受伤')
   expect(pickerText, '当前目标微醺也在候选里').toContain('微醺')
   expect(pickerText, '不许把 2.4 背包的物品列进来').not.toContain('短剑')
 
@@ -99,44 +102,34 @@ test('item 里的 ref（2.6.1 来源）：投影成一页、恰好一个目标�
  * 而不是先删掉、等到保存才报「id 不在源数组里」。
  */
 test('跨根：删 1.4 里被 2.6.1 引用的 item ⇒ 删除那一刻就拒绝，不是等保存', async ({ page }) => {
-  await boot(page, { sample: true })
-  const cards = await readStorage(page, KEYS.cards)
-  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
-  await expect(page.locator('[data-page="editor"]')).toBeVisible()
-  await expect(page.locator('[data-state-tree]')).toBeVisible()
-
-  // `1.4` 在根 `1` 的初始值块里（初始值只挂在根元素上）
+  await openEditor(page)
   await page.locator('[data-state-item="1"]').click()
   const gains = '[data-array="1.4"]'
   const items = `${gains} [data-array-item]`
-  await expect(page.locator(items), '示例卡 1.4 有三项（微醺 / 潮湿 / 受伤）').toHaveCount(3)
+  await expect(page.locator(items), '夹具卡 1.4 有两项（微醺 / 潮湿）').toHaveCount(2)
 
   // 第 1 项（微醺）被另一个根里的 2.6.1 指着；1..1 清不掉 ⇒ 删除当场拒绝
   await page.locator(`${items}[data-array-index="1"] [data-array-remove]`).click()
   const blocked = page.locator('[data-delete-error]')
   await expect(blocked, '删被引用的源 item 要在删除那一刻拒绝').toBeVisible()
   await expect(blocked, '拒绝原因要点名引用元素（2.6.1 / 2.6）').toContainText(/2\.6/)
-  await expect(page.locator(items), '拒绝后 item 一个都不许少').toHaveCount(3)
+  await expect(page.locator(items), '拒绝后 item 一个都不许少').toHaveCount(2)
   await expect(page.locator('[data-confirm]'), '1..1 清不掉，不许给「确认级联」那条路').toHaveCount(0)
 
   // 卡片因此没变：保存 0 错，源数组一项不少
   expect(await save(page)).toBe(0)
   const later = (await readStorage(page, KEYS.cards))[0]
-  expect(later.state.find((element) => element.code === '1').initial['1.4']).toHaveLength(3)
+  expect(later.state.find((element) => element.code === '1').initial['1.4']).toHaveLength(2)
 })
 
 /**
- * 范围重开：**item 级引用也能有孩子**（关系自己的数据）。示例卡 `2.6.1 来源` 加一个孩子 `施加者`：
+ * 范围重开：**item 级引用也能有孩子**（关系自己的数据）。`2.6.1 来源` 加一个孩子 `施加者`：
  * 每个 item 的那一格从裸值变成 `{ "<code>.0": 引用值, "<code>.1": 孩子值 }`（与「有孩子的标量字段」同一形状）。
  */
 test('item 级 ref 加子元素：2.6.1 = { 2.6.1.0, 2.6.1.1 }（施加者），add-child 可用、保存 0 错', async ({
   page,
 }) => {
-  await boot(page, { sample: true })
-  const cards = await readStorage(page, KEYS.cards)
-  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
-  await expect(page.locator('[data-page="editor"]')).toBeVisible()
-  await expect(page.locator('[data-state-tree]')).toBeVisible()
+  await openEditor(page)
 
   // ① item 级 ref 现在能加孩子：选中它再点 +
   await page.locator('[data-state-item="2.6"]').click()

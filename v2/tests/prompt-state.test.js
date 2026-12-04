@@ -274,61 +274,63 @@ describe('提示词 · 示例卡的 JSON 键是中文名', () => {
       return { line, payload: JSON.parse(line.slice(line.indexOf('：') + 1)) }
     }
 
-    // 示例卡的 1 / 2 是「有孩子的标量根」：直接读只给自己的值（空串），孩子一个都不跟进来
-    for (const code of ['1', '2']) {
+    // 示例卡的 1 / 4 是「有孩子的标量根」：直接读只给自己的值，孩子一个都不跟进来
+    for (const [code, own] of [
+      ['1', ''],
+      ['4', '无名者'],
+    ]) {
       const { line, payload } = readLine(code)
-      expect(payload, `${code} 是标量根，只出自身值`).toBe('')
-      expect(line, `${code} 是标量根，孩子不许跟着进来`).not.toMatch(/晨风镇|旅人|短剑|雨/)
+      expect(payload, `${code} 是标量根，只出自身值`).toBe(own)
+      expect(line, `${code} 是标量根，孩子不许跟着进来`).not.toMatch(/晨风镇|明石|银币|舒适/)
     }
 
-    // 子元素仍然各自出行、值是自己的那一格
-    expect(readLine('1.3').payload).toBe('炉火噼啪，麦酒和湿羊毛的味道')
+    // 子元素仍然各自出行、值是自己的那一格（4.1 不在任何容器里 ⇒ 有自己的值路径）
+    expect(readLine('4.1').payload, '性别是 4.1 自己的值').toBe('男')
 
     // 1.1 是**字典**：投影成条目列表（每条带 id + 键元素的中文名），不是标量、也不是按 x.0 作键的对象
     const regions = readLine('1.1').payload
     expect(Array.isArray(regions), '1.1「区域」是字典 ⇒ 条目列表').toBe(true)
     expect(
       regions.map((entry) => entry['区域名']),
-      '键值可见（键元素的中文名）',
-    ).toEqual(['晨风镇', '镇郊'])
+      '键值可见（键元素的中文名），按键升序',
+    ).toEqual(['北部森林', '晨风镇', '谜之地牢'])
     expect(
       regions.map((entry) => entry.id),
-      'entry id 对模型可见',
-    ).toEqual(['id_1', 'id_2'])
+      'entry id 对模型可见（与键序一致）',
+    ).toEqual(['id_2', 'id_1', 'id_3'])
+    const town = regions.find((entry) => entry['区域名'] === '晨风镇')
     expect(
-      regions[0]['地点'].map((place) => place['地点名']),
+      town['地点'].map((place) => place['地点名']),
       '嵌套字典同样按键升序',
-    ).toEqual(['萨伦铁匠铺', '醉猫旅店'])
-    const tavern = regions[0]['地点'].find((place) => place['地点名'] === '醉猫旅店')
+    ).toEqual(['冒险者协会', '教堂', '辉夜家的豪宅', '醉猫旅店'])
+    const tavern = town['地点'].find((place) => place['地点名'] === '醉猫旅店')
     expect(
       tavern['场景'].map((scene) => scene['场景名']),
       '场景也按键升序',
-    ).toEqual(['二楼客房', '旅店大堂'])
+    ).toEqual(['二楼客房', '旅店前台', '醉猫酒馆'])
     expect(JSON.stringify(regions), '字典条目里不许出现字段 code 键').not.toMatch(/"1\.1\.[0-9.]+"\s*:/)
 
-    // 数组 2.4 是容器：整份 item 出来，键是字段的中文名（不是 2.4.1 这种 code，也不是数字键）
-    const bag = readLine('2.4').payload
-    // 阶段 4：数组 item 在模型提示词里带 id（§7.1 例）；2026-11-29 简化后只剩 物品 / 数量
+    // 数组 4.4 是容器：整份 item 出来，键是字段的中文名（不是 4.4.1 这种 code，也不是数字键）
+    const bag = readLine('4.4').payload
     expect(bag, '数组里是中文键的 item 对象').toEqual([
-      { id: 'id_1', ['物品']: '短剑', ['数量']: 1 },
-      { id: 'id_2', ['物品']: '斗篷', ['数量']: 1 },
-      { id: 'id_3', ['物品']: '银币', ['数量']: 3 },
+      { id: 'id_4', ['物品']: '银币', ['数量']: 10 },
+      { id: 'id_5', ['物品']: '干面包', ['数量']: 3 },
     ])
-    expect(JSON.stringify(bag), '数组里不许出现字段 code 键').not.toMatch(/"2\.4\.[0-9]+"\s*:/)
+    expect(JSON.stringify(bag), '数组里不许出现字段 code 键').not.toMatch(/"4\.4\.[0-9]+"\s*:/)
     expect(JSON.stringify(bag), '数组里不许出现数字键').not.toMatch(/"[0-9]+"\s*:/)
   })
 })
 
 /**
  * F8-①（评审缺口）在字典批次之后换了形状：`1.1` 不再是「有孩子的 enum」，而是**字典容器**，
- * 所以「地点单独一行」这件事不存在了 —— `1.1.1` / `1.1.1.0` 是字典的模板字段（没有值路径），
+ * 所以「地点单独一行」这件事不存在了 —— `1.1.2` / `1.1.2.0` 是字典的模板字段（没有值路径），
  * 它们的内容住在 `1.1` 那一行的条目里。地点 / 场景要进提示词，读 `1.1` 就够了；
- * 一个 ref 带出三层名字的那一格归 `stage5-dict-prompt.test.js`（`2.7`）。
+ * 一个 ref 带出三层名字的那一格归 `stage5-dict-sample.test.js`（`4.5`）。
  *
  * 这一份现在钉：真实样例卡的 `check` / `output` 两个节点都
  *   ① 有 `1.1「区域」` 的条目列表行（键值 + id + 嵌套地点 / 场景）；
- *   ② **没有** `1.1.1` / `1.1.1.0` 这种「模板字段单独一行」；
- *   ③ 有 `2.7「当前场景」` 行，且三层名字（区域 / 地点 / 场景）与场景描述都在。
+ *   ② **没有** `1.1.2` / `1.1.2.0` 这种「模板字段单独一行」；
+ *   ③ 有 `4.5「玩家当前场景」` 行，且三层名字（区域 / 地点 / 场景）都在（refFields 只投影场景名）。
  */
 describe('提示词 · 示例卡真实节点的状态段（字典形状）', () => {
   async function promptOf(nodeId) {
@@ -355,33 +357,35 @@ describe('提示词 · 示例卡真实节点的状态段（字典形状）', () 
     expect(regionRows, `${nodeId} 的 1.1「区域」行`).toHaveLength(1)
     const regions = JSON.parse(regionRows[0].slice(regionRows[0].indexOf('：') + 1))
     expect(Array.isArray(regions), '1.1 是字典 ⇒ 条目列表').toBe(true)
-    expect(regions.map((entry) => entry['区域名'])).toEqual(['晨风镇', '镇郊'])
-    const tavern = regions[0]['地点'].find((place) => place['地点名'] === '醉猫旅店')
+    expect(regions.map((entry) => entry['区域名'])).toEqual(['北部森林', '晨风镇', '谜之地牢'])
+    const town = regions.find((entry) => entry['区域名'] === '晨风镇')
+    const tavern = town['地点'].find((place) => place['地点名'] === '醉猫旅店')
     expect(
       tavern['场景'].map((scene) => scene['场景名']),
-      '嵌套字典按键升序（二 U+4E8C < 旅 U+65C5）',
-    ).toEqual(['二楼客房', '旅店大堂'])
+      '嵌套字典按键升序（二 U+4E8C < 旅 U+65C5 < 醉 U+9189）',
+    ).toEqual(['二楼客房', '旅店前台', '醉猫酒馆'])
 
     // 模板字段没有自己的值路径 ⇒ 不许单独出行（「地点单独一行」是旧 enum 形状的读数）
-    for (const code of ['1.1.1', '1.1.1.0', '1.1.1.2']) {
+    for (const code of ['1.1.2', '1.1.2.0', '1.1.2.2', '1.1.2.2.0']) {
       expect(
         rows.filter((line) => line.startsWith(`- ${code}「`)),
         `${nodeId} 不该有 ${code} 单独一行（它是字典模板字段，不是值路径）`,
       ).toEqual([])
     }
 
-    const sceneRows = rows.filter((line) => line.startsWith('- 2.7「当前场景」：'))
-    expect(sceneRows, `${nodeId} 的 2.7「当前场景」行`).toHaveLength(1)
-    for (const name of ['晨风镇', '醉猫旅店', '二楼客房', '走廊尽头那间，窗子关不严。']) {
-      expect(sceneRows[0], `${nodeId} 的 2.7 投影里必须有「${name}」`).toContain(name)
+    const sceneRows = rows.filter((line) => line.startsWith('- 4.5「玩家当前场景」：'))
+    expect(sceneRows, `${nodeId} 的 4.5「玩家当前场景」行`).toHaveLength(1)
+    for (const name of ['晨风镇', '醉猫旅店', '旅店前台']) {
+      expect(sceneRows[0], `${nodeId} 的 4.5 投影里必须有「${name}」`).toContain(name)
     }
+    expect(sceneRows[0], 'refFields 只有场景名 ⇒ 场景描述不投影').not.toContain('温馨明亮的接待处')
   }
 
-  it('check 的状态段：1.1 是条目列表、2.7 带三层名字，没有模板字段单独出行', async () => {
+  it('check 的状态段：1.1 是条目列表、4.5 带三层名字，没有模板字段单独出行', async () => {
     expectDictionaryStateLines(await promptOf('check'), 'check')
   })
 
-  it('output 的状态段：1.1 是条目列表、2.7 带三层名字，没有模板字段单独出行', async () => {
+  it('output 的状态段：1.1 是条目列表、4.5 带三层名字，没有模板字段单独出行', async () => {
     expectDictionaryStateLines(await promptOf('output'), 'output')
   })
 })

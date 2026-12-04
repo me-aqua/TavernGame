@@ -15,6 +15,7 @@
 import { expect, test } from '@playwright/test'
 import { APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
 import { refCard } from './support/ref-fixtures.js'
+import { refCard as itemRefCard } from '../tests/support/ref-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
 /** 派生写标记：与 `[data-eyes="write"]` 是同一颗按钮（标记挂在写按钮上） */
@@ -30,6 +31,16 @@ async function openNode(page) {
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
   await expect(page.locator('[data-state-tree]')).toBeVisible()
   await page.locator('[data-node-id="check"]').click()
+}
+
+/** 打开内置样例卡，选中角色判定节点（它写 2 / 3，派生 4.6 / 4.7） */
+async function openSampleNode(page) {
+  await boot(page, { sample: true })
+  const cards = await readStorage(page, KEYS.cards)
+  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
+  await expect(page.locator('[data-page="editor"]')).toBeVisible()
+  await expect(page.locator('[data-state-tree]')).toBeVisible()
+  await page.locator('[data-node-id="node-1"]').click()
 }
 
 test('源数组可写时，ref 行显示派生写标记（点名源数组），源写关掉就消失', async ({ page }) => {
@@ -61,41 +72,39 @@ test('源数组可写时，ref 行显示派生写标记（点名源数组），�
 })
 
 /**
- * 范围重开后的口径：**item 内的 ref 也吃派生写**（源数组在写权限里 ⇒ 它自己的那一格可写），
- * 所以它也要画派生写标记。示例卡现在只剩 item 内的 ref（`2.6.1` → `1.4`），
- * 顶层正控由上面那条 `refCard` 用例的 `2.5` 负责。
+ * 新样例卡里没有 item 级 ref，但有两个**顶层派生**实例：角色判定节点写 `2` / `3`，
+ * 直接引用它们的 `4.6 玩家当前状态` / `4.7 玩家当前心情` 因此获得自身值写权限。
+ * 这一条量「源可写 ⇒ ref 行画派生标记」在真实资产上成立。
  */
-test('item 内的 ref（2.6.1）显示「随 1.4 级联」', async ({ page }) => {
-  await boot(page, { sample: true })
-  const cards = await readStorage(page, KEYS.cards)
-  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
-  await expect(page.locator('[data-page="editor"]')).toBeVisible()
-  await expect(page.locator('[data-state-tree]')).toBeVisible()
-  await page.locator('[data-node-id="check"]').click()
+test('顶层 ref（4.6）显示「随 2 级联」', async ({ page }) => {
+  await openSampleNode(page)
 
-  // 前置：item 内 ref 的源（1.4）写眼睛是开的 —— 否则「没有标记」测不出东西
+  // 前置：派生源（2）写眼睛是开的 —— 否则「没有标记」测不出东西
   await expect(
-    page.locator(`${row('1.4')} [data-eyes="write"]`),
-    '前置：示例卡的 1.4 在判定节点的写权限里',
+    page.locator(`${row('2')} [data-eyes="write"]`),
+    '前置：示例卡的 2 在角色判定节点的写权限里',
   ).toHaveAttribute('data-on', 'true')
 
-  // item 内的 ref（2.6.1，源 1.4）要显示派生标记（口径重开：item 内 ref 也吃派生写）
-  const nested = page.locator(badge('2.6.1', '1.4'))
-  await expect(nested, 'item 内的 ref 也要画派生写标记').toHaveCount(1)
-  await expect(nested, '标记挂在 item 内 ref 的写按钮上').toHaveAttribute('data-eyes', 'write')
-  await expect(nested, '写按钮的提示要点名源数组 1.4').toHaveAttribute('title', /1\.4/)
-  await expect(nested, '写按钮的提示要说清是派生的（随 / 级联）').toHaveAttribute('title', /随|级联/)
+  const derived = page.locator(badge('4.6', '2'))
+  await expect(derived, '顶层 ref 也要画派生写标记').toHaveCount(1)
+  await expect(derived, '标记挂在 ref 的写按钮上').toHaveAttribute('data-eyes', 'write')
+  await expect(derived, '写按钮的提示要点名源数组 2').toHaveAttribute('title', /2/)
+  await expect(derived, '写按钮的提示要说清是派生的（随 / 级联）').toHaveAttribute('title', /随|级联/)
 })
 
 /**
- * 深度的第二档（t80 的 badge-depth 探针转正）：item 级 ref **加了孩子之后不再画派生标记**。
+ * 深度的第二档：**item 级** ref 加了孩子之后不再画派生标记。
  * 口径：item 里的 ref 一旦有自己的关系子元素，它的「自身值」不再是那一格裸值（值变成
  * `{ "<code>.0", "<code>.1" }`），派生写只覆盖「自身值」这一个语义，显示层就不再声称「随源数组级联」。
+ *
+ * 新样例卡已不再有 item 级 ref，这一档改用引用夹具卡（`2.6` 的 item 里是 `2.6.1 来源` → `1.4`）。
  */
 test('item 级 ref 加孩子前后：2.6.1 的派生标记消失', async ({ page }) => {
-  await boot(page, { sample: true })
-  const cards = await readStorage(page, KEYS.cards)
-  await page.goto(`${APP_PATH}${route.edit(cards[0].id)}`)
+  const card = itemRefCard()
+  await boot(page, {
+    storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
+    hash: route.edit(card.id),
+  })
   await expect(page.locator('[data-page="editor"]')).toBeVisible()
   await expect(page.locator('[data-state-tree]')).toBeVisible()
   await page.locator('[data-node-id="check"]').click()
@@ -105,10 +114,10 @@ test('item 级 ref 加孩子前后：2.6.1 的派生标记消失', async ({ page
   ).toHaveAttribute('data-on', 'true')
 
   // ① 没有孩子时：item 级 ref 有派生标记
-  const nested = page.locator(badge('2.6.1', '1.4'))
-  await expect(nested, '没有孩子时 item 级 ref 画标记').toHaveCount(1)
-  await expect(nested, '标记挂在 item 级 ref 的写按钮上').toHaveAttribute('data-eyes', 'write')
-  await expect(nested, '写按钮的提示要说清是派生的（随 / 级联）').toHaveAttribute('title', /随|级联/)
+  const derived = page.locator(badge('2.6.1', '1.4'))
+  await expect(derived, '没有孩子时 item 级 ref 画标记').toHaveCount(1)
+  await expect(derived, '标记挂在 item 级 ref 的写按钮上').toHaveAttribute('data-eyes', 'write')
+  await expect(derived, '写按钮的提示要说清是派生的（随 / 级联）').toHaveAttribute('title', /随|级联/)
 
   // ② 给 2.6.1 加一个孩子
   await page.locator(row('2.6')).click()

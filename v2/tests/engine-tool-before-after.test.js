@@ -5,7 +5,7 @@
  *   · `before` = 执行前**被寻址那一格**的状态值；
  *   · `after`  = 执行后同一格的状态值。
  * `advance_time` 的前 / 后是**格式化后的时间串**；`write_state` 的前 / 后是目标值 ——
- * **数组字段引用**（`2.4.1`）不是值路径，前 / 后取它所属的**整个容器列表**，不是那一列。
+ * **数组字段引用**（`4.4.1`）不是值路径，前 / 后取它所属的**整个容器列表**，不是那一列。
  *
  * 🔴 模型的回复由 `vi.mock('../src/core/mock.ts')` 按节点脚本化：真 mock 只会写
  *   `writable` 里的第一个文字值路径，造不出「写数组字段列」这条地址；引擎、提示词、
@@ -82,7 +82,8 @@ describe('引擎 trace：工具调用的前 / 后快照', () => {
     const card = sampleCard()
     model.queue.push(
       reply([{ name: 'advance_time', args: { amount: 2, unit: 'hour' } }]),
-      reply([{ name: 'write_state', args: { path: '1.2', value: '雪' } }]),
+      reply([]),
+      reply([]),
     )
 
     const result = await turn(card)
@@ -101,44 +102,52 @@ describe('引擎 trace：工具调用的前 / 后快照', () => {
 
   it('write_state（直接值路径）：前 = 旧值、后 = 新值，与 result 同值', async () => {
     const card = sampleCard()
-    model.queue.push(reply([]), reply([{ name: 'write_state', args: { path: '1.2', value: '雪' } }]))
+    model.queue.push(
+      reply([]),
+      reply([]),
+      reply([{ name: 'write_state', args: { path: '4.1', value: '女' } }]),
+    )
 
     const result = await turn(card)
-    const check = traceOf(result, 'check')
-    expect(check.toolCalls).toEqual([
+    const node = traceOf(result, 'node-1')
+    expect(node.toolCalls).toEqual([
       {
         name: 'write_state',
-        args: { path: '1.2', value: '雪' },
-        result: '雪',
-        before: '雨',
-        after: '雪',
+        args: { path: '4.1', value: '女' },
+        result: '女',
+        before: '男',
+        after: '女',
       },
     ])
-    expect(result.save.tree['1.2']).toBe('雪')
+    expect(result.save.tree['4.1']).toBe('女')
   })
 
-  it('write_state（数组字段引用 2.4.1）：前 / 后取整个容器列表，不是那一列', async () => {
+  it('write_state（数组字段引用 4.4.1）：前 / 后取整个容器列表，不是那一列', async () => {
     const card = sampleCard()
-    const values = ['新短剑', '新斗篷', '新银币']
-    model.queue.push(reply([]), reply([{ name: 'write_state', args: { path: '2.4.1', value: values } }]))
+    const values = ['新银币', '新干面包']
+    model.queue.push(
+      reply([]),
+      reply([]),
+      reply([{ name: 'write_state', args: { path: '4.4.1', value: values } }]),
+    )
 
     const result = await turn(card)
-    const check = traceOf(result, 'check')
-    expect(check.toolCalls).toHaveLength(1)
-    const call = check.toolCalls[0]
+    const node = traceOf(result, 'node-1')
+    expect(node.toolCalls).toHaveLength(1)
+    const call = node.toolCalls[0]
 
     expect(call.name).toBe('write_state')
     expect(call.result, 'result 仍是这一列的值').toBe(JSON.stringify(values))
     expect(Array.isArray(call.before), '字段引用的前快照必须是整个列表').toBe(true)
     expect(Array.isArray(call.after), '字段引用的后快照必须是整个列表').toBe(true)
-    expect(call.before).toHaveLength(3)
-    expect(call.after).toHaveLength(3)
-    expect(call.before.map((item) => item['2.4.1'])).toEqual(['短剑', '斗篷', '银币'])
-    expect(call.after.map((item) => item['2.4.1'])).toEqual(values)
+    expect(call.before).toHaveLength(2)
+    expect(call.after).toHaveLength(2)
+    expect(call.before.map((item) => item['4.4.1'])).toEqual(['银币', '干面包'])
+    expect(call.after.map((item) => item['4.4.1'])).toEqual(values)
     // 只改这一格：条数 / item 身份 / 别的字段一个字不动
     expect(call.after.map((item) => item.id)).toEqual(call.before.map((item) => item.id))
-    expect(call.after.map((item) => item['2.4.2'])).toEqual(call.before.map((item) => item['2.4.2']))
+    expect(call.after.map((item) => item['4.4.2'])).toEqual(call.before.map((item) => item['4.4.2']))
     expect(call.before, '前快照不是 result 的副本').not.toEqual(call.result)
-    expect(result.save.tree['2.4'], '存档里的列表就是后快照').toEqual(call.after)
+    expect(result.save.tree['4.4'], '存档里的列表就是后快照').toEqual(call.after)
   })
 })
