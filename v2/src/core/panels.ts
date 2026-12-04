@@ -579,6 +579,8 @@ interface GroupDraft {
   keyName: string
   keyValue: string
   items: (PanelNode | GroupDraft)[]
+  /** 这一层是显式勾出的字典键（`<D>.0`）⇒ 没有孩子也要留分组头 */
+  keySelected?: boolean
 }
 
 /** 这个草稿项是不是分组草稿（渲染节点都带 `kind`，草稿没有） */
@@ -612,9 +614,11 @@ function ensureDraft(
 function nodesOfDraft(draft: GroupDraft): PanelNode[] {
   return draft.items.flatMap((item): PanelNode[] => {
     if (!isDraft(item)) return [item]
-    // 被筛选 / 只勾了键而一个孩子都没有的记录整块剪掉：不留空标题，外层收敛成一个「无」
+    // 被筛选 / 没勾键而一个孩子都没有的记录整块剪掉：不留空标题，外层收敛成一个「无」；
+    // 显式勾了键的记录例外 —— 键值本身就是这一组的内容
     const children = nodesOfDraft(item)
-    if (children.length === 0) return []
+    const keyOnly = item.shape === 'dict' && item.keySelected === true
+    if (children.length === 0 && !keyOnly) return []
     return item.shape === 'dict'
       ? [{ kind: 'group', keyName: item.keyName, keyValue: item.keyValue, children }]
       : [{ kind: 'record', code: item.code, name: item.name, children }]
@@ -654,9 +658,12 @@ function expandRootAcross(
     }
     let at: unknown = record
     for (const structure of structures) at = isRecord(at) ? at[structure.code] : undefined
-    // 选中的正好是这一层的键元素：键值已经是分组头，别在组里再写一遍
+    // 选中的正好是这一层的键元素：键值已经是分组头，别在组里再写一遍；记下这一组只有键也算内容
     const innermostKey = isDictionaryKeyElement(card.state, root) && parentOfCode(rootCode) === container.code
-    if (innermostKey) continue
+    if (innermostKey) {
+      child.keySelected = true
+      continue
+    }
     child.items.push(...nodesOfElement(card, root, isRecord(at) ? at[rootCode] : undefined, tree, options))
   }
 }

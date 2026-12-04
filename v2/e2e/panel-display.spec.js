@@ -348,6 +348,69 @@ test.describe('面板内容（契约 §3 / §5.1 / §8.4-2）', () => {
     expect(reading['panel-a'].height, '高面板自然更高').toBeGreaterThan(reading['panel-b'].height)
     expect(reading['panel-b'].height).toBeGreaterThan(reading['panel-c'].height)
   })
+
+  test('扁平字典的键头不黏在一起：.key 是 flex、有间距；嵌套 group-key 对照', async ({ page }) => {
+    const card = panelCard({
+      panels: {
+        left: [panel('panel-1', { name: '场景', showNames: true, items: ['1.1.1.2'] })],
+        right: [],
+      },
+    })
+    await openPlay(page, card)
+
+    const reading = await page.evaluate(`(() => {
+      const body = document.querySelector('[data-panel-block="panel-1"] [data-panel-body]')
+      const flatKey = body.querySelector('.flat-record .key')
+      const groupKey = body.querySelector('.group-key')
+      if (flatKey === null || groupKey === null) {
+        return { missing: { flatKey: flatKey === null, groupKey: groupKey === null } }
+      }
+      const gapOf = (element) => {
+        const style = getComputedStyle(element)
+        const raw = style.columnGap !== 'normal' ? style.columnGap : style.gap
+        const value = parseFloat(raw)
+        return Number.isFinite(value) ? value : 0
+      }
+      const pairOf = (container) => {
+        const name = container.querySelector('.key-name')
+        const value = container.querySelector('.key-value')
+        const nameBox = name.getBoundingClientRect()
+        const valueBox = value.getBoundingClientRect()
+        return {
+          name: name.textContent.trim(),
+          value: value.textContent.trim(),
+          boxGap: valueBox.left - nameBox.right,
+        }
+      }
+      return {
+        flatCount: body.querySelectorAll('.flat-record').length,
+        flat: { display: getComputedStyle(flatKey).display, gap: gapOf(flatKey), pair: pairOf(flatKey) },
+        group: { display: getComputedStyle(groupKey).display, gap: gapOf(groupKey), pair: pairOf(groupKey) },
+      }
+    })()`)
+
+    expect(reading.missing, '扁平键头 / 分组键头至少缺一个').toBeUndefined()
+    expect(reading.flatCount, '场景字典要渲染成 .flat-record').toBeGreaterThan(0)
+    expect(['inline-flex', 'flex'], `扁平 .key 的 display 是 ${reading.flat.display}`).toContain(
+      reading.flat.display,
+    )
+    expect(reading.flat.gap, '扁平 .key 必须给键名 / 键值留 gap').toBeGreaterThan(0)
+    expect(reading.flat.pair.name, '扁平键头缺键名').toBe('场景')
+    expect(reading.flat.pair.value.length, '扁平键头缺键值').toBeGreaterThan(0)
+    expect(
+      reading.flat.pair.boxGap,
+      `扁平键名与键值黏在一起（${reading.flat.pair.name} / ${reading.flat.pair.value}）`,
+    ).toBeGreaterThan(0.5)
+
+    // 对照：嵌套分组的键头（原本就有 4px gap）不许被顺手改坏
+    expect(['inline-flex', 'flex'], `分组 .group-key 的 display 是 ${reading.group.display}`).toContain(
+      reading.group.display,
+    )
+    expect(reading.group.gap, '分组键头 gap').toBeGreaterThan(0)
+    expect(reading.group.pair.name).toBe('区域')
+    expect(reading.group.pair.value, '分组键值').toBe('晨风镇')
+    expect(reading.group.pair.boxGap, '分组键名与键值黏在一起').toBeGreaterThan(0.5)
+  })
 })
 
 test.describe('左右栏拖宽（契约 §5.1.1 / §8.4-5）', () => {

@@ -43,6 +43,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { loadModule } from './support/load.js'
+import { literalFilter } from './support/panel-filter-fixtures.js'
 import { panel, panelCard } from './support/panels-fixtures.js'
 
 const loadPanels = () => loadModule('core/panels.ts', () => import('../src/core/panels.ts'))
@@ -339,6 +340,174 @@ describe('顺序 / 去重 / 空值（契约 §3.3）', () => {
     expect(field.value).toContain('萨伦铁匠铺')
     expect(field.value).toContain('炉火旺')
     expect(field.value).not.toMatch(/\bid_\d+\b/)
+  })
+})
+
+describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
+  /** 模型里所有分组节点（祖先键链：区域 / 地点 / 场景） */
+  const groupsOf = (model) => allNodes(model.nodes).filter((node) => node.kind === 'group')
+
+  it('只选 1.1.1.0（地点名）⇒ 区域 → 地点分组头都在，键值是地点名；不是「无」', async () => {
+    const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.0'] }))
+    expect(model.empty, '有有效根 ⇒ 不是「未选择显示内容」').toBe(false)
+    expect(
+      allNodes(model.nodes).filter((node) => node.kind === 'empty'),
+      '只勾键不许退化成「无」',
+    ).toEqual([])
+
+    const regions = model.nodes
+    expect(regions.map((node) => [node.kind, node.keyName, node.keyValue])).toEqual([
+      ['group', '区域', '晨风镇'],
+      ['group', '区域', '镇郊'],
+    ])
+    expect(
+      regions[0].children.map((node) => [node.kind, node.keyName, node.keyValue]),
+      '地点键逐条成组；组体可以为空',
+    ).toEqual([
+      ['group', '地点', '萨伦铁匠铺'],
+      ['group', '地点', '醉猫旅店'],
+    ])
+    expect(regions[1].children.map((node) => [node.keyName, node.keyValue])).toEqual([['地点', '雾林']])
+
+    const childless = groupsOf(model).filter((node) => node.children.length === 0)
+    expect(
+      childless.map((node) => [node.keyName, node.keyValue]),
+      '只有键自己被勾中的地点组是叶子；区域组不能空',
+    ).toEqual([
+      ['地点', '萨伦铁匠铺'],
+      ['地点', '醉猫旅店'],
+      ['地点', '雾林'],
+    ])
+    expect(
+      allNodes(model.nodes).filter((node) => node.kind === 'field'),
+      '键值不单独成字段行',
+    ).toEqual([])
+  })
+
+  it('1.1.1.0 + 1.1.1.2.0 ⇒ 区域 → 地点 → 场景三层键分组，两层键标题都在', async () => {
+    const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.0', '1.1.1.2.0'] }))
+
+    const regions = model.nodes
+    expect(regions.map((node) => [node.keyName, node.keyValue])).toEqual([
+      ['区域', '晨风镇'],
+      ['区域', '镇郊'],
+    ])
+    const townPlaces = regions[0].children
+    expect(townPlaces.map((node) => [node.keyName, node.keyValue])).toEqual([
+      ['地点', '萨伦铁匠铺'],
+      ['地点', '醉猫旅店'],
+    ])
+    expect(townPlaces[0].children.map((node) => [node.keyName, node.keyValue])).toEqual([['场景', '铺面']])
+    expect(townPlaces[1].children.map((node) => [node.keyName, node.keyValue])).toEqual([
+      ['场景', '二楼客房'],
+      ['场景', '旅店大堂'],
+    ])
+    expect(regions[1].children[0].children.map((node) => [node.keyName, node.keyValue])).toEqual([
+      ['场景', '林间空地'],
+    ])
+
+    const groups = groupsOf(model)
+    expect(
+      [...new Set(groups.map((node) => node.keyName))],
+      '区域 / 地点 / 场景三层键标题都要在模型里',
+    ).toEqual(['区域', '地点', '场景'])
+    expect(
+      groups.filter((node) => node.children.length === 0).map((node) => [node.keyName, node.keyValue]),
+      '唯一空着的只有勾中的场景键；区域 / 地点组都必须有孩子',
+    ).toEqual([
+      ['场景', '铺面'],
+      ['场景', '二楼客房'],
+      ['场景', '旅店大堂'],
+      ['场景', '林间空地'],
+    ])
+    expect(allNodes(model.nodes).filter((node) => node.kind === 'empty')).toEqual([])
+    expect(
+      allNodes(model.nodes).filter((node) => node.kind === 'field'),
+      '键值不单独成一行',
+    ).toEqual([])
+  })
+
+  it('只勾键 + 筛选命中一条支 ⇒ 没勾键的空分支仍整块剪掉（P1-2 回归）', async () => {
+    const filter = literalFilter('1.1.1.2', '1.1.1.2.0', '二楼客房')
+    const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.2.0'], filter }))
+
+    const groups = groupsOf(model)
+    expect(groups.map((node) => [node.keyName, node.keyValue])).toEqual([
+      ['区域', '晨风镇'],
+      ['地点', '醉猫旅店'],
+      ['场景', '二楼客房'],
+    ])
+    expect(
+      groups.filter((node) => node.children.length === 0).map((node) => node.keyName),
+      '只有勾中的场景键可以空；没勾键的分支不许留空标题',
+    ).toEqual(['场景'])
+    expect(allNodes(model.nodes).filter((node) => node.kind === 'empty')).toEqual([])
+
+    const serialized = JSON.stringify(model)
+    for (const gone of ['萨伦铁匠铺', '镇郊', '雾林', '铺面', '旅店大堂', '林间空地']) {
+      expect(serialized, `被筛掉的「${gone}」整块不许出现`).not.toContain(gone)
+    }
+  })
+
+  it('只勾键 + 筛选 0 命中 ⇒ 恰好一个 empty 节点（「无」），一条键标题都不留', async () => {
+    const filter = literalFilter('1.1.1.2', '1.1.1.2.0', '不存在的地方')
+    const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.2.0'], filter }))
+
+    expect(model.empty, '「筛掉了」不是「没选内容」').toBe(false)
+    expect(groupsOf(model), '0 命中不许留一屏键标题').toEqual([])
+    const empty = allNodes(model.nodes)
+    expect(empty, '整块收敛成一条占位').toHaveLength(1)
+    expect(empty[0].kind, '占位必须是「无」那一格').toBe('empty')
+    const serialized = JSON.stringify(model)
+    for (const gone of ['晨风镇', '醉猫旅店', '二楼客房', '雾林']) {
+      expect(serialized, `0 命中时「${gone}」不许出现`).not.toContain(gone)
+    }
+  })
+
+  it('showNames 只决定键名显不显示：true 键名 + 键值都在；false 键值照旧、模型不删键名', async () => {
+    const shown = await modelOf(panel('p', { showNames: true, items: ['1.1.1.2.0'] }))
+    const hidden = await modelOf(panel('p', { showNames: false, items: ['1.1.1.2.0'] }))
+
+    expect(shown.showNames).toBe(true)
+    expect(hidden.showNames).toBe(false)
+    expect(hidden.nodes, '模型不替渲染层删键名（与标量同一条口径）').toEqual(shown.nodes)
+
+    const groups = groupsOf(shown)
+    expect(groups.length).toBeGreaterThan(0)
+    expect(
+      groups.every((node) => node.keyName.length > 0 && node.keyValue.length > 0),
+      '每组都带键名 + 键值',
+    ).toBe(true)
+    expect([...new Set(groups.map((node) => node.keyName))]).toEqual(['区域', '地点', '场景'])
+    expect(JSON.stringify(hidden.nodes), 'showNames=false 只藏键名，键值仍在').toContain('旅店大堂')
+    expect(
+      allNodes(hidden.nodes).filter((node) => node.kind === 'field'),
+      '键值不单独成字段行',
+    ).toEqual([])
+  })
+
+  it('老行为不动：数组 2.4 仍是 3 条 columns（无 key / 无序号），键 + 孩子仍渲染成键头 + 字段', async () => {
+    const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.0', '1.1.1.1', '2.4'] }))
+
+    expect(model.nodes.map((node) => (node.kind === 'group' ? `group:${node.keyValue}` : node.code))).toEqual(
+      ['group:晨风镇', 'group:镇郊', '2.4'],
+    )
+    const flat = nodeOf(model, '2.4')
+    expect(flat.kind, '数组记录照旧是 columns').toBe('columns')
+    expect(flat.records.map(recordValues)).toEqual(['面包 · 3', '匕首 · 1', '银币 · 12'])
+    for (const record of flat.records) expect(record.key, '数组不显示序号 / 列头').toBeUndefined()
+    expect(JSON.stringify(model), '数组不出现 #n').not.toMatch(/#\d/)
+
+    const tavern = model.nodes[0].children.find((node) => node.keyValue === '醉猫旅店')
+    expect(tavern.keyName).toBe('地点')
+    expect(tavern.children).toEqual([
+      { kind: 'field', code: '1.1.1.1', name: '描述', value: '壁炉一直烧着，木地板有点潮。' },
+    ])
+    expect(
+      allNodes(model.nodes).some((node) => node.kind === 'field' && node.code === '1.1.1.0'),
+      '键值已经是分组头，不许再重复成字段',
+    ).toBe(false)
+    expect(allNodes(model.nodes).filter((node) => node.kind === 'empty')).toEqual([])
   })
 })
 

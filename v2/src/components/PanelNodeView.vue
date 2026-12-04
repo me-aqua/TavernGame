@@ -181,8 +181,12 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
   white-space: normal;
 }
 
-/* 键值（字典条目的数据）不折行；值在窄块里可断行 */
+/* 键值（字典条目的数据）不折行；值在窄块里可断行。键名与键值同排、留 4px，别粘成一串 */
 .flat-record .key {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+  min-width: 0;
   flex: 0 0 auto;
 }
 
