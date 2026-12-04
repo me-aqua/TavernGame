@@ -73,7 +73,7 @@ const props = defineProps<{
   structureLocked?: boolean
   /** `dragover` 的「这次能不能落」：与 drop 走同一份 core 规则；没有 ⇒ 一律 no-drop */
   canReorder?: (source: string, target: string, placement: 'before' | 'after') => boolean
-  /** 面板勾选模式：给了函数就画三态勾选、藏起读写眼睛；行点击只切换勾选 */
+  /** 面板勾选模式：给了函数就画三态勾选、藏起读写眼睛；行点击照旧只选中元素（勾选只归三态按钮） */
   panelState?: ((code: string) => 'N' | 'C' | 'E') | null
 }>()
 
@@ -432,12 +432,11 @@ function includeTitle(code: string): string {
   return t('editor.panelInclude')
 }
 
-/** 点一行：面板模式下只切勾选（不换中栏表单），否则选中这一格 */
+/**
+ * 点一行：**一律选中这一格**（面板模式下也一样 —— 中栏换回元素表单，作者能从这里退出面板模式）。
+ * 勾选只归行里的三态按钮，按钮 `@click.stop` ⇒ 点它不经过这里、也不选中行。
+ */
 function onRowClick(code: string): void {
-  if (inPanelMode.value) {
-    emit('toggle-include', code)
-    return
-  }
   emit('select', code)
 }
 </script>

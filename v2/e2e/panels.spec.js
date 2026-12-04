@@ -343,10 +343,10 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     expect(await includeState(page, '0'), '无关元素 N').toBe('N')
     expect(await includeState(page, '2.1')).toBe('N')
 
-    // 行点击也只切换勾选，不丢掉面板表单
-    await page.locator('[data-state-item="2.1"]').click()
-    expect(await includeState(page, '2.1'), '面板模式下点行 = 勾选').toBe('E')
-    await expect(page.locator(form), '行点击不切走面板表单').toBeVisible()
+    // 勾选按钮只切勾选，不丢掉面板表单
+    await page.locator(include('2.1')).click()
+    expect(await includeState(page, '2.1'), '面板模式下点勾选按钮 = 勾选').toBe('E')
+    await expect(page.locator(form), '点勾选按钮不切走面板表单').toBeVisible()
 
     // 退出面板模式：勾选消失、读写眼睛回来
     await page.locator('[data-node-id="time"]').click()
@@ -631,7 +631,7 @@ test.describe('状态树变化联动（契约 §2.5 / §4.4 / §8.3-4）', () =>
     await page.locator(panelRow('panel-1')).click()
     expect(await includeState(page, '3.1')).toBe('E')
 
-    // 先退出面板模式，再选元素换类型（面板模式下点行只会勾选）
+    // 先退出面板模式，再选元素换类型
     await page.locator('[data-node-id="time"]').click()
     await page.locator('[data-state-item="3"]').click()
     await page.locator('[data-col="middle"] [data-field="type"]').selectOption('array')

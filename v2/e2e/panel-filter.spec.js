@@ -373,7 +373,7 @@ test.describe('复审 P1-1：换类型让筛选失效 ⇒ 同一次更新里摘�
     await expect(page.locator(preview), '前提：筛选真的在筛').not.toContainText(ROLE_NAME.male)
 
     // 选中筛选右侧的目标 2.7（ref），把它换成 text：这条筛选两侧就不再兼容。
-    // 先退出面板模式（面板模式下点状态行只会切勾选，不会选中元素）。
+    // 先退出面板模式（选工作流节点），再选元素换类型。
     await page.locator('[data-node-id="time"]').click()
     await page.locator('[data-state-item="2.7"]').click()
     const typeSelect = page.locator('[data-state-type]')

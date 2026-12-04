@@ -623,3 +623,43 @@ test('校验拦截 · 初始值越界：不写盘；改回合法值后能保存'
   const saved = (await readStorage(page, KEYS.cards))[0]
   expect(saved.state.find((item) => item.code === '2').initial['2.2']).toBe(90)
 })
+
+/**
+ * 普通模式（**没有选中显示面板**）的点击作用域回归：
+ * 行点击 = 选中元素（中栏换成 StateForm），读写眼睛照旧只切节点权限 —— 两者互不冒充。
+ * 面板模式那份判据在 `panels.spec.js`（点行选中元素、勾选按钮只切勾选）。
+ */
+test('普通模式（没选面板）：点行选中元素；读写眼睛照常写进节点的 reads / writable', async ({ page }) => {
+  const base = v5Card()
+  const card = {
+    ...base,
+    // check 的读写清空：2.2 从「未选」出发，点了眼睛才能看见 N ⇒ E
+    chain: base.chain.map((node) => (node.id === 'check' ? { ...node, reads: [], writable: [] } : node)),
+  }
+  const elementOf = (code) => card.state.find((item) => item.code === code)
+  await openEditor(page, card)
+
+  // S1：选中工作流节点 ⇒ 眼睛出现；眼睛点得动，且不选中行、不换中栏
+  await selectNode(page, 'check')
+  await expect(page.locator(readEye('2.2'))).toHaveAttribute('data-on', 'false')
+  await page.locator(readEye('2.2')).click()
+  await expect(page.locator(readEye('2.2')), '读眼睛 N ⇒ E').toHaveAttribute('data-on', 'true')
+  await page.locator(writeEye('2.2')).click()
+  await expect(page.locator(writeEye('2.2')), '写眼睛 N ⇒ E').toHaveAttribute('data-on', 'true')
+  await expect(page.locator('[data-state-item][data-selected="true"]'), '点眼睛不选中行').toHaveCount(0)
+  await expect(page.locator('[data-col="middle"] [data-state-type]'), '中栏仍是节点表单').toHaveCount(0)
+
+  // 点行的名字格 ⇒ 选中元素（S2），中栏换成 StateForm
+  await page.locator(`${row('1.1')} [data-state-name]`).click()
+  await expect(page.locator(selectedRow('1.1'))).toHaveCount(1)
+  await expect(page.locator('[data-col="middle"] [data-field="name"]')).toHaveValue(elementOf('1.1').name)
+  await expect(page.locator('[data-col="middle"] [data-state-type]')).toHaveValue(elementOf('1.1').type)
+  await expect(page.locator('[data-panel-include]'), '没选面板 ⇒ 没有勾选按钮').toHaveCount(0)
+  await expect(page.locator('[data-panel-form]')).toHaveCount(0)
+
+  // 眼睛的改动真的落到了节点上（不是只改了 DOM）
+  expect(await save(page)).toBe(0)
+  const check = (await readStorage(page, KEYS.cards))[0].chain.find((node) => node.id === 'check')
+  expect(check.reads, '读眼睛写进 reads').toEqual(['2.2'])
+  expect(check.writable, '写眼睛写进 writable').toEqual(['2.2'])
+})
