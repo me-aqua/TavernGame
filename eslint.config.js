@@ -1,4 +1,4 @@
-// ESLint 扁平配置（flat config）。
+// ESLint 扁平配置（flat config）—— 只覆盖 `v2/`（仓库里唯一的应用）。
 //
 // 定位：**抓真 bug**，不做风格争论（风格交给 Prettier）。
 // 所以这里只开「错了就是错了」的规则，不写「我更喜欢哪种写法」的规则。
@@ -18,8 +18,7 @@ export default tseslint.config(
       'test-results/**',
       'storybook-static/**',
       'artifacts/**',
-      // v2（独立应用）的生成物：与旧站那几个同类目录一样，是产物不是源码。
-      // ⚠️ 只加这两条 v2 路径 —— 旧站的忽略清单与判定一个字节都没变。
+      // v2 的生成物：与根目录那几个同类目录一样，是产物不是源码
       'v2/storybook-static/**',
       'v2/test-results/**',
       // 本机脚手架目录（.gitignore 里已忽略它）。ESLint 不读 .gitignore，
@@ -38,8 +37,9 @@ export default tseslint.config(
 
   {
     // 开启类型感知 linting：no-floating-promises / no-misused-promises 这类
-    // 「真 bug」规则需要类型信息才工作。用 projectService 让 TS 自己找项目配置。
-    files: ['**/*.{ts,vue}'],
+    // 「真 bug」规则需要类型信息才工作。用 projectService 让 TS 自己找项目配置
+    // （`v2/tsconfig.json`）。
+    files: ['v2/**/*.{ts,vue}'],
     languageOptions: {
       parserOptions: {
         projectService: true,
@@ -51,14 +51,14 @@ export default tseslint.config(
   },
 
   {
-    files: ['**/*.vue'],
+    files: ['v2/**/*.vue'],
     languageOptions: {
       parserOptions: { parser: tseslint.parser },
     },
   },
 
   {
-    files: ['**/*.{ts,vue}'],
+    files: ['v2/**/*.{ts,vue}'],
     plugins: { tavern: commentStyle },
     rules: {
       // 注释规范：函数要有简短中文说明，且不写历史对比（详见插件里的说明）
@@ -90,8 +90,15 @@ export default tseslint.config(
   },
 
   {
-    // 测试与脚本允许更松：要打印、要 any
-    files: ['tests/**/*.ts', 'e2e/**/*.{ts,mjs}', '*.config.ts', '*.config.js'],
+    // 测试、e2e、故事与脚本允许更松：要打印、要 any
+    files: [
+      'v2/tests/**/*.js',
+      'v2/e2e/**/*.js',
+      'v2/stories/**/*.{ts,js}',
+      'v2/scripts/**/*.mjs',
+      'v2/*.config.mjs',
+      '*.config.js',
+    ],
     rules: {
       'no-console': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
@@ -99,38 +106,10 @@ export default tseslint.config(
   },
 
   {
-    // `v2/e2e/**` 的 Playwright 规格从舞台 5 起有 `.ts` 了，而它们**不在 `v2/tsconfig.json` 的
-    // include 里**：测试侧 `.ts` 的类型收口归测试岗（把 e2e 塞进 v2 的类型工程会把构建期的
-    // `v2:typecheck` 绑到测试代码上 —— 实测一塞进去就有 1 条只有测试侧能修的类型错）。
-    // 所以这一档给它们**单独关掉项目服务**：e2e 仍过全部不依赖类型的规则（未用变量 / 相等 /
-    // 注释规范 / 格式），只有两条类型感知规则不跑 —— 它们的 Promise 语义由 Playwright 自己的
-    // `await` 纪律兜。
-    files: ['v2/e2e/**/*.ts'],
+    // Node 侧脚本与配置需要 node 全局变量
+    files: ['v2/scripts/**/*.mjs', 'v2/*.config.mjs', 'v2/stories/harness/**/*.mjs', '*.config.js'],
     languageOptions: {
-      parserOptions: {
-        projectService: false,
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    rules: {
-      '@typescript-eslint/no-floating-promises': 'off',
-      '@typescript-eslint/no-misused-promises': 'off',
-    },
-  },
-
-  {
-    // Node 侧脚本需要 node 全局变量
-    files: ['e2e/**/*.mjs', '.githooks/**/*', 'scripts/**/*.mjs', 'tools/**/*.{js,mjs}', '*.config.js'],
-    languageOptions: {
-      globals: {
-        process: 'readonly',
-        console: 'readonly',
-        Buffer: 'readonly',
-        URL: 'readonly',
-        fetch: 'readonly',
-        WebSocket: 'readonly',
-        setTimeout: 'readonly',
-      },
+      globals: { ...globals.node },
     },
     rules: {
       // 自定义检查脚本里的正则本来就常有转义，不必苛求

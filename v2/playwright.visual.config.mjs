@@ -51,7 +51,7 @@ export default defineConfig({
   webServer: {
     command: `npx vite build --config v2/vite.config.mjs && npx vite preview --config v2/vite.config.mjs --port ${PORT} --strictPort`,
     cwd: REPO,
-    url: `${BASE_URL}/TavernGame/v2/`,
+    url: `${BASE_URL}/TavernGame/`,
     reuseExistingServer: !env.CI,
     timeout: 180_000,
     stdout: 'ignore',

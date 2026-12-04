@@ -1,5 +1,3 @@
-/* global console, process */
-
 /**
  * v2 文件长度闸（老板 2026-11-25 要求）：`v2/` 下的**手写文件**一律不超过 800 行。
  *
@@ -10,7 +8,7 @@
  * 口径：
  *   · **行数 = LF 的个数**（带尾换行的文件因此比 `split('\n').length` 少 1，与「CONTRACT.md
  *     604 行」这个读数同一把尺）；
- *   · 扫描 `v2/` 递归，跳过生成物目录（node_modules / dist / test-results /
+ *   · 扫描 `v2/` 递归，跳过生成物目录（node_modules / dist / coverage / test-results /
  *     playwright-report / storybook-static）与 lockfile —— 那些不是手写的；
  *   · 违规逐个打印 `path: N lines (max 800)`，任一超限即退出码 1。
  *
@@ -24,7 +22,14 @@ const MAX = 800
 const HERE = dirname(fileURLToPath(import.meta.url))
 const V2 = join(HERE, '..')
 const REPO = join(V2, '..')
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'test-results', 'playwright-report', 'storybook-static'])
+const SKIP_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'coverage',
+  'test-results',
+  'playwright-report',
+  'storybook-static',
+])
 const SKIP_FILES = new Set(['package-lock.json'])
 
 /** LF 的个数就是这个文件的行数（口径写在文件头） */

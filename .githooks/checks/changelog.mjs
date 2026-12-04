@@ -1,9 +1,9 @@
 /**
  * 更新日志检查（commit-msg 跑）。
  *
- * 规则：改了东西（`src/` 或 `cards/`，卡是内容、改了就是改了行为）却没在
- * `doc/CHANGELOG.md` 的未发布段记一笔时，`feat` / `fix` / `perf` 三类**拦下提交**，
- * 其它类型**只提醒**；提醒永远跟着「改了东西却没记」这一件事，与拦不拦无关。
+ * 规则：改了产品代码（`v2/src/`）却没在 `doc/CHANGELOG.md` 的未发布段记一笔时，
+ * `feat` / `fix` / `perf` 三类**拦下提交**，其它类型**只提醒**；提醒永远跟着
+ * 「改了东西却没记」这一件事，与拦不拦无关。
  * 判据与逐条情形见 `.team/test/2026-09-17/contract-54.md`。
  *
  * ⚠️ 挂 `commit-msg` 而不是 `pre-commit`：实测（`.team/leader/scratch/2026-09-17/
@@ -14,8 +14,8 @@ import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-/** 「改了东西」的两条线：代码与卡 */
-const CODE_LINE = /^(src|cards)\//
+/** 「改了东西」那一条线：仓库里唯一的产品代码 */
+const CODE_LINE = /^v2\/src\//
 /**
  * 拦下的三类提交；其余类型只提醒。
  *
@@ -41,7 +41,7 @@ export function judge(input = {}) {
   // `pre-commit` 根本不跑、`commit-msg` 的实参是 `.git/MERGE_MSG`），消息文本是第二层保险
   if (input.mergeHead || /^Merge /.test(message)) return released()
 
-  // 判据是「有没有 src/ 或 cards/ 的文件」，**不是**「表空不空」：空表必然一个都没有，
+  // 判据是「有没有 v2/src/ 的文件」，**不是**「表空不空」：空表必然一个都没有，
   // 那是同一条判据（写成两条会多出一条永远走不到的分支 —— 删掉它一条用例都不会红）
   const changed = staged.filter((file) => CODE_LINE.test(file))
   if (!changed.length) return released()
@@ -84,9 +84,9 @@ function changedLines(diff) {
   return { removed, added }
 }
 
-/** `src/` 还是 `cards/` 动了（报错里要能看出是哪条线） */
+/** 说清是哪条线动了（报错里要能看出改的是产品代码） */
 function scopeOf(files) {
-  return files.some((file) => file.startsWith('cards/')) ? '卡与代码' : '代码'
+  return files.some((file) => file.startsWith('v2/src/')) ? '产品代码' : '代码'
 }
 
 /** 未发布那一段的段名；段名改了这里跟着走，不抄第二份 */
@@ -112,7 +112,7 @@ function buildReminder(files) {
 function buildReasons(files, changelogDiff) {
   const listed = files.slice(0, 5).join(', ') + (files.length > 5 ? ' …' : '')
   const reasons = [
-    `改了${scopeOf(files)}：${listed} —— src/ 与 cards/ 都算改了行为，卡是内容，改了就是改了行为。`,
+    `改了${scopeOf(files)}：${listed} —— v2/src/ 是产品代码，改了就是改了行为。`,
   ]
   reasons.push(
     changelogDiff.trim() === ''

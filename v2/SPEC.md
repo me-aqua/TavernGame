@@ -2,7 +2,7 @@
 
 > 版本：2026-11-27 · 阶段 2.2 基线（初始值归根 + 公历三模式 + 三类节日）
 > 位置：仓库内 `v2/`，独立 Vite 应用；**不 import 旧站 `src/` 任何代码**。
-> 部署：GitHub Pages `https://me-aqua.github.io/TavernGame/v2/`；旧站根路径保持只读可用。
+> 部署：GitHub Pages `https://me-aqua.github.io/TavernGame/`（站点根就是这个应用）。
 > 技术：Vue 3 + TypeScript + Vite + Vercel AI SDK；**从 0 写新组件，不 import 旧站 `src/`**；浏览器直连 provider，Key 只存本地。
 
 ## 1. 页面与路由
@@ -153,14 +153,14 @@ runTurn({ card, save, presets, nodePresets, action, onEvent }) → { save, event
 
 ## 7. 构建与部署
 
-- `v2/vite.config.mjs`：`base: '/TavernGame/v2/'`，`build.outDir: '../dist/v2'`。
+- `v2/vite.config.mjs`：`base: '/TavernGame/'`，`build.outDir: '../dist'`（仓库根的 `dist/`）。
 - 根 `package.json` scripts：
-  - `v2:dev` → `vite --config v2/vite.config.mjs`
-  - `v2:build` → `vite build --config v2/vite.config.mjs`
+  - `v2:dev` → `vite --config v2/vite.config.mjs`（根 `dev` 是同一条）
+  - `v2:build` → `v2:lines` + `vite build --config v2/vite.config.mjs`
   - `v2:test` → vitest（v2 测试）
   - `v2:e2e` / `v2:stories` → playwright
-- 部署 workflow：先 `npm run build`（旧站），再 `npm run v2:build`（产物进 `dist/v2`），上传 `dist`。旧站根路径保持。
-- 每阶段完成即可推 `main`，`/v2/` 真浏览器验收。
+- 部署 workflow：`npm run build`（产物进根 `dist/`），上传 `dist`。
+- 每阶段完成即可推 `main`，线上真浏览器验收。
 
 ## 8. 阶段 3 不做
 
@@ -181,5 +181,5 @@ runTurn({ card, save, presets, nodePresets, action, onEvent }) → { save, event
 11. 晨风镇样例（时间 / `1 世界` / `2 玩家`，后两者是 `text` + 空自身值；**`2.4 背包` 是数组**：`2.4.1 物品` / `2.4.2 数量`，初始值短剑 1 / 斗篷 1 / 银币 3）能加载、能跑、能保存；`2.4` 在任何地方都不出现 `.0`。
 12. 组件故事矩阵结构检查通过；整页稳定画面像素基线通过。
 13. 真 key 流式成功、可停止；错误显示中文提示。
-14. `/v2/` 线上可打开，旧站根路径仍可用。
+14. `https://me-aqua.github.io/TavernGame/` 线上可打开。
 15. 编辑器：删状态元素 / 删提示词 / 有未保存改动点返回都要确认（取消不动）；保存成功提示 3 秒后消失；初始值块在中栏下半部分（上半放结构字段，从 ~50% 起、间距 ≥16px、放不下就滚动）；存档编辑器的当前值只在根元素的只读 `[data-current-tree]` 里显示（非根元素没有单格当前值块）；对话页顶栏的回合文字只在 `[data-status]` 里可见，`[data-turn]` 保留为隐藏的测试钩子；改到与 `save.tree` 不兼容时不写盘、错误点名路径。

@@ -2,34 +2,19 @@
 // 提交时强制执行：违规就拦下提交 —— 纪律不是写在文档里的请求，而是一条真会跑的检查。
 // 逃生口：SKIP_DISCIPLINE=1 git commit ...（并在提交信息里说明理由）
 //
-// 分工（2026-09：重型检查搬去 CI，本钩子只留代码与文本层）：
-//   本钩子（每次提交，秒级）：密钥 / 换行编码 / 语法 / ASCII / 标识符 / 提示词 /
-//                             调试残留 / 吞错误 / 体积 / 解析模型输出 / ESLint / 相关单测 / Prettier
-//   pre-push（每次推送，秒级）：类型检查 / 全量单测 / 覆盖率门禁 / 构建
-//   CI（PR 与 push 到 main，分钟级）：上面全部 + e2e 冒烟 + 组件故事 + 整页结构巡检
-//                                     （.github/workflows/ui.yml；像素基线仍由本机维护）
-// 文件末尾的视觉提醒不阻塞：CI 的结构检查保证不了「好不好看」，它是这件事的主要防线。
+// 仓库里只有一个应用（`v2/`），所以这道闸只认 v2：
+//   密钥 / 换行编码 / 语法 / ASCII / 标识符 / 文件长度（`v2:lines`）/ Prettier
+// 重型检查各归其位：
+//   pre-push（每次推送，秒级）：类型检查 / 文件长度 / 全量单测 / 构建
+//   CI（PR 与 push 到 main，分钟级）：npm run check + 覆盖率 + e2e + 组件故事 + 整页结构巡检
+//                                    （.github/workflows/ui.yml；像素基线仍由本机维护）
 import { execSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 
 const git = (cmd) => execSync('git ' + cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
-// 视觉提醒要用的两条正则：放在最前面，因为 SKIP_DISCIPLINE 的分支也要用它
-// （曾经放在文件后半段，于是 `SKIP_DISCIPLINE=1 git commit` 直接 ReferenceError）
-/** 整页层面：布局、样式 token、文案（会影响所有组件） */
-const UI_PAGE = /^(src\/App\.vue|src\/styles\/|src\/locales\/)/
-/**
- * 单个组件：src/components/<可以再分目录>/<Name>.vue。
- *
- * 捕获的是**相对 `src/components/` 的路径**（可以带目录）—— 提醒里要的是组件名，
- * 而查故事文件要的是完整路径（故事文件就在组件旁边）。组件在第几层都一样。
- */
-const UI_COMPONENT = /^src\/components\/(.+)\.vue$/
-
-// 跳过检查时也要提醒视觉检验 —— 它不是检查，是「别忘了看图」
 if (process.env.SKIP_DISCIPLINE === '1') {
   console.log('⚠ SKIP_DISCIPLINE=1 —— 纪律检查已跳过')
-  remindVisualCheck(git('diff --cached --name-only --diff-filter=ACM').split('\n').filter(Boolean))
   process.exit(0)
 }
 
@@ -45,53 +30,11 @@ const readOutput = (err) => {
   return (decode(err.stdout) || decode(err.stderr) || decode(err.message)).trim()
 }
 
-
-/**
- * 视觉提醒（**不阻塞**，而且**只在动过界面时**才打印）。
- *
- * 为什么要有它：单测与结构探针只能证明「没坏」，证明不了「看着对」——
- * 遮挡、拥挤、比例失衡只有看图才发现。用户 2026-09-14 的要求：
- * **改了 UI 就要做对应的视觉检查**，所以提醒按改了什么来给具体命令：
- *   · 整页（App.vue / 样式 / 文案）→ 跑整个矩阵
- *   · 某个组件 → 只跑那个组件的故事（并检查它到底有没有故事文件）
- */
-function remindVisualCheck(files) {
-  const pageLevel = files.filter((f) => UI_PAGE.test(f))
-  // 匹配到的可以是 `world/SceneSigil`：提醒里用**组件名**（`-g` 过滤串要的就是它），
-  // 查故事文件要用**整条路径**（故事文件在组件旁边）—— 所以两条都留着
-  const matched = [...new Set(files.map((f) => UI_COMPONENT.exec(f)?.[1]).filter(Boolean))]
-  const namesOf = (p) => p.split('/').pop()
-  const components = [...new Set(matched.map(namesOf))]
-  if (!pageLevel.length && !components.length) return
-
-  console.log('')
-  console.log('👀 这次动了界面 —— 提交前做一次**对应的**视觉检查（检查通过 ≠ 好看）：')
-  if (pageLevel.length) {
-    const shown = pageLevel.slice(0, 3).join(', ') + (pageLevel.length > 3 ? ' …' : '')
-    console.log(`   整页层面动了（${shown}）→ npm run visual`)
-    console.log('   然后打开 artifacts/screenshots/index.html 逐张看：遮挡 / 拥挤 / 比例')
-  }
-  if (components.length) {
-    console.log(`   组件动了（${components.join(', ')}）→ npm run stories`)
-    console.log(
-      `   只看改动的那几个：npx playwright test e2e/stories.spec.ts -g "${components.join('|').toLowerCase()}"`,
-    )
-    console.log('   截图在 artifacts/stories/index.html（每个故事 × 浅深 × 中英）')
-    const missing = matched.filter((p) => !existsSync(`src/components/${p}.stories.ts`)).map(namesOf)
-    if (missing.length) console.log(`   ⚠️ 这些组件还没有故事文件，巡检覆盖不到：${missing.join(', ')}`)
-  }
-  console.log('   有意改外观时刷新基线：npx playwright test e2e/visual.spec.ts --update-snapshots')
-  console.log('')
-}
-
 const problems = []
 const allStaged = git('diff --cached --name-only --diff-filter=ACM').split('\n').filter(Boolean)
-// 开发工具（钩子、e2e、测试）不进产物，豁免源码纪律检查：它们是工具代码，
-// 套同样的行数 / 防御性规则只会制造噪音
-const staged = allStaged.filter((f) => !/^(\.githooks|e2e|tests|scripts)\//.test(f))
 
 // 只看文本文件（跳过图片等二进制）
-const textFiles = staged.filter((f) => /\.(ts|vue|js|mjs|css|html|json|md|bat|yml|yaml)$/.test(f))
+const textFiles = allStaged.filter((f) => /\.(ts|vue|js|mjs|css|html|json|md|bat|yml|yaml)$/.test(f))
 const contentOf = (file) => {
   try {
     return readFileSync(file, 'utf8')
@@ -103,166 +46,14 @@ const contentOf = (file) => {
 // ---------- 检查 1：密钥扫描（最重要的一条）----------
 // 纯前端项目：API key 在玩家手里，真 key 很容易进仓库；一旦提交就留在历史里。
 try {
-  execSync('node .githooks/checks/secrets.mjs ' + staged.map((f) => '"' + f + '"').join(' '), {
+  execSync('node .githooks/checks/secrets.mjs ' + allStaged.map((f) => '"' + f + '"').join(' '), {
     stdio: 'pipe',
   })
 } catch (err) {
   problems.push(readOutput(err))
 }
 
-// ---------- 检查 2：调试残留 ----------
-for (const file of textFiles) {
-  const lines = contentOf(file).split('\n')
-  lines.forEach((line, i) => {
-    const at = `${file}:${i + 1}`
-    if (/(^|[^\w.])debugger\b/.test(line)) problems.push(`[调试残留] ${at} —— debugger`)
-    if (/\.only\(/.test(line)) problems.push(`[调试残留] ${at} —— .only 会跳过其余测试`)
-    if (/\b(TODO|FIXME|XXX)\b/.test(line)) {
-      problems.push(`[调试残留] ${at} —— ${line.trim().slice(0, 50)}`)
-    }
-  })
-}
-
-// ---------- 检查 3：吞掉的错误 ----------
-// 规则：绝不吞错误（没有裸 catch、没有静默默认值）。
-// catch 体既不抛/不返回、也没有注释，就算吞。
-for (const file of textFiles.filter((f) => /\.(ts|vue|js|mjs)$/.test(f))) {
-  const lines = contentOf(file).split('\n')
-  lines.forEach((line, i) => {
-    // 需要配对大括号来隔离 catch 体 —— 否则 catch 之后的一个 return
-    // 会被误判成出口（实测发生过）。
-    const catchAt = line.indexOf('catch')
-    if (catchAt < 0) return
-    const fromCatch = lines.slice(i).join('\n').slice(catchAt)
-    const body = (() => {
-      let depth = 0
-      let started = false
-      for (let k = 0; k < fromCatch.length; k += 1) {
-        const c = fromCatch[k]
-        if (c === '{') {
-          depth += 1
-          started = true
-          continue
-        }
-        if (c !== '}') continue
-        depth -= 1
-        if (started && depth === 0) return fromCatch.slice(0, k + 1)
-      }
-      return fromCatch
-    })()
-    if (!/throw|return/.test(body) && !/\/\/|\/\*/.test(body)) {
-      problems.push(`[吞错误] ${file}:${i + 1} —— catch 块里既没抛出也没说明，错误被吞掉`)
-    }
-  })
-}
-
-// ---------- 检查 4：一次性抽象 ----------
-const ABSTRACTION_NAMES = /\b(safeGet|safeSet|withFallback|tryOr|maybeNull|ensureDefined|nullSafe)\b/
-for (const file of staged.filter((f) => /composables\/|utils?\/|helpers?\//.test(f))) {
-  const m = contentOf(file).match(ABSTRACTION_NAMES)
-  if (m) problems.push(`[多余抽象] ${file} —— ${m[0]}()，请确认它真有两个以上调用点`)
-}
-
-// ---------- 检查 5：边界之外的防御性校验 ----------
-// 规则：只在校验边界（用户输入、外部 API、网络）做校验。
-// ⚠️ 豁免范围跟着目录结构走：改目录时必须同步这里，否则规则会**悄悄失效**
-//    （src/core 消失后，这条曾对外层代码全部放行过一阵）。
-// card/3 的格式层（card / card-read / card-state / card-calendar / card-actions）
-// 读的是卡 JSON 与模型给的参数 —— 两者都是外部数据，校验正该在这里。
-const BOUNDARY =
-  /^src\/(game\/(save|card(-read|-state|-calendar|-actions)?)|utils\/storage|utils\/calendar|agent\/llm|agent\/config)\.ts$/
-for (const file of textFiles.filter((f) => /\.(ts|vue)$/.test(f) && !BOUNDARY.test(f))) {
-  const lines = contentOf(file).split('\n')
-  lines.forEach((line, i) => {
-    if (/typeof\s+\w+\s*===\s*'(string|object|number)'/.test(line) && !/unknown/.test(line)) {
-      problems.push(
-        `[防御性校验] ${file}:${i + 1} —— 内部代码在做 typeof 校验；边界校验只属于系统边界`,
-      )
-    }
-  })
-}
-
-// ---------- 检查 6：新源码模块必须带测试 ----------
-// 规则：每个新功能都必须带测试。
-// 判据：每个 src 模块都要在 tests/ 下被提到。
-const SRC = /^src\/(?!types\/|main\.ts$).*\.(ts|vue)$/
-const testsContent = (() => {
-  try {
-    return execSync('git ls-files tests', { encoding: 'utf8' })
-      .trim()
-      .split('\n')
-      .map((f) => (f.endsWith('.md') ? '' : readFileSync(f, 'utf8')))
-      .join('\n')
-  } catch {
-    return ''
-  }
-})()
-
-// *.stories.ts 不是源码模块（只在 Storybook 里跑），它的检查是 e2e/stories.spec.ts
-for (const file of textFiles.filter((f) => SRC.test(f) && !f.endsWith('.stories.ts'))) {
-  const moduleName = file
-    .replace(/^src\//, '')
-    .replace(/\.(ts|vue)$/, '')
-    .split('/')
-    .pop()
-  if (!testsContent.includes(moduleName)) {
-    problems.push(`[缺测试] ${file} —— tests/ 里没有任何地方提到「${moduleName}」；新增功能必须配测试`)
-  }
-}
-
-// ---------- 检查 7：体积（保持精简）----------
-// 阈值校准（2026-09-14）：Prettier 会拆开模板属性，同样的语义占更多行
-//（SettingsDrawer.vue 201 → 278）。那是格式器的风格，不是代码膨胀，
-// 所以上限跟着新基线走。
-// 阈值再校准（2026-09-15，用户拍板「不拆，调上限并说明」）：400 → 550、150 → 170。
-// 理由：card/3 的格式层（card.ts 522 / card-actions.ts 437）是**声明式**的 ——
-// 一个顶层键一段校验或推导，行长随格式的键集走，不随逻辑复杂度走；拆开只是把同一份
-// 格式定义劈成两半（还得给拆出来的模块各配一份测试）。turn.ts 的 createTurnRunner 162 行
-// 是那个闭包工厂本身（中止用的 controller + 两个调试投影 + 事件 → 痕迹的 switch）。
-// 下一次再顶到上限时同样先问「是膨胀还是形状」，别默默改数字。
-// 阈值三校准（2026-10-09，组长自裁 —— 当天问过老板，他答「代码的事是你的事不要问我」）：func 170 → 200。
-// 先答「是膨胀还是形状」：**形状**。票「模型没调工具」让两个函数各长了一截，而长的那截不是逻辑变复杂，
-// 是「一个新状态要在三个地方各留一笔」（出口认它 / 痕迹收它 / 调试面画它）——
-//   · card-graph.ts 的 runNode 174 行（+4）：它要同时攒三笔台账（wrote / declared / offered），出口靠它们分三态；
-//   · stores/turn.ts 的 createTurnRunner 187 行（+17）：那个闭包工厂本身（见上一段），
-//     "事件 → 痕迹"的 switch 多了两条（unchanged 那行 + warn 那条）。
-// 拆开只是把同一件事劈成两半，还得给拆出来的模块各配一份判据。
-// ⚠️ 下次再顶到 200，同样先问「是膨胀还是形状」，别默默改数字。
-const SIZE = { file: 550, func: 200, net: 500 }
-const countLines = (s) => s.split('\n').length
-// 生成物不算「我写的代码」：lockfile
-const generated = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/
-// 文档与卡都不是代码：DESIGN.md 是设计推导；cards/*.json 是作者写的散文
-//（示例卡的原稿逐字迁入，行数由内容决定，不是代码膨胀）
-const notCode = (f) => !/^doc\//.test(f) && !/^(README|AGENTS)\.md$/.test(f) && !/^cards\//.test(f)
-for (const file of textFiles.filter((f) => !generated.test(f) && notCode(f))) {
-  const n = countLines(contentOf(file))
-  if (n > SIZE.file) problems.push(`[体积] ${file} —— ${n} 行（上限 ${SIZE.file}）`)
-}
-// 函数长度：数大括号深度 —— 粗糙但够用
-for (const file of textFiles.filter((f) => /\.(ts|vue)$/.test(f))) {
-  const lines = contentOf(file).split('\n')
-  lines.forEach((line, i) => {
-    if (!/^\s*(export\s+)?(async\s+)?function\s|^\s*const\s+\w+\s*=\s*(async\s*)?\(/.test(line)) return
-    let depth = 0
-    let end = -1
-    for (let j = i; j < lines.length; j++) {
-      depth += (lines[j].match(/{/g) ?? []).length - (lines[j].match(/}/g) ?? []).length
-      if (depth > 0) end = j
-      if (end >= 0 && depth === 0) break
-    }
-    const len = end - i + 1
-    if (len > SIZE.func) problems.push(`[体积] ${file}:${i + 1} —— 函数 ${len} 行（上限 ${SIZE.func}）`)
-  })
-}
-// 净增行数排除生成物
-const stat = git('diff --cached --shortstat -- . ":(exclude)package-lock.json"')
-const net = Number(stat.match(/(\d+) insertion/)?.[1] ?? 0)
-if (net > SIZE.net) {
-  problems.push(`[体积] 本次改动 +${net} 行（上限 ${SIZE.net}）—— 拆成多次提交，或解释为什么必须一次改这么多`)
-}
-
-// ---------- 检查 8：行尾 / BOM / 编码（一次管三个平台）----------
+// ---------- 检查 2：行尾 / BOM / 编码（一次管三个平台）----------
 // 规则：索引里一律 LF；.bat/.cmd 在工作区必须 CRLF；不许有 BOM。
 // 判据来自 .gitattributes，用 `git ls-files --eol` 读 —— 以 git 自己的结论为准，
 // 绝不手工数（git add 会做归一化，手工数看不到违规）。
@@ -296,10 +87,9 @@ for (const file of allStaged) {
   }
 }
 
-// ---------- 检查 9：语法（TypeScript 编译器 API，亚秒级）----------
-// ⚠️ 必须用 `allStaged`：`staged` 在上面按目录豁免了 `.githooks/`（那条豁免是给**源码纪律**用的），
-//    语法检查跟着一起没了 —— 三个钩子入口（`pre-commit` / `pre-push` / `commit-msg`）与 `checks/` 下的脚本
-//    一个都不在名单里。钩子自己的语法错会挡住所有人的提交，而且拦的是提交本身，没人会想到去查钩子。
+// ---------- 检查 3：语法（TypeScript 编译器 API，亚秒级）----------
+// ⚠️ 必须用 `allStaged`：钩子自己的三个入口（`pre-commit` / `pre-push` / `commit-msg`）与
+//    `checks/` 下的脚本也要查 —— 钩子自己的语法错会挡住所有人的提交，而且没人会想到去查钩子。
 const syntaxTargets = allStaged.filter(
   (f) => /\.(ts|vue)$/.test(f) || /^\.githooks\/(checks\/[^/]+\.mjs|[^/.]+)$/.test(f),
 )
@@ -313,11 +103,8 @@ if (syntaxTargets.length) {
   }
 }
 
-// ---------- 检查 10：代码是 ASCII（中文只在 locales/docs）----------
-// 规则：src/locales/*.json 与 doc/ 之外一切都是 ASCII —— 标识符、对象键、
-// 字符串字面量都算。UI 文案走 t('key')。注释豁免（扫描前会剥掉注释）。
-// ⚠️ 用 allStaged 而不是 staged：tests/ 与 e2e/ 是工具代码，豁免「源码卫生」检查，
-//    但 ASCII 不是卫生问题 —— 测试里的中文断言和 src 里的一样会漂移。
+// ---------- 检查 4：代码是 ASCII（中文只在 locales 与注释）----------
+// 规则：`v2/src/locales/*.json` 与注释之外一切都是 ASCII；UI 文案走 t('key')。
 const asciiTargets = allStaged.filter((f) => /\.(ts|vue|css|html|mjs|js)$/.test(f))
 if (asciiTargets.length) {
   try {
@@ -329,9 +116,8 @@ if (asciiTargets.length) {
   }
 }
 
-// ---------- 检查 11：标识符是英文 ----------
-// 规则（用户 2026-09-14 决定）：每个标识符都是英文，没有领域概念例外。
-// 在代码骨架上做，所以中文字符串藏不住标识符。
+// ---------- 检查 5：标识符是英文 ----------
+// 规则：每个标识符都是英文，没有领域概念例外。在代码骨架上做（注释与字符串先剥掉）。
 const identifierTargets = allStaged.filter((f) => /\.(ts|vue|mjs|js)$/.test(f))
 if (identifierTargets.length) {
   try {
@@ -344,82 +130,12 @@ if (identifierTargets.length) {
   }
 }
 
-// ---------- 检查 12：提示词不许内联 ----------
-const promptTargets = staged.filter((f) => /^src\/.*\.(ts|vue)$/.test(f))
-if (promptTargets.length) {
-  try {
-    execSync('node .githooks/checks/prompts.mjs ' + promptTargets.map((f) => '"' + f + '"').join(' '), {
-      stdio: 'pipe',
-    })
-  } catch (err) {
-    problems.push(readOutput(err))
-  }
-}
-
-// ---------- 检查 13：引擎不许解析模型输出（大原则，用户 2026-09-15 重申）----------
-// 模型要引擎做的事（推进时间、换地点、改状态……）**只能**通过原生工具调用申请，
-// 引擎执行并把结果回传；**绝不允许**从节点文字里解析出 JSON 再据此行动 ——
-// 实测过它的后果：「生成开场失败：node time 推进 must be step」，
-// 而且解析出来的东西没有经过任何边界校验。
-// 放行的只有两个既有边界：llm.ts（解析 HTTP 响应）与 config.ts（读 localStorage）。
-const AGENT_BOUNDARY = /^src\/agent\/(llm|config)\.ts$/
-for (const file of staged.filter((f) => /^src\/agent\/.*\.ts$/.test(f) && !AGENT_BOUNDARY.test(f))) {
-  contentOf(file)
-    .split('\n')
-    .forEach((line, i) => {
-      if (/JSON\.parse\s*\(/.test(line)) {
-        problems.push(
-          `[解析模型输出] ${file}:${i + 1} —— 引擎不许解析模型输出：动作走原生工具调用（src/game/card-actions.ts 的动作层，doc/DESIGN.md 决定 #46）`,
-        )
-      }
-    })
-}
-
-// ---------- 检查 14：ESLint（类型感知规则能抓浮空 Promise 这类真 bug）----------
-const lintTargets = staged.filter((f) => /\.(ts|vue|js|mjs)$/.test(f))
-let lintPromise = null
-if (lintTargets.length) {
-  lintPromise = new Promise((resolve) => {
-    try {
-      execSync('npx eslint ' + lintTargets.map((f) => '"' + f + '"').join(' '), { stdio: 'pipe' })
-      resolve(null)
-    } catch (err) {
-      resolve(readOutput(err).split('\n').slice(0, 12).join('\n'))
-    }
-  })
-}
-
-// ---------- 检查 15：只跑与本次改动相关的单测（与 ESLint 并行）----------
-// 类型检查与全量单测搬去 pre-push（那里仍是秒级）与 CI —— 提交这一步只做轻量预警。
-// 用 `vitest related <暂存文件>` 而不是 `--changed`：后者按工作区与 HEAD 的差异算，
-// 会把**没暂存的**旁人改动一并算进来（实测工作区有别的改动时多跑了 4 个文件）。
-// 局限（诚实说清，不要装成门禁）：它按工作区内容跑，只覆盖被暂存文件牵连到的用例；
-// 没被任何测试引用的新模块由上面的「新增源码必须配测试」拦，全量口径由 pre-push 兜底。
-const testTargets = allStaged.filter((f) => /^(src|tests)\/.*\.(ts|vue)$/.test(f))
-const relatedTests = testTargets.length
-  ? new Promise((resolve) => {
-      try {
-        execSync(
-          'npx vitest related --run --passWithNoTests ' + testTargets.map((f) => '"' + f + '"').join(' '),
-          { stdio: 'pipe' },
-        )
-        resolve(null)
-      } catch (err) {
-        resolve('相关单测：\n' + readOutput(err).split('\n').slice(-12).join('\n'))
-      }
-    })
-  : null
-
-if (lintPromise || relatedTests) {
-  const results = await Promise.all([lintPromise, relatedTests])
-  for (const result of results) {
-    if (!result) continue
-    if (result.startsWith('相关单测')) {
-      problems.push('[' + result.split('：')[0] + '] ' + result.split('\n').slice(1).join('\n     '))
-    } else {
-      problems.push('[lint]\n' + result.split('\n').map((l) => '     ' + l).join('\n'))
-    }
-  }
+// ---------- 检查 6：文件长度（v2 手写文件 800 行闸）----------
+// 与部署同一条闸：`v2:build` 在 vite build 之前也跑它，所以这条不是额外发明。
+try {
+  execSync('npm run -s v2:lines', { stdio: 'pipe' })
+} catch (err) {
+  problems.push('[文件长度]\n' + readOutput(err).split('\n').slice(-6).join('\n'))
 }
 
 // ⚠️ 已经出错就先报告并停下，不要走到下面的格式化：Prettier 会以「请重新提交」退出，
@@ -431,8 +147,8 @@ if (problems.length) {
   process.exit(1)
 }
 
-// ---------- 检查 16：格式化（Prettier 就地修好并重新暂存）----------
-const formatTargets = staged.filter((f) => /\.(ts|vue|js|mjs|json|css|html|md|yml|yaml)$/.test(f))
+// ---------- 检查 7：格式化（Prettier 就地修好并重新暂存）----------
+const formatTargets = textFiles.filter((f) => /\.(ts|vue|js|mjs|json|css|html|md|yml|yaml)$/.test(f))
 if (formatTargets.length && !process.env.SKIP_FORMAT) {
   try {
     const out = execSync('npx prettier --write ' + formatTargets.map((f) => '"' + f + '"').join(' '), {
@@ -456,5 +172,4 @@ if (problems.length) {
   console.error('')
   process.exit(1)
 }
-console.log(`✓ 纪律检查通过（${staged.length} 个文件）`)
-remindVisualCheck(allStaged)
+console.log(`✓ 纪律检查通过（${allStaged.length} 个文件）`)

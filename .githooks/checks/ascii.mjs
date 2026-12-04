@@ -1,15 +1,14 @@
 /**
  * 代码必须 ASCII（pre-commit 跑）。
  *
- * 规则（用户 2026-09-14 明确要求）：除 locale 文件与 doc/ 之外，**一切都是 ASCII** ——
- * 标识符、对象键、字符串字面量。中文住在 src/locales/*.json 与 doc/*.md，别处没有。
+ * 规则（用户 2026-09-14 明确要求）：除文案表与 doc/ 之外，**一切都是 ASCII** ——
+ * 标识符、对象键、字符串字面量。中文住在 `v2/src/locales/*.json` 与 `doc/*.md`，别处没有。
  *
  * 为什么值得一个钩子：混排源码是工具链隐患 —— 换个说法的人 grep 不到，
  * 每次把中文文案复制进代码都是一次注定被遗忘的翻译。
  *
  * 中文**注释**放行（注释不进产物，本项目的论证就是用中文写的）；
- * 提示词内容也放行（它在 prompts/*.md 里）。检查前只去掉注释：
- * 字符串字面量保留，因为代码里的中文字面量正是要抓的东西。
+ * 检查前只去掉注释：字符串字面量保留，因为代码里的中文字面量正是要抓的东西。
  */
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -28,37 +27,28 @@ const FILE_EXT = /\.(ts|tsx|vue|css|html|js|mjs|cjs)$/
 /** 生成物与第三方目录，不该我们修 */
 const SKIP = /(^|\/)(node_modules|dist|coverage)\//
 /** locale 表是唯一允许中文常住的地方 */
-const LOCALES = /^src\/locales\//
+const LOCALES = /^v2\/src\/locales\//
 /**
- * 转 Vue 之前的静态页，仍与应用一起发布。它是内容不是代码，和 doc/ 一样用中文写；
- * 与其让工具去改作者的文本，不如排除在检查外。
- */
-const STATIC_CONTENT = /^public\/.*\.html$/
-/**
- * 测试与工作台代码：e2e spec 与 Storybook 故事。
+ * 测试与工作台代码：e2e spec、单测、Storybook 故事。
  *
- * 它们里面的中文是**假数据与失败信息**，不是产品文案（产品文案只能由 src/locales/
+ * 它们里面的中文是**假数据与失败信息**，不是产品文案（产品文案只能由 v2/src/locales/
  * 经 t() 给出）。用户 2026-09-14：「用正常的中文在新写的 e2e 里」——
- * 所以这两处不按源码那套 ASCII 规则查。
- *
- * v2（`v2/` 独立应用）按同一套口径加进来：`v2/tests/`（单测）、`v2/e2e/`（Playwright）、
- * `v2/stories/`（组件故事与它的巡检夹具）。⚠️ **只加 v2 的这几支** ——
- * 旧站 `tests/` 不在豁免里，那边的规矩一个字节都没变。
+ * 所以这几处不按源码那套 ASCII 规则查。
  */
-const TEST_TOOL = /^e2e\/|^v2\/e2e\/|^v2\/tests\/|^v2\/stories\/|\.stories\.ts$/
+const TEST_TOOL = /^v2\/e2e\/|^v2\/tests\/|^v2\/stories\/|\.stories\.ts$/
 /**
- * 开发者工具与工作台：钩子自己的检查脚本、卡渲染器、Storybook 配置。
+ * 开发者工具与工作台：钩子自己的检查脚本、eslint 的注释规范插件、Storybook 配置。
  *
  * 它们的中文是**给开发者看的输出**（和 doc/ 同类），不进产品产物 —— 所以 e2e/故事
  * 一样放行。⚠️ 这份清单要跟目录结构一起维护：新开一个 dev-only 目录就把它加进来，
  * 否则要么突然被拦，要么反过来 —— 把产品代码放进这些目录就绕过了检查。
  */
-const DEV_TOOL = /^(\.githooks\/|tools\/|\.storybook\/)/
+const DEV_TOOL = /^(\.githooks\/|tools\/|v2\/\.storybook\/)/
 
 /**
  * 扫一份源码：去掉注释之后逐行找非 ASCII，报出**行号与那些字符**。
  *
- * ⚠️ 纯函数（只吃字符串、不碰磁盘）：判据在 `tests/ascii-check.test.ts` 里直接调它 ——
+ * ⚠️ 纯函数（只吃字符串、不碰磁盘）：判据可以在进程内直接调它 ——
  *    于是 import 本模块**不许有任何副作用**，干活的入口在文件末尾那道 guard 里。
  */
 export function hitsOf(source) {
@@ -68,14 +58,13 @@ export function hitsOf(source) {
     .filter((hit) => hit.chars !== '')
 }
 
-/** 这一次该查哪些文件：locale / 静态页 / 测试工具 / 开发工具都不查 */
+/** 这一次该查哪些文件：文案表 / 测试工具 / 开发工具都不查 */
 function targetsOf(paths) {
   return paths.filter(
     (f) =>
       FILE_EXT.test(f) &&
       !SKIP.test(f) &&
       !LOCALES.test(f) &&
-      !STATIC_CONTENT.test(f) &&
       !TEST_TOOL.test(f) &&
       !DEV_TOOL.test(f),
   )
@@ -101,7 +90,7 @@ function main() {
   if (hits.length) {
     console.error('\n✖ 代码里出现了非 ASCII 字符，已阻止提交：\n')
     for (const h of hits) console.error('  ' + h)
-    console.error('\n  中文只允许出现在：src/locales/*.json、prompts/*.md、注释、doc/。')
+    console.error('\n  中文只允许出现在：v2/src/locales/*.json、注释、doc/。')
     console.error("  文案一律走 t('some.key')，然后加进 locale 文件。\n")
     process.exit(1)
   }

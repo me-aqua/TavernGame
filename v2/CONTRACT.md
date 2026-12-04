@@ -15,7 +15,7 @@
 ```text
 v2/
   index.html  SPA: #app + /src/main.ts（纯 ASCII）
-  vite.config.mjs  root v2/, base '/TavernGame/v2/', outDir '../dist/v2', plugin vue()
+  vite.config.mjs  root v2/, base '/TavernGame/', outDir '../dist', plugin vue()
   tsconfig.json  strict + include src/**/*.ts|vue + stories/**/*.ts + .storybook/**/*.ts
   scripts/check-lines.mjs  v2 文件长度闸（800 行）
   src/  main.ts  router.ts  i18n.ts  env.d.ts
@@ -27,7 +27,7 @@ v2/
        panel-values 管渲染值 → 人话字符串（数字 / 时间 / 引用投影 / 缺值）与扁平列表的宽度估算
        panel-filter 管面板取等筛选：字段 / 目标白名单、默认等值、求值（`matchesPanelFilter`）、筛选校验与重挂
     components/*.vue  pages/ HomePage.vue EditorPage.vue PlayPage.vue SettingsPage.vue  locales/zh-CN.json  data/sample-card.json  styles/*.css
-  tests/  vitest（node，被测 src/core/**）  e2e/  Playwright（dist/v2）  stories/ .storybook/  组件故事与巡检
+  tests/  vitest（node，被测 src/core/**）  e2e/  Playwright（根 dist/）  stories/ .storybook/  组件故事与巡检
 ```
 
 **硬边界**
@@ -576,15 +576,15 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 | `npm run v2:test`       | vitest 跑 `v2/tests/**/*.test.js`（node 环境，被测模块是 `src/core/**/*.ts`） |
 | `npm run v2:test:watch` | 同上，watch                                                                   |
 | `npm run v2:typecheck`  | `vue-tsc --noEmit -p v2/tsconfig.json`                                        |
-| `npm run v2:build`      | `v2:lines` 后 `vite build --config v2/vite.config.mjs`，产物进 `dist/v2`      |
-| `npm run v2:e2e`        | Playwright 跑 `v2/e2e/**/*.spec.js`（构建 `dist/v2` + `vite preview`）        |
+| `npm run v2:build`      | `v2:lines` 后 `vite build --config v2/vite.config.mjs`，产物进根 `dist/`      |
+| `npm run v2:e2e`        | Playwright 跑 `v2/e2e/**/*.spec.js`（构建根 `dist/` + `vite preview`）        |
 | `npm run v2:dev`        | `vite --config v2/vite.config.mjs`                                            |
 | `npm run v2:lines`      | `v2/` 手写文件 800 行闸（按 LF 数；`scripts/check-lines.mjs`）                |
 | `npm run v2:stories`    | 构建 Storybook 后跑组件故事巡检                                               |
 | `npm run v2:visual`     | 整页像素基线（chromium，`maxDiffPixelRatio` 见配置）                          |
 
-- 配置在 `v2/vitest.config.mjs` / `v2/playwright.config.mjs` / `v2/playwright.stories.config.mjs` / `v2/playwright.visual.config.mjs` / `v2/tsconfig.json` / `v2/vite.config.mjs`；旧站的 `vitest.config.ts` / `playwright.config.ts` / `tsconfig.app.json` 一个字节都不动。
-- `v2/vite.config.mjs` 里的 `root` 必须显式写成 `v2/`；`build.outDir` 相对 `root` 解析：`root: v2/` + `outDir: '../dist/v2'` 落在仓库的 `dist/v2`。
+- 配置在 `v2/vitest.config.mjs` / `v2/playwright.config.mjs` / `v2/playwright.stories.config.mjs` / `v2/playwright.visual.config.mjs` / `v2/tsconfig.json` / `v2/vite.config.mjs`。
+- `v2/vite.config.mjs` 里的 `root` 必须显式写成 `v2/`；`build.outDir` 相对 `root` 解析：`root: v2/` + `outDir: '../dist'` 落在仓库根的 `dist/`。
 
 ### 9.2 测试用的数据与状态
 
@@ -660,4 +660,4 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 ### 9.6 本契约不覆盖
 
 - 组件故事 / 像素基线（`v2:stories` / `v2:visual` 是另外两层）· 导入导出 · 节点类型切换 / 节点复制 / 每节点自定义工具 · **字典 / 键字段 / item 排序拖动 / 每项不同字段 / ref 的写穿与嵌套投影**（已做：数组容器值与整表 / 整列替换、编辑器增删 item 与字段、类型转换、**所有 item 的隐藏 id**、**`ref` 引用类型及其读写 / 删除 / 转换**）· **数组 ⇄ 时间 / 数组 → 结构体 / 数组子树里的对象字段换类型**· **未使用状态元素按语义判断（只看有没有读写覆盖）** · 存档编辑器的结构修改 · 重生成 · 连接测试 · token 费用 · 多语言 · 自定义主题色 · **显示面板的自定义模板 / 任意布局 DSL / 每面板 CSS · 面板内搜索 · 多条件筛选 / `!=`·`>`·`contains`·正则 / 容器整体相等 / 数组按元素包含 / 筛选结果排序与二次筛选 · 图表 / 图片 / 富文本 · 首页与存档列表的面板展示 · 面板级权限**（已做：卡上的左右面板表、三态勾选、渲染模型、编辑器列表 / 表单 / 预览、游戏页三栏与高度水填、**一块面板一个取等筛选**、**嵌套 / 块容器记录的显示顺序拖拽**）。
-- 线上 `/v2/` 可打开、旧站根路径仍可用：人工 + 发布流程，不属本文行为判据。
+- 线上 `https://me-aqua.github.io/TavernGame/` 可打开：人工 + 发布流程，不属本文行为判据。

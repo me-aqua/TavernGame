@@ -36,7 +36,7 @@ export {
 }
 
 /** 线上/本地产物都挂在这个路径下（`v2/vite.config.mjs` 的 base） */
-export const APP_PATH = '/TavernGame/v2/'
+export const APP_PATH = '/TavernGame/'
 
 /** 与产品代码共用同一份键名；写错了这里会当场变红（读不到东西） */
 export const KEYS = {

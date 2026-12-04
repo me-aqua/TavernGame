@@ -4,9 +4,9 @@
 #  ⚠️ 前提：仓库的 Settings → Pages → Source 必须选
 #     **GitHub Actions**（不是 "Deploy from a branch"）。
 #
-#  为什么改成 Actions 而不是「从分支根目录发布」：
-#     重构后仓库根目录是**源码**（Vue + TypeScript），浏览器不能直接跑，
-#     必须先用 Vite 构建出 dist/ 才能发布。
+#  站点就是 `v2/`（仓库里唯一的应用）：`npm run build` 先跑类型检查与文件长度闸，
+#  再由 `v2/vite.config.mjs` 把产物写进**仓库根**的 `dist/`，这里上传那个 `dist`。
+#  线上地址：https://me-aqua.github.io/TavernGame/
 # ============================================================
 name: Deploy to GitHub Pages
 
@@ -40,14 +40,9 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      - name: 构建（含类型检查）
+      # 类型检查 + 文件长度闸（v2:lines）+ vite build；产物落在仓库根 dist/
+      - name: 构建
         run: npm run build
-
-      # v2 是独立的 Vite 应用，产物落在 dist/v2；必须在旧站之后构建 ——
-      # 旧站的 vite build 会清空 dist/，顺序反了就会把 v2 抹掉。
-      # v2:build 自己先跑文件长度闸（v2:lines），所以部署绕不过那道闸。
-      - name: 构建 v2（含文件长度闸）
-        run: npm run v2:build
 
       - uses: actions/configure-pages@v6
 

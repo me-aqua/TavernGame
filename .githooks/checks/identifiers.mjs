@@ -5,8 +5,7 @@
  * 常量、类型、属性，没有「领域概念」例外：中文标识符既不好读，又是一致性与工具链
  * 隐患（没有词边界、grep 别扭、不读中文的人看不懂）。
  *
- * 中文只留在：提示词内容（prompts/*.md）、面向用户的字符串与工具描述（i18n 那步处理）、
- * 注释。
+ * 中文只留在：面向用户的字符串（`v2/src/locales/*.json`，经 `t()` 取）、注释。
  *
  * 检测在去掉注释与字符串的代码上做：中文文本不会误报，中文标识符也藏不到字符串里。
  * 注释有三种写法（`//`、`/*` 那种块注释、模板里的 `<!-- -->`），三种都算注释。
@@ -23,7 +22,7 @@ const ASSIGNMENT = /(?:^|[,{(\s])([^\s,(){}:=]+)\s*[=:]/
 /**
  * 扫一份源码：去掉注释与字符串之后，还有哪些非 ASCII 标识符。
  *
- * ⚠️ 纯函数（只吃字符串、不碰磁盘）：判据在 `tests/identifiers-check.test.ts` 里直接调它 ——
+ * ⚠️ 纯函数（只吃字符串、不碰磁盘）：判据可以在进程内直接调它 ——
  *    于是 import 本模块**不许有任何副作用**，干活的入口在文件末尾那道 guard 里。
  */
 export function hitsOf(source) {
@@ -72,7 +71,7 @@ function main() {
   if (hits.length) {
     console.error('\n✖ 存在非英文标识符，已阻止提交：\n')
     for (const h of hits) console.error('  ' + h)
-    console.error('\n  中文只应出现在：prompts/*.md、给玩家看的文案、注释。')
+    console.error('\n  中文只应出现在：v2/src/locales/*.json（给玩家看的文案）、注释。')
     console.error('  变量/函数/参数/类型名一律英文。\n')
     process.exit(1)
   }

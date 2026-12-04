@@ -1,14 +1,13 @@
 #!/usr/bin/env node
-// pre-push 检查：只留秒级的本地门禁 —— 类型 / 全量单测 / 覆盖率 / 构建。
+// pre-push 检查：只留秒级的本地门禁 —— 类型 / 文件长度 / 全量单测 / 构建。
 //
-// 分工（2026-09：重型检查搬去 CI）：
-//   pre-commit（每次提交，秒级）：密钥 / 换行编码 / 语法 / ASCII / 标识符 / 提示词 /
-//                                调试残留 / 吞错误 / 体积 / ESLint / 相关单测 / Prettier
-//   本文件（每次推送，秒级）：类型检查 / 全量单测 / 覆盖率门禁 / 构建
-//   CI（PR 与 push 到 main，分钟级）：上面全部 + e2e 冒烟 + 组件故事 + 整页结构巡检
-//                                     （.github/workflows/ui.yml，失败时传截图与 trace）
+// 仓库里只有一个应用（`v2/`），所以这里每一格都是 v2：
+//   pre-commit（每次提交，秒级）：密钥 / 换行编码 / 语法 / ASCII / 标识符 / 文件长度 / Prettier
+//   本文件（每次推送，秒级）：类型检查 / 文件长度 / 全量单测 / 构建
+//   CI（PR 与 push 到 main，分钟级）：npm run check + 覆盖率 + e2e + 组件故事 + 整页结构巡检
+//                                    （.github/workflows/ui.yml，失败时传截图与 trace）
 //
-// 浏览器检查为什么不在本地钩子里：单机一次几十秒（e2e ~10s、stories ~19s、visual ~50s），
+// 浏览器检查为什么不在本地钩子里：单机一次几十秒（e2e / stories / visual 各自要起服务），
 // 而 CI 每次都会跑；想看界面时手动 npm run e2e / npm run stories / npm run visual。
 // ⚠️ CI 只有在**分支保护要求它通过**时才真拦得住；main 目前没开保护（见 checks skill）。
 import { execSync } from 'node:child_process'
@@ -30,10 +29,10 @@ const readOutput = (err) => {
 }
 
 const tasks = [
-  { name: '类型检查', command: 'npm run -s typecheck' },
-  { name: '全量单测', command: 'npm run -s test' },
-  { name: '覆盖率门禁', command: 'npm run -s test:coverage' },
-  { name: '构建', command: 'npm run -s build' },
+  { name: '类型检查', command: 'npm run -s v2:typecheck' },
+  { name: '文件长度', command: 'npm run -s v2:lines' },
+  { name: '全量单测', command: 'npm run -s v2:test' },
+  { name: '构建', command: 'npm run -s v2:build' },
 ]
 
 const failures = []

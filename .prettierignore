@@ -3,7 +3,6 @@ dist/
 coverage/
 node_modules/
 package-lock.json
-public/mea-avatar.jpg
 
 # 文档里有大量手工排版的中文行宽，Prettier 会打乱（proseWrap: preserve 已尽力，仍不动它们）
 doc/
@@ -15,11 +14,12 @@ doc/
 .githooks/pre-commit
 .githooks/pre-push
 
-# 卡与它的渲染产物：手工排版（一行一条，diff 干净）—— 重排会毁掉「改卡能被评审」这个选型理由
-cards/
-
 # 检查脚本与三道钩子同性质：它们在提交中途被执行，绝不自动格式化
 .githooks/checks/
+
+# 内置示例卡：作者手写的内容（一行一条、diff 干净），不是代码。
+# 重排它会让「改卡能被评审」这件事失效 —— 与当年 cards/ 不格式化的理由同一条。
+v2/src/data/sample-card.json
 
 # 队伍的工作区：笔记是手写排版（表格列宽不齐就报错），而且它不进仓库
 .team/
