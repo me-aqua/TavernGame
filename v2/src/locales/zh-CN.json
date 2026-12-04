@@ -528,6 +528,7 @@
   "issue.panelShowNames": "面板 {id} 的 showNames 必须是布尔值",
   "issue.panelItems": "面板 {id} 的 items 必须是字符串数组",
   "issue.panelItemMissing": "面板 {id} 引用的状态元素 {code} 不在状态树里",
+  "issue.panelBlockOrder": "面板 {id} 的 blockOrder 必须是块键的非空字符串数组",
   "issue.panelSideLimit": "{side}最多 5 块面板",
   "issue.panelFilterShape": "面板 {id} 的筛选形状不对（需要 来源 / 字段 / 等值 三格）",
   "issue.panelFilterSource": "面板 {id} 的筛选来源 {code} 不是这块面板渲染时经过的数组 / 字典（选中的集合根，或选中项的祖先集合）",

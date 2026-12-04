@@ -33,6 +33,15 @@ export interface EditorPanelsOptions {
   clearOthers: () => void
   /** 非预期错误交回页面显示（不吞） */
   fail: (cause: unknown) => void
+  /**
+   * 存档模式才有：块行顺序属于**这一份存档**（`panelOrder`），不属于卡草稿。
+   * 给了 ⇒ 预览的生效顺序与拖完写回都走它；不给（卡编辑器）⇒ 用卡上的 `blockOrder`、写进卡草稿。
+   */
+  saveOrder?: {
+    read: () => Record<string, string[]> | undefined
+    /** 换整份 `panelOrder`（页面负责换成新存档 + 标脏） */
+    update: (panelOrder: Record<string, string[]>) => void
+  }
 }
 
 /** 编辑器的面板表、选中项与全部面板动作 */
@@ -51,6 +60,8 @@ export function useEditorPanels(options: EditorPanelsOptions): {
   panelTriOf: (code: string) => PanelTri
   patchPanelOf: (patch: Partial<DisplayPanel>) => void
   remapForState: (next: Card, mapping: Map<string, string | undefined>) => Card
+  panelBlockOrderOf: (panel: DisplayPanel) => string[] | undefined
+  reorderPanelBlocks: (order: string[]) => void
 } {
   const selectedPanelId = options.selected
 
@@ -221,6 +232,23 @@ export function useEditorPanels(options: EditorPanelsOptions): {
     return { ...next, panels: { left: tables.left.map(keep), right: tables.right.map(keep) } }
   }
 
+  /** 这块面板**生效的**块行顺序：存档模式优先这一局存档的 `panelOrder`，其余用卡上的 `blockOrder` */
+  function panelBlockOrderOf(panel: DisplayPanel): string[] | undefined {
+    return options.saveOrder?.read()?.[panel.id] ?? panel.blockOrder
+  }
+
+  /** 预览里拖完块行：存档模式写这一份存档的 `panelOrder`，卡模式写卡草稿的 `blockOrder` */
+  function reorderPanelBlocks(order: string[]): void {
+    const panel = selectedPanel.value
+    if (panel === null) return
+    const saveOrder = options.saveOrder
+    if (saveOrder !== undefined) {
+      saveOrder.update({ ...saveOrder.read(), [panel.id]: order })
+      return
+    }
+    patchPanelOf({ blockOrder: order })
+  }
+
   return {
     tables,
     selectedPanel,
@@ -236,5 +264,7 @@ export function useEditorPanels(options: EditorPanelsOptions): {
     panelTriOf,
     patchPanelOf,
     remapForState,
+    panelBlockOrderOf,
+    reorderPanelBlocks,
   }
 }

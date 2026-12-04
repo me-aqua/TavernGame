@@ -168,6 +168,8 @@ const {
   panelTriOf,
   patchPanelOf,
   remapForState,
+  panelBlockOrderOf,
+  reorderPanelBlocks,
 } = useEditorPanels({
   current: () => card.value,
   update: (next) => updateCard(() => next),
@@ -179,6 +181,8 @@ const {
     selectedPromptId.value = null
   },
   fail: (cause) => (error.value = asAppError(cause)),
+  /** 存档模式：块行顺序属于这一份存档（写它 + 标脏；卡快照一个字不动） */
+  saveOrder: editingSave ? { read: () => save.value?.panelOrder, update: savePanelOrder } : undefined,
 })
 
 /** 页栏标题：卡名（存档模式是快照里的名字）；还没读出来时显示目标 id */
@@ -259,6 +263,20 @@ function writeCard(next: Card): void {
   storage().saveCardsLoose(entries.map((entry) => entry.raw))
 }
 
+/** 草稿改过：标脏 + 收起成功提示（不写盘） */
+function markDirty(): void {
+  dirty.value = true
+  hideSaved()
+}
+
+/** 存档模式写块行顺序：只换 `panelOrder` 这一格（卡快照 / 树 / 事件一个字不动），保存时才落盘 */
+function savePanelOrder(panelOrder: Record<string, string[]>): void {
+  const current = save.value
+  if (current === null) return
+  save.value = { ...current, panelOrder }
+  markDirty()
+}
+
 /** 存档模式：快照 + 这一份自己的模型映射一起换进 `tg2.saves` 那一行，别的存档原样带回 */
 function writeSave(next: Card): void {
   const current = save.value
@@ -285,9 +303,7 @@ function updateCard(mutate: (current: Card) => Card): void {
   if (!current) return
   snapshot()
   card.value = mutate(current)
-  dirty.value = true
-  // 一改草稿就收起上一次的成功提示（不必等 3 秒计时器）
-  hideSaved()
+  markDirty()
 }
 
 function patchNode(nodeId: string, patch: Partial<ChainNode>): void {
@@ -472,8 +488,7 @@ function setCurrentValue(path: string, value: TreeValue): void {
   const current = save.value
   if (!current) return
   save.value = { ...current, tree: { ...current.tree, [path]: value } }
-  dirty.value = true
-  hideSaved()
+  markDirty()
 }
 
 /**
@@ -674,6 +689,7 @@ function goBack(): void {
         :preset-id="selectedNode ? presetIdFor(selectedNode.id) : ''"
         :structure-locked="editingSave"
         :current-tree="save?.tree"
+        :panel-block-order="selectedPanel ? panelBlockOrderOf(selectedPanel) : undefined"
         @patch-node="patchNode"
         @preset="choosePreset"
         @patch-element="patchElement"
@@ -683,6 +699,7 @@ function goBack(): void {
         @time-mode="requestTimeMode"
         @patch-prompt="patchPrompt"
         @patch-panel="patchPanelOf"
+        @panel-order="reorderPanelBlocks"
       />
 
       <div

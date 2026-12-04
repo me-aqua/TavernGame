@@ -13,6 +13,7 @@
  */
 import { t } from '../i18n'
 import { AppError } from './errors'
+import { isBlockOrder } from './panel-order'
 import {
   cardIssues,
   dictionaryValueIssues,
@@ -236,6 +237,20 @@ function validateSnapshots(value: unknown): void {
 }
 
 /**
+ * 玩家拖出来的块行顺序（有才判）：`{ [面板 id]: 块键[] }`。
+ * 每一格都得是非空字符串数组（与卡上 `blockOrder` 同一把尺）；面板 id 是不是现卡上的不管
+ * —— 卡改了之后留下的过期面板不会把存档判坏，渲染层那几块面板不存在就不显示。
+ */
+function validatePanelOrder(value: unknown): void {
+  if (value === undefined) return
+  if (!isRecord(value)) throw badField('save.panelOrder')
+  for (const [panelId, order] of Object.entries(value)) {
+    if (panelId === '') throw badField('save.panelOrder')
+    if (!isBlockOrder(order)) throw badField(`save.panelOrder.${panelId}`)
+  }
+}
+
+/**
  * 存档校验。给了 `card` 就一并核对「游戏卡 id 对得上」「状态树**覆盖全部值路径**且没有多余键」——
  * 这是引擎入场那一步用的形态；存储层读盘时没有卡可比，只校验它自己那一半（时间必须是六格）。
  */
@@ -262,6 +277,7 @@ export function validateSave(save: Save, card?: Card): void {
   }
   validateFailedTurn(save.failedTurn)
   validateSnapshots(save.snapshots)
+  validatePanelOrder(save.panelOrder)
   if (!isRecord(save.tree)) throw badField('save.tree')
   // 值的形状分两半：时间只住在 `0`（给了卡按卡的模式判，没给卡三种形状都收）；
   // 其它值要么是标量，要么是数组 / item 对象 —— 后者有卡时由下面的类型段按字段形状严格判，

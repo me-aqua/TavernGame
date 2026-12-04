@@ -7,6 +7,9 @@
  *   · `filter` 只作用于它自己那个集合根的条目，渲染前求值（`panel-filter.ts`），不写状态；
  *   · `renderPanelModel` 只产模型 —— 编辑器预览与游戏页用同一份，宽度由调用方给；
  *   · 面板引用与 `reads` / `writable` 是两套独立数据，互不影响。
+ *
+ * 块行的显示顺序（`panel.blockOrder`）只在这里落地：模型给每个记录 / 分组节点带 `orderKey` / `parentKey`，
+ * 收尾时逐层按卡上的顺序重排（`core/panel-order.ts`）；它不改状态、不进存档树、不改 `items`。
  */
 import { t } from '../i18n'
 import { AppError } from './errors'
@@ -19,20 +22,11 @@ import {
   parentOfCode,
 } from './state-codes'
 import { copyPanelFilter, matchesPanelFilter, panelFilterIssues, remapPanelFilter } from './panel-filter'
+import { blockPathOf, isBlockOrder, orderPanelNodes, structPathOf } from './panel-order'
+import { keyOf, minWidthOf, ownTextOf, valueTextOf } from './panel-values'
 import { sortedEntriesOf } from './state-values'
-import { refValueOf } from './state-ref-type'
-import { formatTime } from './timevalue'
 import type { CardIssue } from './state-issues'
-import type {
-  Card,
-  DisplayPanel,
-  PanelFilter,
-  PanelList,
-  PanelTables,
-  StateElement,
-  TimeValue,
-  Tree,
-} from './types'
+import type { Card, DisplayPanel, PanelFilter, PanelList, PanelTables, StateElement, Tree } from './types'
 
 /** 每张表最多 5 块面板（两侧各 5 ⇒ 合计 ≤10 是推导出来的，不再单列一条校验） */
 export const MAX_PANELS_PER_SIDE = 5
@@ -69,6 +63,10 @@ export interface PanelRecordNode {
   key?: string
   keyName?: string
   own?: string
+  /** 这一行在面板里的块键（多层路径）；平级比较靠它排位 */
+  orderKey: string
+  /** 同级的归属块键（顶层 = 空串）—— 只有同一个父块的相邻行才能互相换序 */
+  parentKey: string
   children: PanelNode[]
 }
 
@@ -84,6 +82,10 @@ export interface PanelGroupNode {
   kind: 'group'
   keyName: string
   keyValue: string
+  /** 这一组在面板里的块键（多层路径）；平级比较靠它排位 */
+  orderKey: string
+  /** 同级的归属块键（顶层 = 空串） */
+  parentKey: string
   children: PanelNode[]
 }
 
@@ -118,6 +120,7 @@ function copyPanel(panel: DisplayPanel): DisplayPanel {
     showNames: panel.showNames,
     items: [...panel.items],
     ...(panel.filter === undefined ? {} : { filter: copyPanelFilter(panel.filter) }),
+    ...(panel.blockOrder === undefined ? {} : { blockOrder: [...panel.blockOrder] }),
   }
 }
 
@@ -360,58 +363,6 @@ function stateHas(card: Card, code: string): boolean {
   return card.state.some((element) => element.code === code)
 }
 
-/** 缺值的占位（「—」） */
-function missingText(): string {
-  return t('editor.panelMissing')
-}
-
-/**
- * 渲染模型里的一格值 —— **一律是人话字符串**：数字 `String`；时间走 `formatTime`；
- * 引用给投影文字（字典键值 + 投影字段，不出现裸 id / `[object Object]`）；缺值「—」。
- */
-function valueTextOf(card: Card, element: StateElement, value: unknown, tree: Tree): string {
-  if (value === undefined || value === null) return missingText()
-  if (element.type === 'time') return formatTime(value as TimeValue, element.timeMode ?? 'year-minute')
-  if (element.type === 'ref') {
-    const projection = refValueOf(card.state, element, value, tree)
-    if (!isRecord(projection)) return missingText()
-    const parts = Object.values(projection)
-      .filter((item) => item !== undefined && item !== null && String(item) !== '')
-      .map((item) => String(item))
-    return parts.length === 0 ? missingText() : parts.join(' / ')
-  }
-  if (typeof value === 'number') return String(value)
-  if (typeof value === 'string') return value
-  return missingText()
-}
-
-/** 文本的估算宽度（CJK 13px、其余 7px；列并排所需的最小宽度用它算） */
-function textWidth(text: string): number {
-  let width = 0
-  for (const char of text) width += (char.codePointAt(0) ?? 0) > 0x2e80 ? 13 : 7
-  return width
-}
-
-/** 记录之间 / 记录内部 / 容器内边距的估算宽度（与渲染层的间距同一档） */
-const RECORD_GAP = 8
-const FIELD_GAP = 10
-const FLAT_PADDING = 20
-
-/** 一组扁平记录并排所需的最小宽度（键值 / 自身值 + 直接标量字段，含字段名时的估宽） */
-function minWidthOf(records: PanelFlatRecord[], showNames: boolean): number {
-  const widths = records.map((record) => {
-    const parts = [record.key, record.own].filter((part): part is string => part !== undefined)
-    let width = parts.reduce((sum, part) => sum + textWidth(part) + FIELD_GAP, 0)
-    for (const field of record.fields) {
-      width += textWidth(field.value) + FIELD_GAP
-      if (showNames) width += textWidth(field.name) + 2
-    }
-    return width
-  })
-  const total = widths.reduce((sum, width) => sum + width, 0) + RECORD_GAP * Math.max(0, widths.length - 1)
-  return Math.max(1, Math.round(total + FLAT_PADDING))
-}
-
 /** 一条扁平记录里的字段（直接标量孩子，按 code 数字序） */
 function flatFieldsOf(
   card: Card,
@@ -438,18 +389,6 @@ function contentKidsOf(state: StateElement[], element: StateElement): StateEleme
   return childrenOf(state, element.code).filter(
     (kid) => element.type !== 'dictionary' || !isDictionaryKeyElement(state, kid),
   )
-}
-
-/** 一条记录的键值（数组没有键；字典取键元素那一格） */
-function keyOf(element: StateElement, record: Record<string, unknown>): string | undefined {
-  if (element.type !== 'dictionary') return undefined
-  return String(record[`${element.code}.0`] ?? '')
-}
-
-/** 结构体自己的值（住 `<code>.0`）；取不到 ⇒「—」 */
-function ownTextOf(card: Card, element: StateElement, value: unknown, tree: Tree): string | undefined {
-  if (!isRecord(value)) return undefined
-  return valueTextOf(card, element, value[`${element.code}.0`], tree)
 }
 
 /** 扁平容器节点：每条记录一列（宽）/ 每条记录一块（窄），两种形态的记录内容逐字相同 */
@@ -488,6 +427,7 @@ function nodesOfElement(
   value: unknown,
   tree: Tree,
   options: RenderOptions,
+  parentKey = '',
 ): PanelNode[] {
   const kids = contentKidsOf(card.state, element)
   if (isListItemType(element.type)) {
@@ -503,13 +443,19 @@ function nodesOfElement(
     if (kept.length === 0) return [{ kind: 'empty', code: element.code, name: element.name }]
     const ordered = element.type === 'dictionary' ? sortedEntriesOf(card.state, element, kept) : kept
     if (!hasNestedKid(card.state, element)) return [flatNodeOf(card, element, ordered, tree, options)]
-    return ordered.map((record) => ({
-      kind: 'record',
-      code: element.code,
-      name: element.name,
-      ...(element.type === 'dictionary' ? { key: keyOf(element, record), keyName: element.name } : {}),
-      children: kids.flatMap((kid) => nodesOfElement(card, kid, record[kid.code], tree, options)),
-    }))
+    return ordered.map((record) => {
+      const path = blockPathOf(element, record, parentKey)
+      return {
+        kind: 'record' as const,
+        code: element.code,
+        name: element.name,
+        ...(element.type === 'dictionary' ? { key: keyOf(element, record), keyName: element.name } : {}),
+        ...path,
+        children: kids.flatMap((kid) =>
+          nodesOfElement(card, kid, record[kid.code], tree, options, path.orderKey),
+        ),
+      }
+    })
   }
   if (kids.length === 0) {
     return [
@@ -524,14 +470,23 @@ function nodesOfElement(
   if (!hasNestedKid(card.state, element)) {
     return [flatNodeOf(card, element, [isRecord(value) ? value : {}], tree, options)]
   }
+  const path = structPathOf(element, parentKey)
   return [
     {
       kind: 'record',
       code: element.code,
       name: element.name,
       own: ownTextOf(card, element, value, tree),
+      ...path,
       children: kids.flatMap((kid) =>
-        nodesOfElement(card, kid, isRecord(value) ? value[kid.code] : undefined, tree, options),
+        nodesOfElement(
+          card,
+          kid,
+          isRecord(value) ? value[kid.code] : undefined,
+          tree,
+          options,
+          path.orderKey,
+        ),
       ),
     },
   ]
@@ -578,6 +533,10 @@ interface GroupDraft {
   name: string
   keyName: string
   keyValue: string
+  /** 这一层的块键（外层集合的桶草稿是空串：它不是一行） */
+  path: string
+  /** 同级的归属块键（顶层 = 空串） */
+  parentPath: string
   items: (PanelNode | GroupDraft)[]
   /** 这一层是显式勾出的字典键（`<D>.0`）⇒ 没有孩子也要留分组头 */
   keySelected?: boolean
@@ -597,6 +556,8 @@ function ensureDraft(
   const id = typeof record.id === 'string' ? record.id : JSON.stringify(record)
   const existing = draft.items.find((item): item is GroupDraft => isDraft(item) && item.id === id)
   if (existing !== undefined) return existing
+  // 桶草稿的 `path` 是空串 ⇒ 它的孩子就是顶层块行（没有父键）
+  const path = blockPathOf(container, record, draft.path)
   const created: GroupDraft = {
     shape: container.type === 'dictionary' ? 'dict' : 'array',
     id,
@@ -604,6 +565,8 @@ function ensureDraft(
     name: container.name,
     keyName: container.name,
     keyValue: keyOf(container, record) ?? '',
+    path: path.orderKey,
+    parentPath: path.parentKey,
     items: [],
   }
   draft.items.push(created)
@@ -620,8 +583,26 @@ function nodesOfDraft(draft: GroupDraft): PanelNode[] {
     const keyOnly = item.shape === 'dict' && item.keySelected === true
     if (children.length === 0 && !keyOnly) return []
     return item.shape === 'dict'
-      ? [{ kind: 'group', keyName: item.keyName, keyValue: item.keyValue, children }]
-      : [{ kind: 'record', code: item.code, name: item.name, children }]
+      ? [
+          {
+            kind: 'group',
+            keyName: item.keyName,
+            keyValue: item.keyValue,
+            orderKey: item.path,
+            parentKey: item.parentPath,
+            children,
+          },
+        ]
+      : [
+          {
+            kind: 'record',
+            code: item.code,
+            name: item.name,
+            orderKey: item.path,
+            parentKey: item.parentPath,
+            children,
+          },
+        ]
   })
 }
 
@@ -672,6 +653,7 @@ function expandRootAcross(
  * 一块面板的渲染模型（契约 §3 / §6）：有效根按 code 数字序，逐个变成行 / 块 / 列 / 分组。
  * 同一个最外层容器的多个根合并进同一棵键树（同一区域 / 地点只写一次祖先键）。
  * `options.width` 是可用内容宽度（px）；不传 = 宽态（扁平容器的记录列并排），窄于 `minWidth` ⇒ `stacked`。
+ * 卡上带了 `blockOrder` ⇒ 收尾时按它**逐层**重排块行（认不出的键保持自然顺序，见 `panel-order.ts`）。
  */
 export function renderPanelModel(
   card: Card,
@@ -704,6 +686,8 @@ export function renderPanelModel(
         name: containers[0].name,
         keyName: '',
         keyValue: '',
+        path: '',
+        parentPath: '',
         items: [],
       }
       outers.set(outerCode, outer)
@@ -721,14 +705,14 @@ export function renderPanelModel(
     name: panel.name,
     showNames: panel.showNames,
     empty: roots.length === 0,
-    nodes,
+    nodes: orderPanelNodes(nodes, panel.blockOrder),
   }
 }
 
 /**
  * 面板表的形状校验（`cardIssues` 与 `validateCard` 共用）：缺失合法；出现则必须是
  * `{ left: DisplayPanel[], right: DisplayPanel[] }`，id 非空且两张表唯一、showNames 布尔、
- * items 是字符串数组且每个 code 都在当前 `state` 里、每表 ≤5 且合计 ≤10；
+ * items 是字符串数组且每个 code 都在当前 `state` 里、`blockOrder` 是非空字符串数组、每表 ≤5 且合计 ≤10；
  * `filter` 缺省合法，出现则来源 / 字段 / 目标 / 字面量都得成立（`panelFilterIssues`）。
  */
 export function panelIssues(card: Card): CardIssue[] {
@@ -766,6 +750,10 @@ export function panelIssues(card: Card): CardIssue[] {
       const label = typeof id === 'string' ? id : ''
       if (typeof raw.name !== 'string') add(t('issue.panelName', { id: label }))
       if (typeof raw.showNames !== 'boolean') add(t('issue.panelShowNames', { id: label }))
+      // 块行顺序（§4）：缺省合法；给了就必须是非空字符串数组（认不出的键由渲染层忽略，不算错）
+      if (raw.blockOrder !== undefined && !isBlockOrder(raw.blockOrder)) {
+        add(t('issue.panelBlockOrder', { id: label }))
+      }
       if (!Array.isArray(raw.items) || !raw.items.every((item) => typeof item === 'string')) {
         add(t('issue.panelItems', { id: label }))
         continue

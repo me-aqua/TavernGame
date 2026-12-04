@@ -22,6 +22,8 @@ export interface PlayPanelsOptions {
   card: () => Card | null
   /** 这一局的当前值树（面板内容读它，不是卡初始值） */
   tree: () => Tree | null
+  /** 玩家拖出来的块行顺序（`save.panelOrder`；没有 ⇒ 用卡上的 `blockOrder`） */
+  panelOrder: () => Record<string, string[]> | undefined
   /** 左右栏宽（拖分隔条改它；面板形态跟着宽度实时切） */
   widths: { left: number; right: number }
 }
@@ -207,16 +209,24 @@ export function usePlayPanels(options: PlayPanelsOptions): {
     if (element !== null) resizeObserver.observe(element)
   }
 
-  /** 一栏的显示数据：面板 + 渲染模型（值来自当前树） */
+  /** 一栏的显示数据：面板 + 渲染模型（值来自当前树，块行顺序 = 存档的 `panelOrder` 优先） */
   function blocksOf(side: PanelList): PlayBlock[] {
     const card = options.card()
     const tree = options.tree()
     if (card === null || tree === null) return []
+    const panelOrder = options.panelOrder()
     return panelTables.value[side].map((panel) => {
       const width = panelWidths[panel.id]
+      // 生效顺序：这一局拖过的顺序优先，没有就回落到卡上的默认顺序（旧存档没有 panelOrder 这一格）
+      const order = panelOrder?.[panel.id] ?? panel.blockOrder
       return {
         panel,
-        model: renderPanelModel(card, panel, tree, width === undefined ? {} : { width }),
+        model: renderPanelModel(
+          card,
+          { ...panel, blockOrder: order },
+          tree,
+          width === undefined ? {} : { width },
+        ),
       }
     })
   }

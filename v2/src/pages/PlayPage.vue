@@ -48,6 +48,7 @@ import { usePlayPanels } from '../composables/usePlayPanels'
 import { usePlayerColumns } from '../composables/usePlayerColumns'
 import { AppError } from '../core/errors'
 import { runTurn } from '../core/engine'
+import { reorderedBlockOrder } from '../core/panel-order'
 import { OPENING_PROMPT_ID, validateCard, validateSave } from '../core/schema'
 import { restoreTurn, snapshotForTurn } from '../core/snapshots'
 import type { Preset, Save, SaveEvent, TraceDetail, TurnStatsDetail } from '../core/types'
@@ -111,8 +112,36 @@ const {
 } = usePlayPanels({
   card: () => save.value?.cardSnapshot ?? null,
   tree: () => save.value?.tree ?? null,
+  panelOrder: () => save.value?.panelOrder,
   widths,
 })
+
+/**
+ * 游戏页拖完一块面板里的块行：顺序写进**这一份存档**的 `panelOrder`，只写存档
+ * （卡快照 / `tree` / `events` / 回合数一个字不动）。一次拖拽 = 一次落盘。
+ */
+function reorderBlocks(panelId: string, source: string, target: string, placement: 'before' | 'after'): void {
+  const current = save.value
+  if (current === null) return
+  const block = [...leftBlocks.value, ...rightBlocks.value].find((item) => item.panel.id === panelId)
+  if (block === undefined) return
+  const next = reorderedBlockOrder(
+    current.panelOrder?.[panelId] ?? block.panel.blockOrder,
+    block.model.nodes,
+    source,
+    target,
+    placement,
+  )
+  if (next === undefined) return
+  const nextSave: Save = { ...current, panelOrder: { ...current.panelOrder, [panelId]: next } }
+  try {
+    persistSave(nextSave)
+  } catch (cause) {
+    error.value = asAppError(cause)
+    return
+  }
+  save.value = nextSave
+}
 
 /** 视口变了：先按新视口夹栏宽，再当场重算高度（下一帧再补一次，等内容 reflow） */
 function onViewportResize(): void {
@@ -416,8 +445,10 @@ function goBack(): void {
           :data-panel-block="block.panel.id"
           :class="{ 'no-shrink': sideScroll.left }"
           :model="block.model"
+          :sortable="true"
           :shrink="panelShrink[block.panel.id]"
           :height-px="panelHeights[block.panel.id]"
+          @reorder="(source, target, placement) => reorderBlocks(block.panel.id, source, target, placement)"
         />
       </section>
 
@@ -508,8 +539,10 @@ function goBack(): void {
           :data-panel-block="block.panel.id"
           :class="{ 'no-shrink': sideScroll.right }"
           :model="block.model"
+          :sortable="true"
           :shrink="panelShrink[block.panel.id]"
           :height-px="panelHeights[block.panel.id]"
+          @reorder="(source, target, placement) => reorderBlocks(block.panel.id, source, target, placement)"
         />
       </section>
     </div>

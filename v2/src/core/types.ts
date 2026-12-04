@@ -169,6 +169,9 @@ export interface PanelFilter {
 /**
  * 一块显示面板（阶段 7 契约 §2.1）：`items` **只存显式 E** 的状态元素 code；
  * C（被祖先带出 / 祖先键链）与 N 都是现算的，不落盘。`filter` 缺省 = 不过滤。
+ *
+ * `blockOrder` 是**块行的显示顺序**（可选）：一组不透明的块路径键（见 `core/panel-order.ts`）。
+ * 它是显示顺序，不是状态 —— 不写状态、不进存档树、不改 `items`；认不出的键回落自然顺序。
  */
 export interface DisplayPanel {
   id: string
@@ -176,6 +179,7 @@ export interface DisplayPanel {
   showNames: boolean
   items: string[]
   filter?: PanelFilter
+  blockOrder?: string[]
 }
 
 /** 卡上的两张面板表：数组顺序 = 玩家页从上到下 */
@@ -266,6 +270,12 @@ export interface Save {
   tree: Tree
   events: SaveEvent[]
   updatedAt: string
+  /**
+   * 玩家在游戏页拖出来的**块行顺序**（`{ [面板 id]: 块键[] }`）：只影响显示，不改卡的
+   * `blockOrder`（作者的默认顺序）、不改快照、不进 `tree` / `events`。没有这一格 = 旧存档，
+   * 回落到卡上的 `blockOrder`；面板 id 不在这一格 = 那块面板也用卡的顺序。
+   */
+  panelOrder?: Record<string, string[]>
   /** 失败回合的调试槽；成功回合不写、重发前先摘掉，失败时替换这一格 */
   failedTurn?: FailedTurn
   /** 最近 50 个成功回合的「行动前」快照；没有这一格 = 旧存档，不能回退到未记录的轮次 */

@@ -5,12 +5,31 @@
  *
  * 每个分支的根元素都带 `panel-node`：面板正文只给**直接孩子**（顶层块）画分隔线，
  * 嵌套记录在 `.record-children` / `.group-body` 里，不匹配那条选择器。
+ *
+ * **块行**（`record` / `group`）在 `sortable` 时多带三样东西：`data-panel-row`（这一行的块键）、
+ * `data-panel-row-parent`（同级归属）、`draggable`；扁平容器 / 标量 / 「无」一个都不带 ——
+ * 它们不是块行，拖不动。`data-panel-block` **只属于面板本身**（游戏页 `PlayPage` 挂在最外层框上），
+ * 块行永远不用那个名字：两页都开着拖拽，同名会让「一块面板」与「一行块」分不开。
+ * `caret` 是 PanelBlock 判出来的落点，挂在目标行的 `data-panel-drop-caret` 上，只画一条 2px 内阴影。
  */
 import PanelNodeView from './PanelNodeView.vue'
-import type { PanelNode } from '../core/panels'
+import type { PanelGroupNode, PanelNode, PanelRecordNode } from '../core/panels'
 import { t } from '../i18n'
 
-defineProps<{ node: PanelNode; showNames: boolean }>()
+const props = defineProps<{
+  node: PanelNode
+  showNames: boolean
+  /** 这一层能不能拖（编辑器预览 / 游戏页都开；默认关） */
+  sortable?: boolean
+  /** 当前落点（`key` = 目标行的块键；`null` / 缺省 = 没有落点） */
+  caret?: { key: string; placement: 'before' | 'after' } | null
+}>()
+
+/** 这一行是不是当前落点；不是就返回 undefined（DOM 上不出现这个属性） */
+function caretOf(node: PanelGroupNode | PanelRecordNode): 'before' | 'after' | undefined {
+  const caret = props.caret
+  return caret === undefined || caret === null || caret.key !== node.orderKey ? undefined : caret.placement
+}
 </script>
 
 <template>
@@ -19,7 +38,14 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
     <span class="field-value">{{ node.value }}</span>
   </div>
 
-  <div v-else-if="node.kind === 'record'" class="panel-node record-block">
+  <div
+    v-else-if="node.kind === 'record'"
+    class="panel-node record-block"
+    :data-panel-row="sortable === true ? node.orderKey : undefined"
+    :data-panel-row-parent="sortable === true ? node.parentKey : undefined"
+    :data-panel-drop-caret="caretOf(node)"
+    :draggable="sortable === true ? true : undefined"
+  >
     <div v-if="node.key !== undefined" class="record-key">
       <span v-if="showNames" class="key-name">{{ node.keyName }}</span>
       <span class="key-value">{{ node.key }}</span>
@@ -34,11 +60,20 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
         :key="index"
         :node="child"
         :show-names="showNames"
+        :sortable="sortable"
+        :caret="caret"
       />
     </div>
   </div>
 
-  <div v-else-if="node.kind === 'group'" class="panel-node group">
+  <div
+    v-else-if="node.kind === 'group'"
+    class="panel-node group"
+    :data-panel-row="sortable === true ? node.orderKey : undefined"
+    :data-panel-row-parent="sortable === true ? node.parentKey : undefined"
+    :data-panel-drop-caret="caretOf(node)"
+    :draggable="sortable === true ? true : undefined"
+  >
     <div class="group-key">
       <span v-if="showNames" class="key-name">{{ node.keyName }}</span>
       <span class="key-value">{{ node.keyValue }}</span>
@@ -49,6 +84,8 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
         :key="index"
         :node="child"
         :show-names="showNames"
+        :sortable="sortable"
+        :caret="caret"
       />
     </div>
   </div>
@@ -128,6 +165,25 @@ defineProps<{ node: PanelNode; showNames: boolean }>()
   gap: 4px;
   min-width: 0;
   margin-left: 8px;
+}
+
+/*
+ * 块行拖拽：只有 `sortable` 时这些属性才在，所以游戏页一个抓手都不出现。
+ * 落点画成一条 2px 内阴影（不占布局，行高不会因为悬停跳动）。
+ */
+.record-block[draggable='true'],
+.group[draggable='true'] {
+  cursor: grab;
+}
+
+.record-block[data-panel-drop-caret='before'],
+.group[data-panel-drop-caret='before'] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.record-block[data-panel-drop-caret='after'],
+.group[data-panel-drop-caret='after'] {
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .group {

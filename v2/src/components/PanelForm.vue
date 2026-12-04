@@ -10,16 +10,32 @@
  * 筛选区：来源只列该面板**已选中的集合根**（没有就不出现）；字段只列能配出完整等值的直接叶子
  * （ref 要有同源单值目标）；「手动输入 / 状态值」二选一，切换时右侧换成新模式的默认值。
  * 写进草稿的永远是**能过校验**的完整筛选 —— 作者中途不会把卡弄成存不下去的样子。
+ *
+ * 预览里的**块行拖拽**只改显示顺序：落点由预览自己判，这里把那一行在**生效顺序**里挪到目标前 / 后，
+ * 把整份新顺序 emit 给调用方 —— 写进哪一格由它决定（卡编辑器写卡的 `blockOrder`，存档编辑器写这一份
+ * 存档的 `panelOrder`）。生效顺序由调用方给：卡上的 `blockOrder`，或这一局存档里的 `panelOrder[面板 id]`；
+ * 表里没有的块键按当前模型补在后面（记录变过之后新出现的行也要能拖）。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import PanelBlock from './PanelBlock.vue'
 import { panelFilterSources, renderPanelModel } from '../core/panels'
+import { reorderedBlockOrder } from '../core/panel-order'
 import { panelFilterDefaultEquals, panelFilterFields, panelFilterTargets } from '../core/panel-filter'
 import type { Card, DisplayPanel, PanelFilter, StateElement, Tree } from '../core/types'
 import { t } from '../i18n'
 
-const props = defineProps<{ card: Card; panel: DisplayPanel; tree: Tree }>()
-const emit = defineEmits<{ patch: [patch: Partial<DisplayPanel>] }>()
+const props = defineProps<{
+  card: Card
+  panel: DisplayPanel
+  tree: Tree
+  /** 生效的块行顺序（缺省 = 卡上那一块面板的 `blockOrder`） */
+  blockOrder?: string[]
+}>()
+const emit = defineEmits<{
+  patch: [patch: Partial<DisplayPanel>]
+  /** 一次拖拽之后的整份块行顺序（调用方决定写卡还是写存档） */
+  blockOrder: [order: string[]]
+}>()
 
 /** 一个元素在选项里的名字：code + 中文名（不出现 scope / 裸 id） */
 function elementLabel(element: StateElement): string {
@@ -151,16 +167,34 @@ function onFilterClear(): void {
   emitFilter(undefined)
 }
 
+/**
+ * 预览里把一行块拖到另一行前 / 后：只改显示顺序。
+ * 生效顺序打底（卡上的 `blockOrder` 或这一局存档的 `panelOrder`），再把模型里出现、表里还没有的
+ * 块键按自然顺序补在后面 —— 否则记录变过之后新出现的行拖不动（它不在表里）。
+ * 一次拖拽 = 一次 emit：调用方把它写进**一处**（卡 / 存档），`items` 与状态树一个字不动。
+ */
+function onReorder(source: string, target: string, placement: 'before' | 'after'): void {
+  const next = reorderedBlockOrder(
+    props.blockOrder ?? props.panel.blockOrder,
+    model.value.nodes,
+    source,
+    target,
+    placement,
+  )
+  if (next === undefined) return
+  emit('blockOrder', next)
+}
+
 const previewEl = ref<HTMLElement | null>(null)
 /** 预览可用宽度（px）：没量到之前不传 ⇒ 宽态 */
 const previewWidth = ref<number | undefined>(undefined)
 let observer: ResizeObserver | null = null
 
-/** 预览模型：与游戏页同一份渲染器，宽度跟着中栏走 */
+/** 预览模型：与游戏页同一份渲染器，宽度跟着中栏走；块行顺序用生效顺序（卡上的或存档里的） */
 const model = computed(() =>
   renderPanelModel(
     props.card,
-    props.panel,
+    { ...props.panel, blockOrder: props.blockOrder ?? props.panel.blockOrder },
     props.tree,
     previewWidth.value === undefined ? {} : { width: previewWidth.value },
   ),
@@ -302,7 +336,7 @@ function onShowNames(event: Event): void {
 
     <div class="preview-head">{{ t('editor.panelPreview') }}</div>
     <div ref="previewEl" class="preview" data-panel-preview>
-      <PanelBlock :model="model" />
+      <PanelBlock :model="model" :sortable="true" @reorder="onReorder" />
     </div>
   </div>
 </template>

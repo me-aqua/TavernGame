@@ -37,6 +37,8 @@ const props = defineProps<{
   structureLocked: boolean
   /** 存档模式这一局的当前树（面板预览与状态元素的当前值块都用它） */
   currentTree?: Tree
+  /** 所选面板**生效的**块行顺序（卡编辑器 = 卡上的 `blockOrder`；存档编辑器 = 这一局存档的 `panelOrder`） */
+  panelBlockOrder?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -49,6 +51,8 @@ const emit = defineEmits<{
   'time-mode': [mode: TimeMode, select: HTMLSelectElement]
   'patch-prompt': [id: string, patch: Partial<PromptBlock>]
   'patch-panel': [patch: Partial<DisplayPanel>]
+  /** 预览里拖完块行：整份新顺序（写卡还是写存档由页面决定） */
+  'panel-order': [order: string[]]
 }>()
 
 /** 中栏标题：编辑·<当前选中对象的名字>；什么都没选就是「编辑」 */
@@ -108,7 +112,9 @@ const previewTree = computed<Tree>(() =>
         :card="card"
         :panel="panel"
         :tree="previewTree"
+        :block-order="panelBlockOrder"
         @patch="(patch) => emit('patch-panel', patch)"
+        @block-order="(order) => emit('panel-order', order)"
       />
       <div v-else data-empty-middle></div>
     </div>
