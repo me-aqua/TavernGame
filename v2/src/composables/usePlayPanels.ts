@@ -146,21 +146,35 @@ export function usePlayPanels(options: PlayPanelsOptions): {
     const naturals = blocks.map((item) => naturalHeightOf(item.block, item.body))
     const filled = waterFill(naturals, available)
     sideScroll[side] = filled.scroll
-    blocks.forEach((item, index) => {
-      const natural = naturals[index]
-      if (filled.scroll) {
+    if (filled.scroll) {
+      for (const item of blocks) {
         panelShrink[item.id] = 0
         panelHeights[item.id] = MIN_READABLE
-        return
       }
-      delete panelHeights[item.id]
+      return
+    }
+    const factors = naturals.map((natural, index) => {
       const target = filled.heights[index]
-      if (target >= natural || natural <= 0) {
-        // 放得下就交回默认的 flex-shrink（首帧还没量到时由它先挡住溢出）
+      // 放得下（或高度量不出来）的块不缩：写 0 让浏览器把它们留在自然高
+      return natural <= 0 || target >= natural ? 0 : (natural - target) / natural
+    })
+    if (factors.every((factor) => factor === 0)) {
+      // 全部放得下 ⇒ 交回 CSS 默认的 flex-shrink（容器一长高就自动回自然高）
+      for (const item of blocks) {
         delete panelShrink[item.id]
-        return
+        delete panelHeights[item.id]
       }
-      panelShrink[item.id] = (natural - target) / natural
+      return
+    }
+    /*
+     * flex-shrink 的系数和小于 1 时，浏览器只缩掉「负余量 × 系数和」那么多（CSS Flexbox §9.7），
+     * 被夹的块仍比目标高、侧栏（`overflow: hidden`）就会把底部裁掉。放大到和为 1，负余量才全部缩掉。
+     */
+    const total = factors.reduce((sum, factor) => sum + factor, 0)
+    const scale = total < 1 ? 1 / total : 1
+    blocks.forEach((item, index) => {
+      panelShrink[item.id] = factors[index] * scale
+      delete panelHeights[item.id]
     })
   }
 
