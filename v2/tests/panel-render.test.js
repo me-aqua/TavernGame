@@ -224,7 +224,7 @@ describe('扁平容器：宽态每条记录一列、窄态每条记录一块（�
 })
 
 describe('祖先键链分组（契约 §2.3.1 / §3.5 / §8.2-10）', () => {
-  it('深层 1.1.1.2.1：区域 → 地点 → 场景 三层分组，只写祖先键值', async () => {
+  it('深层 1.1.1.2.1：区域 → 地点 两层分组；场景是扁平容器，只列选中的描述字段', async () => {
     const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.2.1'] }))
     const regions = model.nodes.filter((node) => node.kind === 'group')
     expect(
@@ -242,21 +242,35 @@ describe('祖先键链分组（契约 §2.3.1 / §3.5 / §8.2-10）', () => {
     expect(townLocations.every((node) => node.keyName === '地点')).toBe(true)
 
     const tavern = townLocations.find((node) => node.keyValue === '醉猫旅店')
-    const scenes = tavern.children.filter((node) => node.kind === 'group')
+    const scenes = tavern.children.find((node) => node.code === '1.1.1.2')
+    expect(scenes.kind, '场景是扁平容器（不是第三层 group）').toBe('columns')
+    expect(scenes.name).toBe('场景')
     expect(
-      scenes.map((node) => node.keyValue),
-      '场景按键值升序',
-    ).toEqual(['二楼客房', '旅店大堂'])
-    expect(scenes.every((node) => node.keyName === '场景')).toBe(true)
-    expect(scenes[1].children).toEqual([
-      { kind: 'field', code: '1.1.1.2.1', name: '描述', value: '几张旧桌子，靠门那张空着。' },
+      scenes.records.map((record) => [record.keyName, record.key]),
+      '场景按键值升序；键值是记录头',
+    ).toEqual([
+      ['场景', '二楼客房'],
+      ['场景', '旅店大堂'],
+    ])
+    expect(
+      scenes.records.map((record) => record.fields),
+      '只列选中的描述字段（键不当字段）',
+    ).toEqual([
+      [{ code: '1.1.1.2.1', name: '描述', value: '走廊尽头那间，窗子关不严。' }],
+      [{ code: '1.1.1.2.1', name: '描述', value: '几张旧桌子，靠门那张空着。' }],
     ])
 
     const grove = country.children.find((node) => node.keyValue === '雾林')
     expect(
-      grove.children.map((node) => node.keyValue),
+      grove.children.map((node) => node.code),
       '镇郊的场景不串进晨风镇',
-    ).toEqual(['林间空地'])
+    ).toEqual(['1.1.1.2'])
+    expect(
+      allNodes(model.nodes)
+        .filter((node) => node.kind === 'group')
+        .map((node) => node.keyName),
+      '祖先键链只到地点，场景不再是 group',
+    ).toEqual(['区域', '地点', '地点', '区域', '地点'])
   })
 
   it('同一记录下的多个选中字段合并进同一个组（不重复写祖先键）', async () => {

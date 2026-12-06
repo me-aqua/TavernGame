@@ -22,8 +22,9 @@ import {
   parentOfCode,
 } from './state-codes'
 import { copyPanelFilter, matchesPanelFilter, panelFilterIssues, remapPanelFilter } from './panel-filter'
+import { contentKidsOf, flatNodeOf, hasNestedKid, promotedFlatNodeOf } from './panel-flat'
 import { blockPathOf, isBlockOrder, orderPanelNodes, structPathOf } from './panel-order'
-import { keyOf, minWidthOf, ownTextOf, valueTextOf } from './panel-values'
+import { keyOf, ownTextOf, valueTextOf } from './panel-values'
 import { sortedEntriesOf } from './state-values'
 import type { CardIssue } from './state-issues'
 import type { Card, DisplayPanel, PanelFilter, PanelList, PanelTables, StateElement, Tree } from './types'
@@ -106,10 +107,12 @@ export interface PanelModel {
 }
 
 /** 渲染选项：可用内容宽度（不传 = 宽态）、showNames（只影响最小宽度的估算）与这块面板的筛选 */
-interface RenderOptions {
+export interface RenderOptions {
   width?: number
   showNames: boolean
   filter?: PanelFilter
+  /** 被压平的扁平容器 ⇒ 这一层只显示的内容孩子 code（键元素不进表，键值仍是记录头） */
+  flatFields?: Map<string, string[]>
 }
 
 /** 把一块面板抄一份（面板对象是卡里的数据，编辑器不许就地改） */
@@ -363,63 +366,6 @@ function stateHas(card: Card, code: string): boolean {
   return card.state.some((element) => element.code === code)
 }
 
-/** 一条扁平记录里的字段（直接标量孩子，按 code 数字序） */
-function flatFieldsOf(
-  card: Card,
-  kids: StateElement[],
-  holder: Record<string, unknown>,
-  tree: Tree,
-): PanelFlatField[] {
-  return kids.map((kid) => ({
-    code: kid.code,
-    name: kid.name,
-    value: valueTextOf(card, kid, holder[kid.code], tree),
-  }))
-}
-
-/** 一个元素的直接孩子里有没有「容器或有孩子」的（有 ⇒ 这个容器是嵌套容器） */
-function hasNestedKid(state: StateElement[], element: StateElement): boolean {
-  return childrenOf(state, element.code).some(
-    (kid) => isListItemType(kid.type) || childrenOf(state, kid.code).length > 0,
-  )
-}
-
-/** 字典容器不把键元素当普通字段（键值已经是记录头） */
-function contentKidsOf(state: StateElement[], element: StateElement): StateElement[] {
-  return childrenOf(state, element.code).filter(
-    (kid) => element.type !== 'dictionary' || !isDictionaryKeyElement(state, kid),
-  )
-}
-
-/** 扁平容器节点：每条记录一列（宽）/ 每条记录一块（窄），两种形态的记录内容逐字相同 */
-function flatNodeOf(
-  card: Card,
-  element: StateElement,
-  records: Record<string, unknown>[],
-  tree: Tree,
-  options: RenderOptions,
-): PanelFlatNode {
-  const kids = contentKidsOf(card.state, element)
-  const flat: PanelFlatRecord[] = records.map((record) => {
-    const key = keyOf(element, record)
-    const own = isListItemType(element.type) ? undefined : ownTextOf(card, element, record, tree)
-    return {
-      ...(key === undefined ? {} : { key, keyName: element.name }),
-      ...(own === undefined ? {} : { own }),
-      fields: flatFieldsOf(card, kids, record, tree),
-    }
-  })
-  const minWidth = minWidthOf(flat, options.showNames)
-  const stacked = options.width !== undefined && options.width < minWidth
-  return {
-    kind: stacked ? 'stacked' : 'columns',
-    code: element.code,
-    name: element.name,
-    minWidth,
-    records: flat,
-  }
-}
-
 /** 渲染一个元素（它拿到的是整棵值）：标量一行；容器每条记录一块；扁平容器一个 columns / stacked 节点 */
 function nodesOfElement(
   card: Card,
@@ -606,6 +552,34 @@ function nodesOfDraft(draft: GroupDraft): PanelNode[] {
   })
 }
 
+/** 选中的根按「最近的扁平容器」归并：容器 code ⇒ 这一层要显示的内容孩子 code */
+function promotedFlatFieldsOf(card: Card, roots: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const code of roots) {
+    // 键元素不进这张表：只勾键仍走祖先键链分组（键值就是分组头）
+    if (isDictionaryKeyElement(card.state, elementAt(card.state, code))) continue
+    const containers = ancestorContainersOf(card, code)
+    if (containers.length === 0) continue
+    const inner = containers[containers.length - 1]
+    // 最近的那一层就是最内层祖先；它自己有嵌套孩子 ⇒ 外层祖先也一定算嵌套（它就是这个孩子）⇒ 都不压平
+    if (hasNestedKid(card.state, inner)) continue
+    const fields = out.get(inner.code) ?? []
+    if (!fields.includes(code)) fields.push(code)
+    out.set(inner.code, fields)
+  }
+  return out
+}
+
+/** 这一层草稿里是不是已经有这个扁平容器的节点（同一个容器的多个选中叶子共享一个节点） */
+function hasFlatNode(items: (PanelNode | GroupDraft)[], code: string): boolean {
+  return items.some(
+    (item) =>
+      !isDraft(item) &&
+      (item.kind === 'columns' || item.kind === 'stacked' || item.kind === 'empty') &&
+      item.code === code,
+  )
+}
+
 /** 把根沿着「祖先记录」展开：每个实例一层分组草稿，叶子节点按记录身份合并进同一棵草稿树 */
 function expandRootAcross(
   card: Card,
@@ -629,6 +603,12 @@ function expandRootAcross(
       ? records.filter((record) => matchesPanelFilter(card, filter, record, tree))
       : records
   const ordered = container.type === 'dictionary' ? sortedEntriesOf(card.state, container, kept) : kept
+  // 最内层是扁平容器、且勾了它的内容孩子 ⇒ 这一层收成同一个扁平节点，不再按记录建分组草稿
+  if (depth === containers.length - 1 && options.flatFields?.has(container.code) === true) {
+    const node = promotedFlatNodeOf(card, container, ordered, tree, options)
+    if (node !== undefined && !hasFlatNode(draft.items, container.code)) draft.items.push(node)
+    return
+  }
   const root = elementAt(card.state, rootCode)
   const structures = structuresBetween(card, container.code, rootCode)
   for (const record of ordered) {
@@ -651,7 +631,8 @@ function expandRootAcross(
 
 /**
  * 一块面板的渲染模型（契约 §3 / §6）：有效根按 code 数字序，逐个变成行 / 块 / 列 / 分组。
- * 同一个最外层容器的多个根合并进同一棵键树（同一区域 / 地点只写一次祖先键）。
+ * 同一个最外层容器的多个根合并进同一棵键树（同一区域 / 地点只写一次祖先键）；
+ * 选中的叶子落在扁平容器里时，这一层仍渲染同一个扁平容器（只列选中的内容字段）。
  * `options.width` 是可用内容宽度（px）；不传 = 宽态（扁平容器的记录列并排），窄于 `minWidth` ⇒ `stacked`。
  * 卡上带了 `blockOrder` ⇒ 收尾时按它**逐层**重排块行（认不出的键保持自然顺序，见 `panel-order.ts`）。
  */
@@ -661,12 +642,13 @@ export function renderPanelModel(
   tree: Tree,
   options: { width?: number } = {},
 ): PanelModel {
+  const roots = effectivePanelRoots(card, panel)
   const renderOptions: RenderOptions = {
     width: options.width,
     showNames: panel.showNames,
     filter: panel.filter,
+    flatFields: promotedFlatFieldsOf(card, roots),
   }
-  const roots = effectivePanelRoots(card, panel)
   const buckets: (PanelNode | GroupDraft)[] = []
   const outers = new Map<string, GroupDraft>()
   for (const code of roots) {

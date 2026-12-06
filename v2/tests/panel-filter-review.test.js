@@ -161,14 +161,14 @@ describe('P1-2 深层来源筛空之后，不留空标题（复审 P1-2 · 总�
     ).toEqual([])
     expect(
       groupsOf(model.nodes).map((node) => node.keyValue),
-      '祖先键链只留命中的那一支（晨风镇 → 醉猫旅店 → 二楼客房）',
-    ).toEqual(['晨风镇', '醉猫旅店', '二楼客房'])
-    expect(
-      allNodes(model.nodes)
-        .filter((node) => node.kind === 'field')
-        .map((node) => node.code),
-      '命中记录的非键字段照常渲染',
-    ).toEqual(['1.1.1.2.1'])
+      '祖先键链只留命中的那一支（晨风镇 → 醉猫旅店）；场景是扁平容器，不是第三个分组',
+    ).toEqual(['晨风镇', '醉猫旅店'])
+    const scene = allNodes(model.nodes).find((node) => node.code === '1.1.1.2')
+    expect(scene.kind, '场景与选容器同形：扁平容器').toBe('columns')
+    expect(scene.records.map((record) => record.key)).toEqual(['二楼客房'])
+    expect(scene.records[0].fields, '命中记录的非键字段照常渲染').toEqual([
+      { code: '1.1.1.2.1', name: '描述', value: '走廊尽头那间，窗子关不严。' },
+    ])
 
     const serialized = JSON.stringify(model)
     expect(serialized, '没命中的地点整块不许出现').not.toContain('萨伦铁匠铺')
