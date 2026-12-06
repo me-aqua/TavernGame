@@ -10,12 +10,12 @@
  * 由引擎在 import 之前就起好再传进来（详见那个文件的注释）。
  */
 import { createOpenAI } from '@ai-sdk/openai'
-import { jsonSchema, streamText, tool } from 'ai'
+import { generateText, jsonSchema, streamText, tool } from 'ai'
 import { t } from '../i18n'
 import { PROVIDER_TIMEOUT_MS, type Deadline } from './deadline'
 import { AppError } from './errors'
 import { toolDefinitionsOf } from './tool-definitions'
-import type { Preset, ProviderReply, ProviderToolCall, TimeMode, TokenUsage } from './types'
+import type { Preset, ProviderReply, ProviderToolCall, Reasoning, TimeMode, TokenUsage } from './types'
 
 /**
  * 工具的参数形状交给模型看；名字与键名一律 ASCII（中文只在 locales/ 里）。
@@ -51,6 +51,65 @@ function usageOf(
   return { inputTokens: input, outputTokens: output, totalTokens: total }
 }
 
+/** DeepSeek 的思考开关（`thinking`）是它家的私有字段：只能按 baseUrl 的主机名认 */
+const DEEPSEEK_HOST = 'api.deepseek.com'
+
+function isDeepSeek(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname === DEEPSEEK_HOST
+  } catch {
+    // 空 / 写坏的 baseUrl 不按 DeepSeek 处理：请求本身会在下面报成 provider 错
+    return false
+  }
+}
+
+/**
+ * DeepSeek 的 `reasoning_effort` 只认三档（官方文档 low / high / max）。
+ * 本机的四档映射过去：low → low、medium → high、high → max（随档位单调）。
+ */
+const DEEPSEEK_EFFORTS: Record<Exclude<Reasoning, 'off'>, string> = {
+  low: 'low',
+  medium: 'high',
+  high: 'max',
+}
+
+/**
+ * 在 AI SDK 序列化好的请求体上补它不认识的字段：
+ *   · `thinking` / `reasoning_effort` —— 思考档位（AI SDK 7 的 OpenAI provider 不透传 `thinking`）；
+ *   · `stream` —— `generateText` 默认不写这个字段，而非流式请求要**显式** `stream:false`。
+ * `createOpenAI({ fetch })` 拿到的就是最终 body，改完原样发出去。
+ */
+function fetchWithBodyFields({
+  reasoning,
+  deepseek,
+  streaming,
+}: {
+  reasoning: Reasoning
+  deepseek: boolean
+  streaming: boolean
+}): typeof fetch {
+  return async (input, init) => {
+    // AI SDK 的 chat 请求体是 JSON 字符串；别的 body 类型不是我们的路子，原样放行
+    if (typeof init?.body !== 'string') return fetch(input, init)
+    const body = JSON.parse(init.body) as Record<string, unknown>
+    if (deepseek) {
+      if (reasoning === 'off') {
+        // 关思考要显式 disabled：留着的 reasoning_effort 会让 DeepSeek 把思考重新点亮
+        body.thinking = { type: 'disabled' }
+        delete body.reasoning_effort
+      } else {
+        body.thinking = { type: 'enabled' }
+        body.reasoning_effort = DEEPSEEK_EFFORTS[reasoning]
+      }
+    } else {
+      // 通用 OpenAI-compatible：只发 effort（`thinking` 是 DeepSeek 专属，乱发会让别家 400）
+      body.reasoning_effort = reasoning === 'off' ? 'none' : reasoning
+    }
+    body.stream = streaming
+    return fetch(input, { ...init, body: JSON.stringify(body) })
+  }
+}
+
 export interface CallProviderArgs {
   preset: Preset
   prompt: string
@@ -58,7 +117,9 @@ export interface CallProviderArgs {
   tools: string[]
   /** 这张卡的时间模式：`advance_time.unit` 的枚举按它收窄（引擎从卡里取） */
   timeMode: TimeMode
-  /** 只有 output 节点会拿到它：流式增量 */
+  /** true = 流式返回（`streamText`）；缺省 false = 整段返回（`generateText`） */
+  streaming?: boolean
+  /** 只有 output 节点会拿到它：流式增量（非流式路径一次都不调） */
   onChunk?: (text: string) => void
   /** 玩家点「停止」 */
   signal?: AbortSignal
@@ -78,12 +139,13 @@ function rawReasoning(rawValue: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-// 调一次 provider：流式收正文与工具调用，任何失败都翻成中文的 AppError
+// 调一次 provider：按 `streaming` 走流式或整段，任何失败都翻成中文的 AppError
 export async function callProvider({
   preset,
   prompt,
   tools,
   timeMode,
+  streaming = false,
   onChunk,
   signal,
   deadline,
@@ -96,20 +158,53 @@ export async function callProvider({
     })
   }
 
-  const openai = createOpenAI({ baseURL: preset.baseUrl.replace(/\/+$/, ''), apiKey: preset.apiKey })
+  const openai = createOpenAI({
+    baseURL: preset.baseUrl.replace(/\/+$/, ''),
+    apiKey: preset.apiKey,
+    // 思考档位与 `stream:false` 都从这一层补进请求体（AI SDK 不认这几个字段）
+    fetch: fetchWithBodyFields({
+      reasoning: preset.reasoning,
+      deepseek: isDeepSeek(preset.baseUrl),
+      streaming,
+    }),
+  })
   // 两个独立的「别再等了」合流：玩家点停止（`signal`，可以没有）与引擎给的 60 秒 deadline
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
+  const model = openai.chat(preset.model)
+  const messages = [{ role: 'user' as const, content: prompt }]
+  const requestTools = toolSetOf(tools, timeMode)
   let text = ''
   let reasoning = ''
   const toolCalls: ProviderToolCall[] = []
 
   try {
+    if (!streaming) {
+      // 非流式：整段回来才上屏，一次 `onChunk` 都不调
+      const result = await generateText({
+        model,
+        messages,
+        tools: requestTools,
+        abortSignal: combined,
+        // 玩家就在屏幕前等：连不上就当场说，不替他静默重试三次（一次 2 秒起步）
+        maxRetries: 0,
+      })
+      return {
+        text: result.text,
+        // 模型没给思考就是空串（不补、不猜）
+        reasoning: result.reasoningText ?? '',
+        toolCalls: result.toolCalls.map((call) => ({
+          name: call.toolName,
+          args: (call.input ?? {}) as Record<string, unknown>,
+        })),
+        usage: usageOf(result.usage),
+      }
+    }
+
     const result = streamText({
-      model: openai.chat(preset.model),
-      messages: [{ role: 'user', content: prompt }],
-      tools: toolSetOf(tools, timeMode),
+      model,
+      messages,
+      tools: requestTools,
       abortSignal: combined,
-      // 玩家就在屏幕前等：连不上就当场说，不替他静默重试三次（一次 2 秒起步）
       maxRetries: 0,
       // DeepSeek 的思考只出现在原始 SSE 分片里（AI SDK 不解析 reasoning_content）
       includeRawChunks: true,

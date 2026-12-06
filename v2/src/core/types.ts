@@ -303,6 +303,11 @@ export interface Settings {
   editorColumns: { left: number; right: number }
   /** 游戏页左右面板的栏宽（px，本机设置，不进卡 / 不进存档） */
   playerColumns?: { left: number; right: number }
+  /**
+   * 模型回复是否流式上屏。**缺省 false**（旧设置里没有这一格 ⇒ 整段回来才显示）：
+   * true 走 `streamText` 逐段吐字，false 走 `generateText` 一次返回。
+   */
+  streaming?: boolean
 }
 
 /** `tg2.nodeModels`：`{ [cardId]: { [nodeId]: presetId } }` */

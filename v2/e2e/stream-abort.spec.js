@@ -27,7 +27,13 @@ test.describe('mock 提供方：流式与停止', () => {
   test('发送后正文一段段长出来，期间「停止」在、输入框禁用；完成自动存档', async ({ page }) => {
     const card = makeCard()
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [slowMock(40)] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [slowMock(40)],
+        // 流式判据：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     await openStory(page, CARD_ID, 's1')
 
@@ -55,7 +61,13 @@ test.describe('mock 提供方：流式与停止', () => {
   test('点「停止」：本轮丢弃、回合数不动、存档一个字节没写、草稿还在输入框里', async ({ page }) => {
     const card = makeCard()
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [slowMock(60)] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [slowMock(60)],
+        // 流式判据：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     await openStory(page, CARD_ID, 's1')
 
@@ -108,7 +120,13 @@ test.describe('openai-compatible：请求形状与 SSE 增量', () => {
     })
 
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [realPreset] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [realPreset],
+        // 这条钉的是「SSE 增量拼成正文」：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     await createSave(page, CARD_ID)
     await openStory(page, CARD_ID, (await readStorage(page, KEYS.saves))[0].id)

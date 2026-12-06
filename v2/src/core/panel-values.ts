@@ -3,7 +3,8 @@
  *
  * 单开一份是为了让 `panels.ts` 留在 800 行闸内：这一块只认值，不认面板 / 记录结构。
  * 口径：数字 `String`；时间走 `formatTime`；引用给投影文字（不出现裸 id / `[object Object]`）；
- * 缺值「—」。宽度估算只用于扁平容器「宽态列并排还是窄态一块」的那条分界。
+ * 缺值「—」。宽度估算给扁平容器两条线：`minWidth`（整行并排）与 `recordWidth`
+ * （最宽一条记录单独成行，也就是 `columns` / `stacked` 的分界）。
  */
 import { t } from '../i18n'
 import { isRecord } from './state-codes'
@@ -61,9 +62,9 @@ const RECORD_GAP = 8
 const FIELD_GAP = 10
 const FLAT_PADDING = 20
 
-/** 一组扁平记录并排所需的最小宽度（键值 / 自身值 + 直接标量字段，含字段名时的估宽） */
-export function minWidthOf(records: PanelFlatRecord[], showNames: boolean): number {
-  const widths = records.map((record) => {
+/** 每条记录自身的估算宽度（键值 / 自身值 + 直接标量字段，含字段名时的估宽；不含记录间距与容器内边距） */
+function recordWidthsOf(records: PanelFlatRecord[], showNames: boolean): number[] {
+  return records.map((record) => {
     const parts = [record.key, record.own].filter((part): part is string => part !== undefined)
     let width = parts.reduce((sum, part) => sum + textWidth(part) + FIELD_GAP, 0)
     for (const field of record.fields) {
@@ -72,6 +73,16 @@ export function minWidthOf(records: PanelFlatRecord[], showNames: boolean): numb
     }
     return width
   })
+}
+
+/** 一组扁平记录**整行并排**所需的最小宽度（所有记录 + 记录间距 + 容器内边距） */
+export function minWidthOf(records: PanelFlatRecord[], showNames: boolean): number {
+  const widths = recordWidthsOf(records, showNames)
   const total = widths.reduce((sum, width) => sum + width, 0) + RECORD_GAP * Math.max(0, widths.length - 1)
   return Math.max(1, Math.round(total + FLAT_PADDING))
+}
+
+/** 最宽一条记录**单独成行**所需的宽度（与 `minWidthOf` 同一把尺：记录宽度 + 容器内边距） */
+export function recordWidthOf(records: PanelFlatRecord[], showNames: boolean): number {
+  return Math.max(1, Math.round(Math.max(...recordWidthsOf(records, showNames)) + FLAT_PADDING))
 }

@@ -61,10 +61,19 @@ function turnStatsOf(result) {
  * 模型的给法照契约 §4.1：`presets` 是池子、`nodePresets` 是这张卡那一片映射。
  * 默认 = 只有一个 mock 预设 + 每个节点都指向它。
  */
-async function turn({ card, save, presets = [MOCK_PRESET], nodePresets, action, onEvent, signal } = {}) {
+async function turn({
+  card,
+  save,
+  presets = [MOCK_PRESET],
+  nodePresets,
+  action,
+  onEvent,
+  signal,
+  streaming = false,
+} = {}) {
   const { runTurn } = await loadEngine()
   const mapping = nodePresets ?? (card ? nodeModelsFor(card) : undefined)
-  return runTurn({ card, save, presets, nodePresets: mapping, action, onEvent, signal })
+  return runTurn({ card, save, presets, nodePresets: mapping, action, onEvent, signal, streaming })
 }
 
 /** 连续跑 n 回合，返回最后一回合的 { card, save } 与每回合结果 */
@@ -133,7 +142,14 @@ describe('引擎：流式', () => {
   it('chunk 是增量，拼起来等于该节点的正文；chunk 不进存档', async () => {
     const card = makeCard()
     const sink = collect()
-    const result = await turn({ card, save: makeSave(card), action: 'act one', onEvent: sink.onEvent })
+    const result = await turn({
+      card,
+      save: makeSave(card),
+      action: 'act one',
+      onEvent: sink.onEvent,
+      // 这条判据盯的就是流式增量：默认已改成非流式，必须显式打开
+      streaming: true,
+    })
     const chunks = sink.events.filter((event) => event.type === 'chunk')
     expect(chunks.length).toBeGreaterThanOrEqual(3)
     const narration = result.events.find((event) => event.type === 'narration')
@@ -154,6 +170,8 @@ describe('引擎：流式', () => {
       presets: [slow],
       action: 'act one',
       signal: controller.signal,
+      // 中止语义靠「第一段 chunk 到达」触发：默认已改成非流式，必须显式打开
+      streaming: true,
       onEvent: (event) => {
         if (event.type !== 'chunk') return
         chunks.push(event.text)

@@ -97,6 +97,8 @@ export interface RunTurnArgs {
   /** 这张卡那一片映射（`tg2.nodeModels[cardId]`），可以缺省 */
   nodePresets?: Record<string, string>
   action: string
+  /** true = 正文流式上屏；缺省 false = 整段回来才上屏（`PlayPage` 按本机设置传） */
+  streaming?: boolean
   onEvent?: (event: StreamEvent) => void
   signal?: AbortSignal
 }
@@ -567,6 +569,7 @@ export async function runTurn({
   presets,
   nodePresets,
   action,
+  streaming = false,
   onEvent,
   signal,
 }: RunTurnArgs): Promise<RunTurnResult> {
@@ -625,7 +628,10 @@ export async function runTurn({
   }> {
     const attempts: TraceAttempt[] = []
     const retryCount = node.retryCount ?? 0
-    const onChunk = node.type === 'output' ? (text: string) => onEvent?.({ type: 'chunk', text }) : undefined
+    // 非流式不把 onChunk 交出去：mock 与真 provider 都改走「整段返回」那条路，
+    // 中途不会再有半截正文上屏（mock 没有 onChunk 时也是同步整段返回）
+    const onChunk =
+      node.type === 'output' && streaming ? (text: string) => onEvent?.({ type: 'chunk', text }) : undefined
     let prompt = basePrompt
     let durationMs = 0
 
@@ -659,6 +665,7 @@ export async function runTurn({
             // `advance_time.unit` 的枚举再按这张卡的时间模式收窄（模型看不到模式外的单位）
             tools: toolsForNode(card, node),
             timeMode,
+            streaming,
             onChunk,
             signal,
             deadline,

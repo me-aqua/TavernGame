@@ -2,7 +2,9 @@
  * 显示面板的**扁平容器**（直接孩子全是标量的数组 / 字典）：渲染成一个 `columns` / `stacked` 节点。
  *
  * 口径（契约 §2.1 的「面板渲染模型」）：
- *   · 宽态每条记录一列、窄态每条记录一块，两种形态的记录内容逐字相同；
+ *   · 宽态记录一列列并排，整行放不下就换行（渲染层 `flex-wrap: wrap`）；
+ *     窄到**一条记录都放不下**才竖排成一块块（`width < recordWidth`）；
+ *     两种形态的记录内容逐字相同；
  *   · 字典的键元素不算内容字段（键值是记录头）；记录顺序由调用方给（字典走 `sortedEntriesOf`）；
  *   · 选中容器里的**叶子**时仍渲染同一个扁平容器：调用方把「这个容器只显示哪些内容孩子」
  *     放进 `RenderOptions.flatFields`，这里按它过滤字段；记录照旧一条一列。
@@ -11,7 +13,7 @@
  * 单开一份是为了让 `panels.ts` 留在 800 行闸内：这一块只认扁平节点，不认祖先分组与草稿树。
  */
 import { childrenOf, isDictionaryKeyElement, isListItemType } from './state-codes'
-import { keyOf, minWidthOf, ownTextOf, valueTextOf } from './panel-values'
+import { keyOf, minWidthOf, ownTextOf, recordWidthOf, valueTextOf } from './panel-values'
 import type { PanelEmptyNode, PanelFlatField, PanelFlatNode, PanelFlatRecord, RenderOptions } from './panels'
 import type { Card, StateElement, Tree } from './types'
 
@@ -46,7 +48,7 @@ function flatFieldsOf(
     }))
 }
 
-/** 扁平容器节点：每条记录一列（宽）/ 每条记录一块（窄），两种形态的记录内容逐字相同 */
+/** 扁平容器节点：记录按列并排（整行放不下由渲染层换行）/ 窄到一条都放不下时每条一块，两种形态的记录内容逐字相同 */
 export function flatNodeOf(
   card: Card,
   element: StateElement,
@@ -66,12 +68,14 @@ export function flatNodeOf(
     }
   })
   const minWidth = minWidthOf(flat, options.showNames)
-  const stacked = options.width !== undefined && options.width < minWidth
+  const recordWidth = recordWidthOf(flat, options.showNames)
+  const stacked = options.width !== undefined && options.width < recordWidth
   return {
     kind: stacked ? 'stacked' : 'columns',
     code: element.code,
     name: element.name,
     minWidth,
+    recordWidth,
     records: flat,
   }
 }

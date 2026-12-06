@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: 1,
   theme: 'light',
   editorColumns: { left: 280, right: 320 },
+  // 默认非流式：整段回来才上屏（玩家可在设置页打开）
+  streaming: false,
 }
 
 export interface StorageBackend {
@@ -252,6 +254,8 @@ export function createStorage(backend: StorageBackend = browserBackend()): Stora
         ...partial,
         schemaVersion: 1,
         editorColumns: { ...DEFAULT_SETTINGS.editorColumns, ...partial.editorColumns },
+        // 旧设置没有这一格 ⇒ false；读的时候只合并不回写（未知字段也原样带着）
+        streaming: partial.streaming ?? false,
       }
     },
     saveSettings(settings) {

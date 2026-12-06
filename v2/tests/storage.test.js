@@ -50,6 +50,7 @@ describe('存储：键与默认值', () => {
       schemaVersion: 1,
       theme: 'light',
       editorColumns: { left: 280, right: 320 },
+      streaming: false,
     })
     expect(backend.writes, '读一遍不许写盘').toEqual([])
     expect(backend.keys()).toEqual([])
@@ -85,6 +86,44 @@ describe('存储：键与默认值', () => {
   })
 })
 
+describe('设置：streaming 默认关（BUG B）', () => {
+  it('空后端 ⇒ streaming 是 false（默认非流式）', async () => {
+    const { storage } = await emptyStorage()
+    expect(storage.loadSettings().streaming).toBe(false)
+  })
+
+  it('旧设置里没有 streaming 这一格 ⇒ 读成 false，别的字段原样保留、不写盘', async () => {
+    const { createStorage } = await loadStorage()
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      theme: 'dark',
+      editorColumns: { left: 300, right: 340 },
+      playerColumns: { left: 260, right: 280 },
+      futureField: 'kept',
+    })
+    const backend = fakeBackend({ 'tg2.settings': raw })
+    const settings = createStorage(backend).loadSettings()
+    expect(settings.streaming, '旧设置的默认值必须是关').toBe(false)
+    expect(settings.theme).toBe('dark')
+    expect(settings.editorColumns).toEqual({ left: 300, right: 340 })
+    expect(settings.playerColumns).toEqual({ left: 260, right: 280 })
+    expect(settings.futureField, '未知字段不许被合并丢掉').toBe('kept')
+    expect(backend.writes, '读设置不许回写').toEqual([])
+    expect(backend.getItem('tg2.settings')).toBe(raw)
+  })
+
+  it('streaming:true 原样读回；保存后再读仍是 true', async () => {
+    const { storage } = await emptyStorage()
+    storage.saveSettings({
+      schemaVersion: 1,
+      theme: 'light',
+      editorColumns: { left: 280, right: 320 },
+      streaming: true,
+    })
+    expect(storage.loadSettings().streaming).toBe(true)
+  })
+})
+
 describe('存储：往返', () => {
   it('卡 / 存档 / 预设 / 设置写进去再读回来逐字段相同', async () => {
     const { storage } = await emptyStorage()
@@ -101,6 +140,7 @@ describe('存储：往返', () => {
       schemaVersion: 1,
       theme: 'dark',
       editorColumns: { left: 260, right: 360 },
+      streaming: false,
     })
   })
 

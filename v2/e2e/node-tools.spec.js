@@ -94,7 +94,14 @@ test('工具参数 schema：advance_time 用 amount + unit；write_state 的 val
 
   // time 节点同时写 0 与文本 1 ⇒ 两个工具都在这一个请求里
   const card = cardWithWritable({ time: ['0', '1'], check: [], extra: [], output: [] })
-  await boot(page, { storage: { [KEYS.cards]: [card], [KEYS.presets]: [REAL_PRESET] } })
+  await boot(page, {
+    storage: {
+      [KEYS.cards]: [card],
+      [KEYS.presets]: [REAL_PRESET],
+      // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+      [KEYS.settings]: { streaming: true },
+    },
+  })
   const saveId = await createSave(page, CARD_ID)
   await openStory(page, CARD_ID, saveId)
   await playTurn(page, 'act one', 1)
@@ -142,7 +149,12 @@ test('工具由 writable 决定：含 0 给 advance_time，含文本 code 给 wr
     output: [],
   })
   await boot(page, {
-    storage: { [KEYS.cards]: [card], [KEYS.presets]: [REAL_PRESET] },
+    storage: {
+      [KEYS.cards]: [card],
+      [KEYS.presets]: [REAL_PRESET],
+      // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+      [KEYS.settings]: { streaming: true },
+    },
   })
   const saveId = await createSave(page, CARD_ID)
   await openStory(page, CARD_ID, saveId)

@@ -163,7 +163,13 @@ test.describe('眼睛：上游输出（工作流细条）', () => {
     await stubProviderByNode(page)
     const card = makeCard()
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [REAL_PRESET] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [REAL_PRESET],
+        // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     await openStory(page, CARD_ID, 's1', { debug: true })
     await playTurn(page, 'act one', 1)
@@ -186,7 +192,13 @@ test.describe('眼睛：上游输出（工作流细条）', () => {
     await stubProviderByNode(page)
     const card = makeCard()
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [REAL_PRESET] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [REAL_PRESET],
+        // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     // 默认是读的 ⇒ 点一下关掉
     expect(await toggleEye(page, { nodeId: 'output', selector: upstreamRead('check') })).toBe('true')
@@ -204,7 +216,13 @@ test.describe('眼睛：上游输出（工作流细条）', () => {
     await stubProviderByNode(page)
     const card = makeCard()
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [REAL_PRESET] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [REAL_PRESET],
+        // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     await toggleEye(page, { nodeId: 'output', selector: upstreamRead('check') })
     await toggleEye(page, { nodeId: 'output', selector: upstreamRead('check') })

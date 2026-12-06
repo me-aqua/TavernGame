@@ -67,6 +67,46 @@ test.describe('新装默认预设', () => {
   })
 })
 
+/**
+ * 读流式开关的开关态：契约只说「复选框或按钮」，三种显式状态都认
+ * （checkbox 的 `checked` / 按钮的 `aria-pressed` / `data-on`）。
+ * 一个都不给 ⇒ 状态对玩家不可见，刷新后的持久化也就没法判 —— 直接红。
+ */
+async function streamingOn(page) {
+  return page.evaluate(`(() => {
+    const element = document.querySelector('[data-setting-streaming]')
+    if (!element) throw new Error('missing [data-setting-streaming]')
+    if (element instanceof HTMLInputElement && element.type === 'checkbox') return element.checked
+    const pressed = element.getAttribute('aria-pressed')
+    if (pressed !== null) return pressed === 'true'
+    const on = element.getAttribute('data-on')
+    if (on !== null) return on === 'true'
+    throw new Error('[data-setting-streaming] exposes no on/off state')
+  })()`)
+}
+
+test.describe('流式开关（BUG B：默认关）', () => {
+  test('默认关；点一下落盘 true、刷新后仍开；再点回 false', async ({ page }) => {
+    await openSettings(page)
+
+    await expect(page.locator('[data-setting-streaming]'), '设置页没有流式开关').toHaveCount(1)
+    expect(await streamingOn(page), '新装 / 旧设置的默认值必须是关').toBe(false)
+    expect((await readStorage(page, KEYS.settings)).streaming ?? false).toBe(false)
+
+    await page.locator('[data-setting-streaming]').click()
+    expect(await streamingOn(page), '点一下之后开关没翻面').toBe(true)
+    expect((await readStorage(page, KEYS.settings)).streaming, '开了没落盘').toBe(true)
+
+    await page.reload()
+    await expect(page.locator('[data-setting-streaming]')).toHaveCount(1)
+    expect(await streamingOn(page), '刷新后开关没从盘上读回来').toBe(true)
+
+    await page.locator('[data-setting-streaming]').click()
+    expect(await streamingOn(page)).toBe(false)
+    expect((await readStorage(page, KEYS.settings)).streaming, '关掉没落盘').toBe(false)
+  })
+})
+
 test.describe('默认预设是可改可删的本地数据', () => {
   test('改 Key 与模型：落盘、刷新后还在，且不会多出第三条', async ({ page }) => {
     await openSettings(page)

@@ -23,7 +23,13 @@ const REAL_PRESET = {
 
 function seeded() {
   const card = makeCard()
-  return { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [REAL_PRESET] }
+  return {
+    [KEYS.cards]: [card],
+    [KEYS.saves]: [makeSave(card)],
+    [KEYS.presets]: [REAL_PRESET],
+    // 思考只出现在流式分片里：这条判据必须走流式（默认已改成非流式）
+    [KEYS.settings]: { streaming: true },
+  }
 }
 
 /** OpenAI 风格的一帧（`delta` 里放 content / reasoning_content） */

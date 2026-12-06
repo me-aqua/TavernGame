@@ -87,14 +87,19 @@ function failedTurn(over = {}) {
   }
 }
 
-/** 种一份存档并打开对话页；`nodeModels` 只在需要时写 */
-async function openSeeded(page, { card, save, presets = [MOCK_PRESET], nodeModels, debug = false }) {
+/** 种一份存档并打开对话页；`nodeModels` / `streaming` 只在需要时写 */
+async function openSeeded(
+  page,
+  { card, save, presets = [MOCK_PRESET], nodeModels, streaming = false, debug = false },
+) {
   const storage = {
     [KEYS.cards]: [card],
     [KEYS.saves]: [save],
     [KEYS.presets]: presets,
   }
   if (nodeModels) storage[KEYS.nodeModels] = nodeModels
+  // 走真 provider + SSE 的用例默认已不是流式，必须显式打开
+  if (streaming) storage[KEYS.settings] = { streaming: true }
   await boot(page, { storage })
   // 不走 `openStory()`：那份助手用 `[data-story]` strict mode，本票正好要钉「这个钩子全页唯一」
   await page.goto(`${APP_PATH}${debug ? '?debug=1' : ''}${route.play(card.id, save.id)}`)
@@ -183,6 +188,7 @@ test.describe('失败回合 · 真 provider 401', () => {
       save: base,
       presets: [MOCK_PRESET, REAL_PRESET],
       nodeModels,
+      streaming: true,
       debug: true,
     })
 
@@ -270,6 +276,7 @@ test.describe('失败回合 · 重发', () => {
       save: base,
       presets: [MOCK_PRESET, REAL_PRESET],
       nodeModels: { [CARD_ID]: nodeModelsFor(card, REAL_PRESET.id) },
+      streaming: true,
       debug: true,
     })
 
@@ -330,6 +337,7 @@ test.describe('失败回合 · 重发', () => {
       save: base,
       presets: [MOCK_PRESET, REAL_PRESET],
       nodeModels: { [CARD_ID]: nodeModelsFor(card, REAL_PRESET.id) },
+      streaming: true,
       debug: true,
     })
 

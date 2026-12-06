@@ -546,7 +546,7 @@ test.describe('侧栏高度水填（契约 §5.1.2 / §8.4-6）', () => {
 })
 
 test.describe('扁平容器响应式（契约 §5.1.3 / §8.4-7）', () => {
-  test('宽栏每条记录一列并排；拖窄 ⇒ 每条一块纵排；拖宽恢复', async ({ page }) => {
+  test('宽栏每条记录一列并排；拖窄 ⇒ 列换行成多行（不是每条一块）；拖宽恢复', async ({ page }) => {
     const card = panelCard({
       panels: { left: [panel('panel-1', { name: '背包', showNames: false, items: ['2.4'] })], right: [] },
     })
@@ -564,17 +564,40 @@ test.describe('扁平容器响应式（契约 §5.1.3 / §8.4-7）', () => {
       .evaluateAll((records) => records.map((record) => Math.round(record.getBoundingClientRect().top)))
     expect(new Set(columnTops).size, '宽态所有记录列在同一行').toBe(1)
 
+    // 拖到最窄（180px）：三列一行放不下 ⇒ 换行，仍是 columns（一条记录仍放得下）
     await dragPlayerSplitter(page, 'left', -900)
-    await expect(layout, '窄栏 = stacked').toHaveAttribute('data-panel-layout', 'stacked')
-    const stackedTops = await page
-      .locator('[data-panel-record]')
-      .evaluateAll((records) => records.map((record) => record.getBoundingClientRect().top))
-    expect(stackedTops[0]).toBeLessThan(stackedTops[1])
-    expect(stackedTops[1]).toBeLessThan(stackedTops[2])
+    await expect(layout, '窄栏仍是 columns（记录换行）').toHaveAttribute('data-panel-layout', 'columns')
+    const narrow = await page.evaluate(`(() => {
+      const flat = document.querySelector('[data-panel-layout]')
+      const records = [...flat.querySelectorAll('[data-panel-record]')]
+      return {
+        flatWidth: flat.getBoundingClientRect().width,
+        widths: records.map((record) => record.getBoundingClientRect().width),
+        tops: records.map((record) => Math.round(record.getBoundingClientRect().top)),
+        whiteSpaces: records.map((record) => getComputedStyle(record).whiteSpace),
+      }
+    })()`)
+    expect(
+      Math.max(...narrow.widths),
+      `前提：窄栏里一条记录仍放得下（否则该退成 stacked）`,
+    ).toBeLessThanOrEqual(narrow.flatWidth)
+    expect(
+      narrow.widths.reduce((sum, width) => sum + width, 0),
+      '前提：整行在窄栏里放不下（否则证明不了换行）',
+    ).toBeGreaterThan(narrow.flatWidth)
+    expect(new Set(narrow.tops).size, '窄栏记录排成多行').toBeGreaterThanOrEqual(2)
+    expect(
+      narrow.whiteSpaces.every((whiteSpace) => whiteSpace === 'nowrap'),
+      '换行后每条记录仍是一列（列内不折行）',
+    ).toBe(true)
     expect(await widthOf(page, CENTER), '拖窄时中栏仍然 ≥480').toBeGreaterThanOrEqual(480)
 
     await dragPlayerSplitter(page, 'left', 900)
     await expect(layout, '拖宽回来恢复 columns').toHaveAttribute('data-panel-layout', 'columns')
+    const restoredTops = await page
+      .locator('[data-panel-record]')
+      .evaluateAll((records) => records.map((record) => Math.round(record.getBoundingClientRect().top)))
+    expect(new Set(restoredTops).size, '拖宽回来所有记录列在同一行').toBe(1)
   })
 
   test('窄栏里长文本正常折行：不截断、不横向滚、不超出视口', async ({ page }) => {

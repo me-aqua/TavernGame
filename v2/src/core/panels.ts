@@ -75,7 +75,10 @@ export interface PanelFlatNode {
   kind: 'columns' | 'stacked'
   code: string
   name: string
+  /** 整行并排所需的最小宽度（估算，含容器内边距） */
   minWidth: number
+  /** 最宽一条记录单独成行所需的宽度（与 `minWidth` 同一把尺） */
+  recordWidth: number
   records: PanelFlatRecord[]
 }
 
@@ -635,7 +638,8 @@ function expandRootAcross(
  * 一块面板的渲染模型（契约 §3 / §6）：有效根按 code 数字序，逐个变成行 / 块 / 列 / 分组。
  * 同一个最外层容器的多个根合并进同一棵键树（同一区域 / 地点只写一次祖先键）；
  * 选中的叶子落在扁平容器里时，这一层仍渲染同一个扁平容器（只列选中的内容字段）。
- * `options.width` 是可用内容宽度（px）；不传 = 宽态（扁平容器的记录列并排），窄于 `minWidth` ⇒ `stacked`。
+ * `options.width` 是可用内容宽度（px）；不传 = 宽态（扁平容器的记录列并排），
+ * 窄于 `recordWidth`（一条记录都放不下）⇒ `stacked`；整行放不下只是换行（仍是 `columns`）。
  * 卡上带了 `blockOrder` ⇒ 收尾时按它**逐层**重排块行（认不出的键保持自然顺序，见 `panel-order.ts`）。
  */
 export function renderPanelModel(

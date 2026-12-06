@@ -426,24 +426,47 @@ describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06�
     expect(JSON.stringify(leaves.nodes), '没选的地点描述不许出现').not.toContain('1.2.1')
     expect(JSON.stringify(leaves.nodes)).not.toContain('壁炉一直烧着')
 
-    const wide = scenes[0]
+    // 一条记录的容器没有「换行」形状（minWidth === recordWidth）⇒ 阈值判据用有 2 场戏的醉猫旅店
+    const wide = scenes[1]
+    expect(wide.records.length, '夹具前提：这个地点有 2 场戏').toBe(2)
     expect(wide.minWidth, '扁平容器必须给出并排最小宽度').toBeGreaterThan(0)
-    const narrow = await modelOf(panel('p', { items: ['1.2.2.0', '1.2.2.1'] }), {
+    expect(wide.recordWidth, '扁平容器必须给出「一条记录」的阈值').toBeGreaterThan(0)
+    expect(wide.recordWidth, '两条记录：一条比整行窄').toBeLessThan(wide.minWidth)
+
+    const sceneAt = (model, place) => model.nodes[place].children.find((node) => node.code === '1.2.2')
+    const place = scenes.indexOf(wide)
+
+    const wrapped = await modelOf(panel('p', { items: ['1.2.2.0', '1.2.2.1'] }), {
       card,
       width: wide.minWidth - 1,
     })
-    const narrowScene = narrow.nodes[0].children.find((node) => node.code === '1.2.2')
-    expect(narrowScene.kind, '窄于 minWidth ⇒ stacked').toBe('stacked')
+    const wrappedScene = sceneAt(wrapped, place)
+    expect(wrappedScene.kind, '整行放不下 ⇒ 换行，仍是 columns').toBe('columns')
+    expect(wrappedScene.records, '换形态不换数据').toEqual(wide.records)
+
+    const narrow = await modelOf(panel('p', { items: ['1.2.2.0', '1.2.2.1'] }), {
+      card,
+      width: wide.recordWidth - 1,
+    })
+    const narrowScene = sceneAt(narrow, place)
+    expect(narrowScene.kind, '窄于一条记录 ⇒ stacked').toBe('stacked')
     expect(narrowScene.records, '换形态不换数据').toEqual(wide.records)
 
     const exact = await modelOf(panel('p', { items: ['1.2.2.0', '1.2.2.1'] }), {
       card,
-      width: wide.minWidth,
+      width: wide.recordWidth,
     })
-    expect(
-      exact.nodes[0].children.find((node) => node.code === '1.2.2').kind,
-      '恰好等于 minWidth ⇒ 仍然并排',
-    ).toBe('columns')
+    expect(sceneAt(exact, place).kind, '恰好等于 recordWidth ⇒ 仍然并排').toBe('columns')
+
+    // 对照：单条记录的容器两个阈值重合（没有换行形状），差 1px 就 stacked
+    const single = scenes[0]
+    expect(single.records.length, '夹具前提：另一个地点只有 1 场戏').toBe(1)
+    expect(single.recordWidth, '单条记录：一条记录就是整行').toBe(single.minWidth)
+    const singleNarrow = await modelOf(panel('p', { items: ['1.2.2.0', '1.2.2.1'] }), {
+      card,
+      width: single.minWidth - 1,
+    })
+    expect(sceneAt(singleNarrow, scenes.indexOf(single)).kind, '单条记录：差 1px ⇒ stacked').toBe('stacked')
   })
 
   it('产品样例卡：选 1.1.2.2.0 + 1.1.2.2.1 与选 1.1.2.2 同形（含空场景的地点）', async () => {
@@ -481,12 +504,22 @@ describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06�
     const first = flatScenes[0]
     const wholeScene = first.scene
     expect(wholeScene.minWidth, '扁平容器必须给出并排最小宽度').toBeGreaterThan(0)
-    const narrow = await modelOf(panel('p', { items: ['1.1.2.2.0', '1.1.2.2.1'] }), {
+    expect(wholeScene.recordWidth, '扁平容器必须给出「一条记录」的阈值').toBeGreaterThan(0)
+
+    const wrapped = await modelOf(panel('p', { items: ['1.1.2.2.0', '1.1.2.2.1'] }), {
       card,
       width: wholeScene.minWidth - 1,
     })
+    const wrappedScene = sampleSceneNodes(wrapped).find((entry) => entry.place === first.place).scene
+    expect(wrappedScene.kind, '整行放不下 ⇒ 换行，仍是 columns').toBe('columns')
+    expect(wrappedScene.records, '换形态不换数据').toEqual(wholeScene.records)
+
+    const narrow = await modelOf(panel('p', { items: ['1.1.2.2.0', '1.1.2.2.1'] }), {
+      card,
+      width: wholeScene.recordWidth - 1,
+    })
     const narrowScene = sampleSceneNodes(narrow).find((entry) => entry.place === first.place).scene
-    expect(narrowScene.kind, '窄于 minWidth ⇒ stacked').toBe('stacked')
+    expect(narrowScene.kind, '窄于一条记录 ⇒ stacked').toBe('stacked')
     expect(narrowScene.records, '换形态不换数据').toEqual(wholeScene.records)
   })
 
@@ -541,16 +574,25 @@ describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06�
 
     const first = flatKeyScenes[0]
     expect(first.scene.minWidth, '键头也要有并排最小宽度').toBeGreaterThan(0)
+    expect(first.scene.recordWidth, '键头也要有「一条记录」的阈值').toBeGreaterThan(0)
     expect(first.scene.minWidth, '没有内容字段 ⇒ 比选容器窄（minWidth 按实际列宽算）').toBeLessThan(
       wholeScenes.find((entry) => entry.place === first.place).scene.minWidth,
     )
 
-    const narrow = await modelOf(panel('p', { items: ['1.1.2.2.0'] }), {
+    const wrapped = await modelOf(panel('p', { items: ['1.1.2.2.0'] }), {
       card,
       width: first.scene.minWidth - 1,
     })
+    const wrappedScene = sampleSceneNodes(wrapped).find((entry) => entry.place === first.place).scene
+    expect(wrappedScene.kind, '整行放不下 ⇒ 换行，仍是 columns').toBe('columns')
+    expect(wrappedScene.records, '换形态不换数据').toEqual(first.scene.records)
+
+    const narrow = await modelOf(panel('p', { items: ['1.1.2.2.0'] }), {
+      card,
+      width: first.scene.recordWidth - 1,
+    })
     const narrowScene = sampleSceneNodes(narrow).find((entry) => entry.place === first.place).scene
-    expect(narrowScene.kind, '窄于 minWidth ⇒ stacked').toBe('stacked')
+    expect(narrowScene.kind, '窄于一条记录 ⇒ stacked').toBe('stacked')
     expect(narrowScene.records, '换形态不换数据').toEqual(first.scene.records)
   })
 

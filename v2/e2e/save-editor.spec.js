@@ -230,6 +230,8 @@ test.describe('存档编辑器：模型映射', () => {
         [KEYS.cards]: [card],
         [KEYS.presets]: [presetA, presetB],
         [KEYS.nodeModels]: { [card.id]: nodeModelsFor(card, presetA.id) },
+        // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
       },
     })
 

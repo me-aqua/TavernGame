@@ -167,7 +167,13 @@ test.describe('对话页：调试开关（读数内联在故事流里）', () =>
     })
     const card = cardWithOpening()
     await boot(page, {
-      storage: { [KEYS.cards]: [card], [KEYS.saves]: [makeSave(card)], [KEYS.presets]: [REAL_PRESET] },
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [REAL_PRESET],
+        // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+        [KEYS.settings]: { streaming: true },
+      },
     })
     await openStory(page, CARD_ID, 's1')
     await playOneTurn(page, { action: 'act one', turn: 1, narrationText: 'OUTPUT_TEXT' })
@@ -452,6 +458,8 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
       [KEYS.cards]: [card],
       [KEYS.saves]: [makeSave(card)],
       [KEYS.presets]: [REAL_PRESET],
+      // 这条判据盯的是「首字到达那一刻」：流式必须显式打开（默认已改成非流式）
+      [KEYS.settings]: { streaming: true },
     }
   }
 

@@ -22,7 +22,7 @@
  *   | { kind: 'field'; code: string; name: string; value: string }              // 标量：一行
  *   | { kind: 'record'; code: string; name: string; key?: string; keyName?: string; own?: string;
  *       children: PanelNode[] }                                                 // 嵌套容器：每条记录一块
- *   | { kind: 'columns' | 'stacked'; code: string; name: string; minWidth: number;
+ *   | { kind: 'columns' | 'stacked'; code: string; name: string; minWidth: number; recordWidth: number;
  *       records: { key?: string; keyName?: string; own?: string;
  *                  fields: { code: string; name: string; value: string }[] }[] } // 扁平容器：宽=列 / 窄=块
  *   | { kind: 'group'; keyName: string; keyValue: string; children: PanelNode[] } // 祖先键链分组
@@ -31,8 +31,10 @@
  *
  * 四处对契约的实现口径（测试钉死，实现照此）：
  *   1. **宽度输入**：`options.width` 是**可用内容宽度（px）**；不传 = 宽态（`columns`）。
- *      扁平节点的 `minWidth` = 所有记录列并排所需的最小宽度；`width < minWidth` ⇒ `kind: 'stacked'`。
- *      同一条扁平容器在两种宽度下 `records` 逐字相同（只换形态，不换数据）。
+ *      扁平节点的 `minWidth` = **整行**记录并排所需的最小宽度（估算口径不变）；
+ *      `recordWidth` = **最宽一条记录**单独成行所需的宽度（同一把尺，含容器内边距）。
+ *      `width >= recordWidth` ⇒ `columns`（渲染层 `flex-wrap: wrap` 换行）；`width < recordWidth` ⇒ `stacked`。
+ *      同一条扁平容器在两种宽度下 `records` / `minWidth` / `recordWidth` 逐字相同（只换形态，不换数据）。
  *   2. **祖先键链分组**：深层标量的根按字典祖先链分组（区域 → 地点 → 场景）；同一条记录下的
  *      多个选中字段合并进同一个组（不重复写祖先键），不同区域不串组。
  *      嵌套容器的键 `<D>.0` 也按这条走（容器有嵌套孩子 ⇒ 不压平）。
@@ -152,18 +154,18 @@ describe('嵌套容器（契约 §3.1 / §3.2 / §8.2-2）', () => {
 
   it('嵌套容器在窄宽度下不会变成 stacked（只有扁平容器响应式）', async () => {
     const wide = await modelOf(panel('p', { items: ['1.1'] }), { width: 1200 })
-    const narrow = await modelOf(panel('p', { items: ['1.1'] }), { width: 120 })
+    const scene = allNodes(wide.nodes).find((node) => node.code === '1.1.1.2')
+    // 窄宽度取「一条场景记录都放不下」那一档（整行放不下只是换行，不是 stacked）
+    const narrow = await modelOf(panel('p', { items: ['1.1'] }), { width: scene.recordWidth - 1 })
     const records = (model) => allNodes(model.nodes).filter((node) => node.kind === 'record')
     expect(records(narrow), '记录块的数量不随宽度改').toHaveLength(records(wide).length)
     expect(records(narrow).length).toBeGreaterThan(0)
+    expect(scene.kind, '宽态场景是 columns').toBe('columns')
+    expect(scene.recordWidth, '扁平场景要给出「一条记录」的阈值').toBeGreaterThan(0)
     expect(
-      allNodes(wide.nodes).some((node) => node.kind === 'columns'),
-      '宽态场景是 columns',
-    ).toBe(true)
-    expect(
-      allNodes(narrow.nodes).some((node) => node.kind === 'stacked'),
-      '窄态场景退成 stacked',
-    ).toBe(true)
+      allNodes(narrow.nodes).find((node) => node.code === '1.1.1.2').kind,
+      '窄于 recordWidth ⇒ 场景退成 stacked（嵌套记录块本身不响应）',
+    ).toBe('stacked')
   })
 })
 
@@ -190,18 +192,28 @@ describe('扁平容器：宽态每条记录一列、窄态每条记录一块（�
     expect(JSON.stringify(model), '数组不出现 #1 / #2').not.toMatch(/#\d/)
   })
 
-  it('宽度小于 minWidth ⇒ 每条记录一块（stacked）；records 内容一个字不变', async () => {
+  it('整行放不下 ⇒ 仍是一列列（换行）；窄于最宽一条 ⇒ stacked；records 内容一个字不变', async () => {
     const wide = await modelOf(panel('p', { items: ['2.4'] }))
     const flatWide = nodeOf(wide, '2.4')
-    const stacked = await modelOf(panel('p', { items: ['2.4'] }), { width: flatWide.minWidth - 1 })
-    const flatNarrow = nodeOf(stacked, '2.4')
+    expect(flatWide.recordWidth, '扁平容器要给出「一条记录」的阈值').toBeGreaterThan(0)
+    expect(flatWide.recordWidth, '一条记录必须比整行窄').toBeLessThan(flatWide.minWidth)
 
-    expect(flatNarrow.kind, '整行放不下 ⇒ 退成 stacked').toBe('stacked')
+    const wrapped = await modelOf(panel('p', { items: ['2.4'] }), { width: flatWide.minWidth - 1 })
+    const flatWrapped = nodeOf(wrapped, '2.4')
+    expect(flatWrapped.kind, '整行放不下只是换行，不是每条一块').toBe('columns')
+    expect(flatWrapped.records, '换形态不换数据').toEqual(flatWide.records)
+
+    const stacked = await modelOf(panel('p', { items: ['2.4'] }), { width: flatWide.recordWidth - 1 })
+    const flatNarrow = nodeOf(stacked, '2.4')
+    expect(flatNarrow.kind, '窄于最宽一条 ⇒ 退成 stacked').toBe('stacked')
     expect(flatNarrow.minWidth).toBe(flatWide.minWidth)
+    expect(flatNarrow.recordWidth).toBe(flatWide.recordWidth)
     expect(flatNarrow.records, '换形态不换数据').toEqual(flatWide.records)
 
-    const exact = await modelOf(panel('p', { items: ['2.4'] }), { width: flatWide.minWidth })
-    expect(nodeOf(exact, '2.4').kind, '恰好等于 minWidth ⇒ 仍然并排').toBe('columns')
+    const exact = await modelOf(panel('p', { items: ['2.4'] }), { width: flatWide.recordWidth })
+    expect(nodeOf(exact, '2.4').kind, '恰好等于 recordWidth ⇒ 仍然并排').toBe('columns')
+    const exactTotal = await modelOf(panel('p', { items: ['2.4'] }), { width: flatWide.minWidth })
+    expect(nodeOf(exactTotal, '2.4').kind, '恰好等于 minWidth ⇒ 仍然并排').toBe('columns')
   })
 
   it('扁平字典 4：键值当列头（showNames=false 也在模型里）；条目按键值升序', async () => {
@@ -218,11 +230,20 @@ describe('扁平容器：宽态每条记录一列、窄态每条记录一块（�
 
   it('嵌套在记录块里的扁平容器也按宽度切换（场景字典）', async () => {
     const wide = await modelOf(panel('p', { items: ['1.1'] }), { width: 1200 })
-    const narrow = await modelOf(panel('p', { items: ['1.1'] }), { width: 80 })
-    const scenes = (model) => allNodes(model.nodes).find((node) => node.code === '1.1.1.2')
-    expect(scenes(wide).kind).toBe('columns')
-    expect(scenes(narrow).kind, '窄宽度下同一份数据退成 stacked').toBe('stacked')
-    expect(scenes(narrow).records).toEqual(scenes(wide).records)
+    // 一条记录的容器没有「换行」形状（minWidth === recordWidth）⇒ 取有 2 场戏的那一个
+    const scenes = (model) =>
+      allNodes(model.nodes).find((node) => node.code === '1.1.1.2' && node.records.length > 1)
+    const scene = scenes(wide)
+    expect(scene.kind).toBe('columns')
+    expect(scene.recordWidth, '两条记录：一条比整行窄').toBeLessThan(scene.minWidth)
+
+    const wrapped = scenes(await modelOf(panel('p', { items: ['1.1'] }), { width: scene.minWidth - 1 }))
+    expect(wrapped.kind, '整行放不下 ⇒ 换行，仍是 columns').toBe('columns')
+    expect(wrapped.records, '换形态不换数据').toEqual(scene.records)
+
+    const narrow = scenes(await modelOf(panel('p', { items: ['1.1'] }), { width: scene.recordWidth - 1 }))
+    expect(narrow.kind, '窄于最宽一条场景 ⇒ 同一份数据退成 stacked').toBe('stacked')
+    expect(narrow.records).toEqual(scene.records)
   })
 })
 

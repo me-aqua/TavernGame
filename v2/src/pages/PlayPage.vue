@@ -61,6 +61,8 @@ const props = defineProps<{ cardId: string; saveId: string }>()
 const save = ref<Save | null>(null)
 const presets = ref<Preset[]>([])
 const nodePresets = ref<Record<string, string>>({})
+/** 本机设置：正文是否流式上屏（缺省 false = 整段回来才显示） */
+const streamingEnabled = ref(false)
 const error = ref<AppError | null>(null)
 /** 读盘失败：故事流 / 输入框 / 发送 / 调试开关都不许出现（一写盘就会覆盖盘上那份坏存档） */
 const loadFailed = ref(false)
@@ -230,6 +232,8 @@ onMounted(() => {
     // 上一次失败的行动放回输入框（刷新 / 重新打开都还在）
     draft.value = found.failedTurn?.action ?? ''
     presets.value = storage().loadPresets()
+    // 流式开关住本机设置：旧设置里没有这一格 ⇒ false（整段回来才上屏）
+    streamingEnabled.value = storage().loadSettings().streaming ?? false
     // 模型映射：这一份存档自己的（`save.nodeModels`）优先；没有这一格就是旧存档，回落卡级那一片
     nodePresets.value = found.nodeModels ?? storage().loadNodeModels()[props.cardId] ?? {}
     if (found.turn > 0) status.value = t('play.status', { turn: found.turn })
@@ -341,6 +345,7 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
       presets: presets.value,
       nodePresets: nodePresets.value,
       action,
+      streaming: streamingEnabled.value,
       signal: controller.signal,
       // 实时事件：正文增量拼进 streaming；trace / turnStats 先驻在 liveEvents 里
       onEvent: (event) => {

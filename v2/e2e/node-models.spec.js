@@ -100,6 +100,8 @@ test('跑一回合时逐节点生效：只有输出节点用真预设 ⇒ 只发
       [KEYS.cards]: [card],
       [KEYS.saves]: [makeSave(card)],
       [KEYS.presets]: [MOCK_PRESET, REAL_PRESET],
+      // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+      [KEYS.settings]: { streaming: true },
       // 只有 output 这一格指向真预设；其余走默认（第一个 = mock）
       [KEYS.nodeModels]: { [CARD_ID]: { output: REAL_PRESET.id } },
     },

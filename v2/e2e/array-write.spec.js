@@ -67,6 +67,8 @@ function seeded() {
     [KEYS.cards]: [card],
     [KEYS.saves]: [save],
     [KEYS.presets]: [REAL_PRESET],
+    // 这条走流式那条路（SSE + 增量）：默认已改成非流式，必须显式打开
+    [KEYS.settings]: { streaming: true },
     [KEYS.nodeModels]: { [card.id]: Object.fromEntries(card.chain.map((node) => [node.id, REAL_PRESET.id])) },
   }
 }

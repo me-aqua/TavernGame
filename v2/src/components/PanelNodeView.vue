@@ -200,12 +200,14 @@ function caretOf(node: PanelGroupNode | PanelRecordNode): 'before' | 'after' | u
 }
 
 /*
- * 扁平容器：宽态每条记录一列、列并排在同一行（列内不折行）；
- * 窄态（整行放不下）每条记录一块、记录纵排，块内正常折行。
+ * 扁平容器：记录按列并排，整行放不下就换行（列内不折行）；
+ * 只有窄到一条记录都放不下时，模型才给 stacked（每条记录一块、记录纵排）。
+ * `gap` 同时是行距与列距：换行后的两行记录不会粘在一起。
  */
 .flat.columns {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: flex-start;
   min-width: 0;
