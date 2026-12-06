@@ -29,15 +29,18 @@
  *   | { kind: 'empty'; code: string; name: string }                            // 空数组 / 空字典
  * ```
  *
- * 三处对契约的实现口径（测试钉死，实现照此）：
+ * 四处对契约的实现口径（测试钉死，实现照此）：
  *   1. **宽度输入**：`options.width` 是**可用内容宽度（px）**；不传 = 宽态（`columns`）。
  *      扁平节点的 `minWidth` = 所有记录列并排所需的最小宽度；`width < minWidth` ⇒ `kind: 'stacked'`。
  *      同一条扁平容器在两种宽度下 `records` 逐字相同（只换形态，不换数据）。
  *   2. **祖先键链分组**：深层标量的根按字典祖先链分组（区域 → 地点 → 场景）；同一条记录下的
  *      多个选中字段合并进同一个组（不重复写祖先键），不同区域不串组。
+ *      嵌套容器的键 `<D>.0` 也按这条走（容器有嵌套孩子 ⇒ 不压平）。
  *   3. **值一律是字符串**：数字 `String(value)`；时间按 `formatTime`（与编辑器当前值 / 提示词同一份）；
  *      引用给投影文字（字典源先键值、再投影字段，与 `ref-support.rowTextOf` 同口径，不出现裸 id）；
  *      缺值 `—`。`showNames` 只决定渲染层显不显示 `name`，模型里 `name` 永远在。
+ *   4. **只勾扁平容器的键**：`<D>.0`（不带内容字段）与选容器同一形状 —— 每条记录一列 / 一块、
+ *      键值是记录头、内容字段为空；有嵌套孩子的容器仍按第 2 条分组。
  *
  * 渲染模型只做数据；DOM / CSS / 实时切换 / 水填高度归 e2e（`panel-display.spec.js`）。
  */
@@ -358,10 +361,12 @@ describe('顺序 / 去重 / 空值（契约 §3.3）', () => {
 })
 
 describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
-  /** 模型里所有分组节点（祖先键链：区域 / 地点 / 场景） */
+  // 口径：扁平容器的键（如 1.1.1.2.0）与选容器同形（columns / stacked，只有键头）；
+  // 有嵌套孩子的容器（1.1 / 1.1.1）仍按祖先键链分组。
+  /** 模型里所有分组节点（祖先键链：区域 / 地点；扁平场景不是 group） */
   const groupsOf = (model) => allNodes(model.nodes).filter((node) => node.kind === 'group')
 
-  it('只选 1.1.1.0（地点名）⇒ 区域 → 地点分组头都在，键值是地点名；不是「无」', async () => {
+  it('只选 1.1.1.0（地点名；1.1.1 有嵌套孩子）⇒ 区域 → 地点分组头都在，键值是地点名；不是「无」', async () => {
     const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.0'] }))
     expect(model.empty, '有有效根 ⇒ 不是「未选择显示内容」').toBe(false)
     expect(
@@ -396,9 +401,13 @@ describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
       allNodes(model.nodes).filter((node) => node.kind === 'field'),
       '键值不单独成字段行',
     ).toEqual([])
+    expect(
+      allNodes(model.nodes).some((node) => node.kind === 'columns' || node.kind === 'stacked'),
+      '1.1.1 有嵌套孩子（场景字典）⇒ 非扁平容器不许被压平',
+    ).toBe(false)
   })
 
-  it('1.1.1.0 + 1.1.1.2.0 ⇒ 区域 → 地点 → 场景三层键分组，两层键标题都在', async () => {
+  it('1.1.1.0 + 1.1.1.2.0 ⇒ 地点仍按祖先键链分组；扁平场景收成一个 columns，只留键头', async () => {
     const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.0', '1.1.1.2.0'] }))
 
     const regions = model.nodes
@@ -407,33 +416,39 @@ describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
       ['区域', '镇郊'],
     ])
     const townPlaces = regions[0].children
-    expect(townPlaces.map((node) => [node.keyName, node.keyValue])).toEqual([
-      ['地点', '萨伦铁匠铺'],
-      ['地点', '醉猫旅店'],
+    expect(townPlaces.map((node) => [node.kind, node.keyName, node.keyValue])).toEqual([
+      ['group', '地点', '萨伦铁匠铺'],
+      ['group', '地点', '醉猫旅店'],
     ])
-    expect(townPlaces[0].children.map((node) => [node.keyName, node.keyValue])).toEqual([['场景', '铺面']])
-    expect(townPlaces[1].children.map((node) => [node.keyName, node.keyValue])).toEqual([
-      ['场景', '二楼客房'],
-      ['场景', '旅店大堂'],
+    const sceneOf = (place) => place.children.find((node) => node.code === '1.1.1.2')
+    const scenes = townPlaces.map(sceneOf)
+    expect(
+      scenes.map((node) => [node.kind, node.code, node.name]),
+      '扁平场景是 columns，不是第三层 group',
+    ).toEqual([
+      ['columns', '1.1.1.2', '场景'],
+      ['columns', '1.1.1.2', '场景'],
     ])
-    expect(regions[1].children[0].children.map((node) => [node.keyName, node.keyValue])).toEqual([
-      ['场景', '林间空地'],
+    expect(scenes.map((node) => node.records)).toEqual([
+      [{ key: '铺面', keyName: '场景', fields: [] }],
+      [
+        { key: '二楼客房', keyName: '场景', fields: [] },
+        { key: '旅店大堂', keyName: '场景', fields: [] },
+      ],
+    ])
+    expect(sceneOf(regions[1].children[0]).records).toEqual([
+      { key: '林间空地', keyName: '场景', fields: [] },
     ])
 
     const groups = groupsOf(model)
     expect(
       [...new Set(groups.map((node) => node.keyName))],
-      '区域 / 地点 / 场景三层键标题都要在模型里',
-    ).toEqual(['区域', '地点', '场景'])
+      '区域 / 地点两层键标题；场景不再是 group',
+    ).toEqual(['区域', '地点'])
     expect(
       groups.filter((node) => node.children.length === 0).map((node) => [node.keyName, node.keyValue]),
-      '唯一空着的只有勾中的场景键；区域 / 地点组都必须有孩子',
-    ).toEqual([
-      ['场景', '铺面'],
-      ['场景', '二楼客房'],
-      ['场景', '旅店大堂'],
-      ['场景', '林间空地'],
-    ])
+      '地点组里住着扁平场景节点，没有空组',
+    ).toEqual([])
     expect(allNodes(model.nodes).filter((node) => node.kind === 'empty')).toEqual([])
     expect(
       allNodes(model.nodes).filter((node) => node.kind === 'field'),
@@ -449,12 +464,16 @@ describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
     expect(groups.map((node) => [node.keyName, node.keyValue])).toEqual([
       ['区域', '晨风镇'],
       ['地点', '醉猫旅店'],
-      ['场景', '二楼客房'],
     ])
     expect(
       groups.filter((node) => node.children.length === 0).map((node) => node.keyName),
-      '只有勾中的场景键可以空；没勾键的分支不许留空标题',
-    ).toEqual(['场景'])
+      '被筛掉的分支整块剪掉；命中的地点组里有扁平场景，不留空标题',
+    ).toEqual([])
+    const scene = allNodes(model.nodes).find((node) => node.code === '1.1.1.2')
+    expect(scene.kind, '场景与选容器同形：扁平容器').toBe('columns')
+    expect(scene.records, '只留命中的一条记录；只勾键 ⇒ 字段为空').toEqual([
+      { key: '二楼客房', keyName: '场景', fields: [] },
+    ])
     expect(allNodes(model.nodes).filter((node) => node.kind === 'empty')).toEqual([])
 
     const serialized = JSON.stringify(model)
@@ -492,7 +511,21 @@ describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
       groups.every((node) => node.keyName.length > 0 && node.keyValue.length > 0),
       '每组都带键名 + 键值',
     ).toBe(true)
-    expect([...new Set(groups.map((node) => node.keyName))]).toEqual(['区域', '地点', '场景'])
+    expect([...new Set(groups.map((node) => node.keyName))], '只有区域 / 地点两层分组').toEqual([
+      '区域',
+      '地点',
+    ])
+    const scenes = allNodes(shown.nodes).filter((node) => node.code === '1.1.1.2')
+    expect(scenes.length, '有非空场景字典').toBeGreaterThan(0)
+    expect(scenes.every((node) => node.kind === 'columns')).toBe(true)
+    expect(
+      scenes.flatMap((node) => node.records.map((record) => [record.keyName, record.key])),
+      '扁平记录的键名 / 键值都在模型里',
+    ).toContainEqual(['场景', '旅店大堂'])
+    expect(
+      scenes.flatMap((node) => node.records.flatMap((record) => record.fields)),
+      '只勾键 ⇒ 没有内容字段',
+    ).toEqual([])
     expect(JSON.stringify(hidden.nodes), 'showNames=false 只藏键名，键值仍在').toContain('旅店大堂')
     expect(
       allNodes(hidden.nodes).filter((node) => node.kind === 'field'),
@@ -500,7 +533,7 @@ describe('只勾字典键（总契约 §3.1 / §11.2-7）', () => {
     ).toEqual([])
   })
 
-  it('老行为不动：数组 2.4 仍是 3 条 columns（无 key / 无序号），键 + 孩子仍渲染成键头 + 字段', async () => {
+  it('老行为不动：数组 2.4 仍是 3 条 columns（无 key / 无序号）；非扁平字典的键 + 孩子仍是键头 + 字段', async () => {
     const model = await modelOf(panel('p', { showNames: true, items: ['1.1.1.0', '1.1.1.1', '2.4'] }))
 
     expect(model.nodes.map((node) => (node.kind === 'group' ? `group:${node.keyValue}` : node.code))).toEqual(

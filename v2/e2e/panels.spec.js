@@ -411,12 +411,18 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     expect(items).toEqual(expect.arrayContaining(['1.1.1.2.1', '1.1.1.2.0']))
   })
 
-  test('只勾字典键（1.1.0 / 1.1.2.0 / 1.1.2.2.0）⇒ 预览显示区域 / 地点 / 场景名，不是「无」；保存刷新后还在', async ({
+  test('只勾字典键（1.1.0 / 1.1.2.0 / 1.1.2.2.0）⇒ 嵌套键照旧分组、扁平场景按列、空场景落「无」；保存刷新后还在', async ({
     page,
   }) => {
-    await openEditor(page, sampleCardAsset())
+    const card = sampleCardAsset()
+    await openEditor(page, card)
     await page.locator(panelRow('panel-1')).click()
     const previewBox = page.locator(preview)
+    const emptyScenePlaces = card.state
+      .find((element) => element.code === '1')
+      .initial['1.1'].flatMap((region) => region['1.1.2'])
+      .filter((place) => place['1.1.2.2'].length === 0).length
+    expect(emptyScenePlaces, '夹具前提：样例里有空场景字典的地点').toBeGreaterThan(0)
 
     // 样例「地图」面板原本勾着场景键与地点描述：先全部取消，才叫「只勾键」
     for (const code of ['1.1.2.2.0', '1.1.2.1']) {
@@ -453,8 +459,15 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     for (const text of ['旅店前台', '醉猫酒馆', '二楼客房', '任务前台', '礼拜厅']) {
       expect(sceneText, `场景名「${text}」要出现在预览里`).toContain(text)
     }
-    await expect(previewBox.locator('.empty-node')).toHaveCount(0)
-    await expect(previewBox.locator('[data-panel-field]')).toHaveCount(0)
+    await expect(previewBox.locator('.panel-node.flat'), '场景键 ⇒ 扁平容器').not.toHaveCount(0)
+    await expect(
+      previewBox.locator('.panel-node.flat [data-panel-record]'),
+      '每条场景一条记录',
+    ).not.toHaveCount(0)
+    await expect(previewBox.locator('.empty-node'), '空场景字典落「无」（与选场景容器同形）').toHaveCount(
+      emptyScenePlaces,
+    )
+    await expect(previewBox.locator('[data-panel-field]'), '只勾键 ⇒ 没有内容字段').toHaveCount(0)
 
     // showNames=false（样例原值）只显示键值；打开后键名（区域 / 地点 / 场景）才出现
     await expect(previewBox.locator('.key-name'), '样例面板 showNames=false').toHaveCount(0)
@@ -484,7 +497,7 @@ test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）
     expect(await includeState(page, '1.1.0'), '刷新后区域键仍是 E').toBe('E')
     expect(await includeState(page, '1.1.2.0'), '刷新后地点键仍是 E').toBe('E')
     expect(await includeState(page, '1.1.2.2.0'), '刷新后场景键仍是 E').toBe('E')
-    await expect(previewBox.locator('.empty-node')).toHaveCount(0)
+    await expect(previewBox.locator('.empty-node'), '刷新后空场景仍落「无」').toHaveCount(emptyScenePlaces)
     const reloaded = await previewBox.innerText()
     for (const text of ['醉猫旅店', '旅店前台', '任务前台', '礼拜厅']) {
       expect(reloaded, `刷新后「${text}」仍在预览里`).toContain(text)

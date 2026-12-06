@@ -552,19 +552,21 @@ function nodesOfDraft(draft: GroupDraft): PanelNode[] {
   })
 }
 
-/** 选中的根按「最近的扁平容器」归并：容器 code ⇒ 这一层要显示的内容孩子 code */
+/**
+ * 选中的根按「最近的扁平容器」归并：容器 code ⇒ 这一层要显示的内容孩子 code。
+ * 字典键 `<D>.0` 不是内容字段（键值已经是记录头）：它只让这一层落扁平节点，字段表留空。
+ */
 function promotedFlatFieldsOf(card: Card, roots: string[]): Map<string, string[]> {
   const out = new Map<string, string[]>()
   for (const code of roots) {
-    // 键元素不进这张表：只勾键仍走祖先键链分组（键值就是分组头）
-    if (isDictionaryKeyElement(card.state, elementAt(card.state, code))) continue
     const containers = ancestorContainersOf(card, code)
     if (containers.length === 0) continue
     const inner = containers[containers.length - 1]
     // 最近的那一层就是最内层祖先；它自己有嵌套孩子 ⇒ 外层祖先也一定算嵌套（它就是这个孩子）⇒ 都不压平
     if (hasNestedKid(card.state, inner)) continue
     const fields = out.get(inner.code) ?? []
-    if (!fields.includes(code)) fields.push(code)
+    const isKey = isDictionaryKeyElement(card.state, elementAt(card.state, code))
+    if (!isKey && !fields.includes(code)) fields.push(code)
     out.set(inner.code, fields)
   }
   return out

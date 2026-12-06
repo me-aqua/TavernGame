@@ -7,8 +7,10 @@
  * 口径（这一份钉死）：
  *   · 扁平容器（直接孩子全是标量）的叶子被选中时，仍渲染**同一个扁平容器**：每条记录一列、
  *     只列选中的字段、键照旧是记录头；只选一个叶子也一样平。
+ *   · 只勾键 `<D>.0`（不带内容字段）与选容器**同一形状**：同一个扁平容器、每条记录一列、
+ *     只有键头（内容字段为空）；键 + 内容字段仍只列选中的内容字段。
  *   · 嵌套容器（有孩子）不压平；祖先键链（地点等）照旧分组，扁平节点住在组里。
- *   · 只勾键 `<D>.0`（不带内容字段）不改：仍走祖先键链分组（老判据钉在 `panel-render.test.js`）。
+ *     键根若落在非扁平容器上（`<D>.0`、D 有嵌套孩子），仍按祖先键链分组。
  *   · 筛空一支的剪枝口径不变（由 `panel-filter-review.test.js` 的 P1-2 钉着，这一份不重复）。
  *
  * 形状夹具见 `shapeCard()`；样例卡判据读的是产品资产 `src/data/sample-card.json`。
@@ -147,6 +149,14 @@ function sampleSceneNodes(model) {
   return out
 }
 
+/** 场景扁平节点里的记录总数（空场景节点没有 records） */
+function sceneRecordCount(entries) {
+  return entries.reduce(
+    (sum, entry) => sum + (entry.scene.kind === 'columns' ? entry.scene.records.length : 0),
+    0,
+  )
+}
+
 describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06）', () => {
   it('选 D.1 + D.2 与选整个字典 D 同形：顶层 columns、每条记录一列、只列选中字段', async () => {
     const card = shapeCard()
@@ -198,6 +208,153 @@ describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06�
     )
     expect(JSON.stringify(only.nodes), '没选的 D.2 一个字都不显示').not.toContain('6.2')
     expect(JSON.stringify(only.nodes)).not.toContain('DescA')
+  })
+
+  it('只选字典键 D.0 ⇒ 扁平 columns：每条记录一列、只有键头、字段为空', async () => {
+    const card = shapeCard()
+    const whole = await modelOf(panel('p', { items: ['6'] }), { card })
+    const keyOnly = await modelOf(panel('p', { items: ['6.0'] }), { card })
+
+    expect(keyOnly.nodes, '顶层只有一个扁平节点（不是每条记录一个 group）').toHaveLength(1)
+    const flat = keyOnly.nodes[0]
+    expect(flat.kind).toBe('columns')
+    expect(flat.code).toBe('6')
+    expect(flat.name).toBe('场景表')
+    expect(flat.minWidth, '只有键头也要给出并排最小宽度').toBeGreaterThan(0)
+    expect(flat.records).toHaveLength(2)
+    expect(flat.records.map((record) => record.key)).toEqual(['alpha', 'beta'])
+    expect(flat.records.map((record) => record.keyName)).toEqual(['场景表', '场景表'])
+    expect(
+      flat.records.map((record) => record.fields),
+      '内容字段一个都不显示',
+    ).toEqual([[], []])
+    expect(
+      allNodes(keyOnly.nodes).filter((node) => node.kind === 'group' || node.kind === 'record'),
+      '不再是按键值竖排的 group / record',
+    ).toEqual([])
+    expect(JSON.stringify(keyOnly.nodes), '没勾的内容字段一个字都不显示').not.toContain('NameA')
+    expect(JSON.stringify(keyOnly.nodes)).not.toContain('DescA')
+    expect(
+      flat.records.map((record) => record.key),
+      '与选容器同形：记录顺序 / 键头一致',
+    ).toEqual(whole.nodes[0].records.map((record) => record.key))
+  })
+
+  it('D.0 + D.1 ⇒ 仍扁平，只列 D.1；选整个 D ⇒ 扁平并列出全部内容字段', async () => {
+    const card = shapeCard()
+    const partial = await modelOf(panel('p', { items: ['6.0', '6.1'] }), { card })
+    const whole = await modelOf(panel('p', { items: ['6'] }), { card })
+
+    expect(partial.nodes).toHaveLength(1)
+    const flat = partial.nodes[0]
+    expect(flat.kind).toBe('columns')
+    expect(flat.records.map((record) => record.key)).toEqual(['alpha', 'beta'])
+    expect(flat.records.map((record) => record.fields)).toEqual([
+      [{ code: '6.1', name: '名称', value: 'NameA' }],
+      [{ code: '6.1', name: '名称', value: 'NameB' }],
+    ])
+    expect(JSON.stringify(flat), '没选的 D.2 不上表').not.toContain('6.2')
+    expect(JSON.stringify(flat)).not.toContain('DescA')
+
+    const all = whole.nodes[0]
+    expect(all.kind).toBe('columns')
+    expect(all.records.map((record) => record.key)).toEqual(['alpha', 'beta'])
+    expect(all.records.map((record) => record.fields)).toEqual([
+      [
+        { code: '6.1', name: '名称', value: 'NameA' },
+        { code: '6.2', name: '描述', value: 'DescA' },
+      ],
+      [
+        { code: '6.1', name: '名称', value: 'NameB' },
+        { code: '6.2', name: '描述', value: 'DescB' },
+      ],
+    ])
+    expect(
+      all.records.map((record) => [record.key, record.keyName]),
+      '键 6.0 只当记录头，不当字段',
+    ).toEqual([
+      ['alpha', '场景表'],
+      ['beta', '场景表'],
+    ])
+    expect(JSON.stringify(all), '键 6.0 不当字段').not.toContain('6.0')
+  })
+
+  it('键根落在非扁平容器上 ⇒ 不压平（9.0）；扁平内层仍压平、外层照旧分组（9.1.0）', async () => {
+    const card = shapeCard()
+    const nested = await modelOf(panel('p', { items: ['9.0'] }), { card })
+    expect(
+      nested.nodes.map((node) => node.kind),
+      '9 有嵌套孩子 9.1 ⇒ 每条记录一个 group',
+    ).toEqual(['group', 'group'])
+    expect(nested.nodes.map((node) => [node.keyName, node.keyValue])).toEqual([
+      ['地图表', '镇内'],
+      ['地图表', '镇外'],
+    ])
+    expect(
+      nested.nodes.map((node) => node.children),
+      '只勾键：组体为空',
+    ).toEqual([[], []])
+    expect(
+      allNodes(nested.nodes).some((node) => node.kind === 'columns' || node.kind === 'stacked'),
+      '非扁平容器不许被压平',
+    ).toBe(false)
+
+    const inner = await modelOf(panel('p', { items: ['9.1.0'] }), { card })
+    expect(
+      inner.nodes.map((node) => node.kind),
+      '外层 9 仍是分组',
+    ).toEqual(['group', 'group'])
+    const areas = inner.nodes.map((node) => node.children)
+    expect(areas.map((children) => children.map((node) => [node.kind, node.code, node.name]))).toEqual([
+      [['columns', '9.1', '区域']],
+      [['columns', '9.1', '区域']],
+    ])
+    expect(areas.map((children) => children[0].records)).toEqual([
+      [{ key: '大堂', keyName: '区域', fields: [] }],
+      [{ key: '铺面', keyName: '区域', fields: [] }],
+    ])
+  })
+
+  it('用户口径的 2.2.2.0 / 2.2.2（结构体下的场景字典）⇒ 只勾场景名称与选容器同形', async () => {
+    const card = {
+      state: [
+        shapeElement('2', '世界', 'text', {
+          initial: {
+            '2.0': '',
+            '2.2.0': '',
+            '2.2.2': [
+              { id: 'scene-1', '2.2.2.0': '前台', '2.2.2.1': '明亮' },
+              { id: 'scene-2', '2.2.2.0': '客房', '2.2.2.1': '安静' },
+            ],
+          },
+        }),
+        shapeElement('2.2', '场景区', 'text'),
+        shapeElement('2.2.2', '场景', 'dictionary'),
+        shapeElement('2.2.2.0', '场景名称', 'text'),
+        shapeElement('2.2.2.1', '描述', 'text'),
+      ],
+    }
+    const whole = await modelOf(panel('p', { items: ['2.2.2'] }), { card })
+    const keyOnly = await modelOf(panel('p', { items: ['2.2.2.0'] }), { card })
+
+    expect(whole.nodes.map((node) => [node.kind, node.code, node.name])).toEqual([
+      ['columns', '2.2.2', '场景'],
+    ])
+    expect(keyOnly.nodes.map((node) => [node.kind, node.code, node.name])).toEqual([
+      ['columns', '2.2.2', '场景'],
+    ])
+    expect(keyOnly.nodes[0].records).toEqual([
+      { key: '前台', keyName: '场景', fields: [] },
+      { key: '客房', keyName: '场景', fields: [] },
+    ])
+    expect(
+      keyOnly.nodes[0].records.map((record) => record.key),
+      '记录数与选容器一致',
+    ).toEqual(whole.nodes[0].records.map((record) => record.key))
+    expect(whole.nodes[0].records.map((record) => record.fields.map((field) => field.code))).toEqual([
+      ['2.2.2.1'],
+      ['2.2.2.1'],
+    ])
   })
 
   it('N 有嵌套孩子 N.1 ⇒ N 仍是分组块；叶子在 N.1 里时，压平的只有 N.1（外层不动）', async () => {
@@ -301,13 +458,8 @@ describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06�
     expect(leafScenes.map((entry) => entry.place)).toEqual(wholeScenes.map((entry) => entry.place))
     const flatScenes = wholeScenes.filter((entry) => entry.scene.kind === 'columns')
     expect(flatScenes.length, '样例里有非空场景字典').toBeGreaterThan(0)
-    const recordCount = (entries) =>
-      entries.reduce(
-        (sum, entry) => sum + (entry.scene.kind === 'columns' ? entry.scene.records.length : 0),
-        0,
-      )
-    expect(recordCount(leafScenes), '记录数与选容器一致').toBe(recordCount(wholeScenes))
-    expect(recordCount(wholeScenes)).toBeGreaterThan(0)
+    expect(sceneRecordCount(leafScenes), '记录数与选容器一致').toBe(sceneRecordCount(wholeScenes))
+    expect(sceneRecordCount(wholeScenes)).toBeGreaterThan(0)
     for (const entry of leafScenes) {
       if (entry.scene.kind !== 'columns') continue
       for (const record of entry.scene.records) {
@@ -338,9 +490,73 @@ describe('字典叶子选中后仍保持扁平容器（场景 bug · 2026-12-06�
     expect(narrowScene.records, '换形态不换数据').toEqual(wholeScene.records)
   })
 
-  it('renderPanelModel 不改 panel.items（选容器 / 选叶子都一样）', async () => {
+  it('产品样例卡：选场景键 1.1.2.2.0 与选容器 1.1.2.2 同形 —— 同一个扁平容器、同样的记录；键根只留键头', async () => {
+    // 用户口径里的 `2.2.2.0` / `2.2.2` 在样例卡上是 `1.1.2.2.0` / `1.1.2.2`（区域 → 地点 → 场景，同一形状）。
+    const card = sampleCard()
+    const whole = await modelOf(panel('p', { items: ['1.1.2.2'] }), { card })
+    const keyOnly = await modelOf(panel('p', { items: ['1.1.2.2.0'] }), { card })
+
+    const wholeScenes = sampleSceneNodes(whole)
+    const keyScenes = sampleSceneNodes(keyOnly)
+    expect(
+      keyScenes.map((entry) => entry.place),
+      '场景仍在同样的地点分组里（祖先键链不动）',
+    ).toEqual(wholeScenes.map((entry) => entry.place))
+    expect(
+      keyScenes.map((entry) => entry.scene.kind),
+      '选容器是 columns / empty，选键也必须是同一个形状（不是 group）',
+    ).toEqual(wholeScenes.map((entry) => entry.scene.kind))
+
+    const flatKeyScenes = keyScenes.filter((entry) => entry.scene.kind === 'columns')
+    expect(flatKeyScenes.length, '样例里有非空场景字典').toBeGreaterThan(0)
+    expect(sceneRecordCount(keyScenes), '记录数与选容器一致').toBe(sceneRecordCount(wholeScenes))
+    expect(sceneRecordCount(wholeScenes)).toBeGreaterThan(0)
+    expect(
+      keyScenes.filter((entry) => entry.scene.kind === 'empty').length,
+      '空场景地点与选容器同形（保留「无」）',
+    ).toBe(wholeScenes.filter((entry) => entry.scene.kind === 'empty').length)
+
+    for (let at = 0; at < keyScenes.length; at += 1) {
+      const keyScene = keyScenes[at].scene
+      if (keyScene.kind !== 'columns') continue
+      const wholeScene = wholeScenes[at].scene
+      expect(keyScene.code).toBe('1.1.2.2')
+      expect(
+        keyScene.records.map((record) => record.key),
+        '记录顺序与选容器一致',
+      ).toEqual(wholeScene.records.map((record) => record.key))
+      expect(
+        keyScene.records.map((record) => record.keyName),
+        '键名仍由字典元素名给出',
+      ).toEqual(wholeScene.records.map((record) => record.keyName))
+      expect(
+        keyScene.records.map((record) => record.fields),
+        '只留键头：每条记录没有内容字段',
+      ).toEqual(keyScene.records.map(() => []))
+      expect(
+        wholeScene.records.map((record) => record.fields.map((field) => field.code)),
+        '选容器仍列出全部内容字段',
+      ).toEqual(wholeScene.records.map(() => ['1.1.2.2.1']))
+    }
+
+    const first = flatKeyScenes[0]
+    expect(first.scene.minWidth, '键头也要有并排最小宽度').toBeGreaterThan(0)
+    expect(first.scene.minWidth, '没有内容字段 ⇒ 比选容器窄（minWidth 按实际列宽算）').toBeLessThan(
+      wholeScenes.find((entry) => entry.place === first.place).scene.minWidth,
+    )
+
+    const narrow = await modelOf(panel('p', { items: ['1.1.2.2.0'] }), {
+      card,
+      width: first.scene.minWidth - 1,
+    })
+    const narrowScene = sampleSceneNodes(narrow).find((entry) => entry.place === first.place).scene
+    expect(narrowScene.kind, '窄于 minWidth ⇒ stacked').toBe('stacked')
+    expect(narrowScene.records, '换形态不换数据').toEqual(first.scene.records)
+  })
+
+  it('renderPanelModel 不改 panel.items（选容器 / 选叶子 / 选键都一样）', async () => {
     const card = shapeCard()
-    for (const items of [['1.2.2'], ['1.2.2.0', '1.2.2.1'], ['6'], ['6.1']]) {
+    for (const items of [['1.2.2'], ['1.2.2.0', '1.2.2.1'], ['1.2.2.0'], ['6'], ['6.0'], ['6.1']]) {
       const current = panel('p', { items: [...items] })
       const before = clone(current)
       await modelOf(current, { card })
