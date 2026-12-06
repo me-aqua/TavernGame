@@ -5,7 +5,7 @@
  *   ① DOM 顺序：模型预设 → 调用重试次数 → 读取历史回合（字段夹在中间）；
  *   ② 旧卡没有 `retryCount` 时显示默认 0；
  *   ③ 卡模式 / 存档模式都能改、都落到各自该落的地方，刷新读回；
- *   ④ UI 不合法值（6）不落盘。
+ *   ④ UI 不合法值（11）不落盘。
  */
 import { expect, test } from '@playwright/test'
 import {
@@ -68,7 +68,7 @@ test.describe('NodeForm：调用重试次数的位置与形状', () => {
     ).toHaveCount(1)
     await expect(retry).toHaveAttribute('type', 'number')
     await expect(retry).toHaveAttribute('min', '0')
-    await expect(retry).toHaveAttribute('max', '5')
+    await expect(retry).toHaveAttribute('max', '10')
     await expect(retry).toHaveAttribute('step', '1')
 
     const order = await page.evaluate(`(() => {
@@ -152,7 +152,7 @@ test.describe('NodeForm：默认值与非法输入', () => {
     expect(cards[0].chain.map((node) => node.retryCount)).toEqual([0, 0, 0])
   })
 
-  test('填 6（越界）不落盘：保存后盘上仍是原来的 2', async ({ page }) => {
+  test('填 11（越界）不落盘：保存后盘上仍是原来的 2', async ({ page }) => {
     const card = makeCard()
     card.chain[1] = { ...card.chain[1], retryCount: 2 }
     await boot(page, { storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] } })
@@ -161,7 +161,7 @@ test.describe('NodeForm：默认值与非法输入', () => {
 
     await page.locator('[data-node-id="check"]').click()
     await expect(page.locator('[data-node-retry]'), '越界用例的前提：字段存在').toHaveCount(1)
-    await page.locator('[data-node-retry]').fill('6')
+    await page.locator('[data-node-retry]').fill('11')
     await page.locator('[data-node-retry]').dispatchEvent('change')
     await saveCard(page)
 
@@ -170,6 +170,6 @@ test.describe('NodeForm：默认值与非法输入', () => {
     await page.reload()
     await expect(page.locator('[data-page="editor"]')).toBeVisible()
     await page.locator('[data-node-id="check"]').click()
-    await expect(page.locator('[data-node-retry]'), '刷新后读的是落盘的 2，不是输入过的 6').toHaveValue('2')
+    await expect(page.locator('[data-node-retry]'), '刷新后读的是落盘的 2，不是输入过的 11').toHaveValue('2')
   })
 })

@@ -36,7 +36,7 @@ function onHistory(event: Event): void {
   emit('patch', { historyTurns: turns })
 }
 
-/** 重试次数只收 0..5 的整数；不合法就不发 patch（与 `historyTurns` 同一条规矩） */
+/** 重试次数只收 0..10 的整数；不合法就不发 patch（与 `historyTurns` 同一条规矩） */
 function onRetry(event: Event): void {
   const retry = Number((event.target as HTMLInputElement).value)
   if (!Number.isInteger(retry) || retry < 0 || retry > MAX_RETRY_COUNT) return

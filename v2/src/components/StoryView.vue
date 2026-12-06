@@ -164,6 +164,9 @@ function statsTokens(usage: TokenUsage | null): string {
             }}
           </span>
           <span data-trace-ms>{{ t('play.traceMs', { ms: Math.round(item.trace.durationMs) }) }}</span>
+          <span data-trace-retry>
+            {{ t('play.traceRetry', { count: Math.max(0, item.trace.attempts.length - 1) }) }}
+          </span>
           <span data-trace-preset>{{ t('play.tracePreset', { preset: item.trace.presetId }) }}</span>
         </div>
       </article>

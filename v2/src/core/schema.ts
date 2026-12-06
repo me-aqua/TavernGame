@@ -35,8 +35,8 @@ const NODE_TYPES = ['time', 'normal', 'output'] as const
 /** 每张卡都带的那块「开场」提示词：对话页把它的正文当故事的第一段（§8.3） */
 export const OPENING_PROMPT_ID = 'opening'
 
-/** 节点「调用重试次数」的上限：`retryCount ∈ [0, 5]` 的整数，缺省 0（§2.1） */
-export const MAX_RETRY_COUNT = 5
+/** 节点「调用重试次数」的上限：`retryCount ∈ [0, 10]` 的整数，缺省 0（§2.1） */
+export const MAX_RETRY_COUNT = 10
 
 /**
  * 一个节点拿到哪些工具 —— **由 `writable` 里每个引用覆盖到的值路径派生**（CONTRACT §4.3）。

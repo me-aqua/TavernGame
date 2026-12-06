@@ -29,6 +29,7 @@
 - **显示面板换行**：扁平容器整行放不下时，记录列**换行成多行**（`.flat.columns { flex-wrap: wrap }`），不再整块退成一条一行；只有宽度窄于 `recordWidth`（最宽的一条记录都放不下）才切 `stacked`。新增 `recordWidth` 读数与对应判据。
 - **思考档位**：`preset.reasoning` 现在真的进请求 —— DeepSeek 用 `thinking:{type:'disabled'}` 关思考、`reasoning_effort` 控强度；其他 OpenAI-compatible 用 `reasoning_effort`。切到「关闭」不再被模型默认思考覆盖。
 - **流式输出默认关**：`Settings.streaming` 缺省 `false`（`generateText` / `stream:false`），设置页加 `[data-setting-streaming]` 开关；打开后才走 `streamText` 与逐段 chunk。旧设置读回按 false。
+- **节点重试读数与上限**：调试卡片脚注新增 `[data-trace-retry]`（实际 `attempts.length - 1`，显示「重试 N 次」）；`retryCount` 上限从 5 提到 10（schema / 输入框 / 文案 / 契约同步）。
 
 ## [1.0.0] - 2026-12-04
 

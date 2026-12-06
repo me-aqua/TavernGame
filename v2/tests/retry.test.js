@@ -272,6 +272,40 @@ describe('引擎重试：trace 与错误块', () => {
     expect(worker.prompt.trimEnd().endsWith('</工具执行失败>'), '错误块必须是提示词最后一块').toBe(true)
   })
 
+  it('重试一次：attempts 长度 2（显示计数 = 1），trace 形状不多不少（不新增 retry 字段）', async () => {
+    const card = retryCard({ retryCount: 1 })
+    model.queue.push(reply([write('1', 42)]), reply([write('1', 'FIXED')]))
+
+    const result = await turn(card)
+    const worker = traceOf(result, 'worker')
+    expect(worker.attempts, '两次模型尝试都要留读数').toHaveLength(2)
+    expect(worker.attempts.length - 1, '调试卡片的重试次数只能从 attempts 派生').toBe(1)
+    expect(traceOf(result, 'time').attempts, '没重试的节点 attempts 恒为 1 ⇒ 显示 0').toHaveLength(1)
+
+    // trace 的形状是合同那一份：显示层只许读 attempts，不许为了显示往 detail 里加字段
+    const KEYS = [
+      'attempts',
+      'durationMs',
+      'nodeId',
+      'nodeName',
+      'nodeType',
+      'output',
+      'presetId',
+      'prompt',
+      'thinking',
+      'toolCalls',
+      'tps',
+      'turn',
+      'usage',
+    ]
+    expect(Object.keys(worker).sort()).toEqual(KEYS)
+    const persisted = result.save.events.find(
+      (event) => event.type === 'trace' && event.detail.nodeId === 'worker',
+    )
+    expect(persisted.detail.attempts, '落盘的那一份 attempts 原样保留').toEqual(worker.attempts)
+    expect(Object.keys(persisted.detail).sort()).toEqual(KEYS)
+  })
+
   it('错误块内容：工具 / 路径 / 错误码 / 原因 / 文本值形状', async () => {
     const card = retryCard({ retryCount: 1 })
     model.queue.push(reply([write('1', 42)]), reply([write('1', 'FIXED')]))

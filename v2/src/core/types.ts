@@ -136,7 +136,7 @@ export interface ChainNode {
   /** 读哪些上游节点的输出；id 必须在链上、且排在它前面 */
   readsUpstream: string[]
   historyTurns: number
-  /** 第一次之外的**额外**尝试次数（0..5）；旧卡没有这一格 = 0，不迁移 */
+  /** 第一次之外的**额外**尝试次数（0..10）；旧卡没有这一格 = 0，不迁移 */
   retryCount?: number
   prompt: string
 }
