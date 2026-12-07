@@ -120,14 +120,16 @@ describe('提示词 · 可写状态块说明四种 op 与 parent_ids', () => {
     }
   })
 
-  it('嵌套容器字段行（2.4.2.2「附魔」）不再说「不能增删项目」，并点到 add', async () => {
+  it('嵌套容器字段行（2.4.2.2「附魔」）不再说「不能增删项目」，并点到 add / update / delete', async () => {
     const block = writableBlock(await promptOf(nestedCard(), ['2.4.2.2']))
     const line = lineOf(block, '2.4.2.2', '附魔')
     expect(
       line,
       '2.4.2.2 是能按条写的嵌套容器，行里不许再说「不能增删项目」（它只对纯字段列成立）',
     ).not.toContain('不能增删项目')
-    expect(line, '2.4.2.2 行本身要点到 add（否则模型只看得到字段列口径）').toContain('add')
+    for (const token of ['add', 'update', 'delete']) {
+      expect(line, `2.4.2.2 行本身要点到「${token}」（否则模型只看得到字段列口径）`).toContain(token)
+    }
   })
 })
 
@@ -292,6 +294,32 @@ describe('重试失败块 · 容器按条写的指引（引擎重试时追加的
       expect(guidance, `${note}：指引要点名 id（按条写的身份）`).toContain('id')
       expect(guidance, `${note}：指引不许再说「不能增删项目」`).not.toContain('不能增删项目')
       expect(guidance, `${note}：指引不许再说「只改这一格」`).not.toContain('只改这一格')
+    }
+  })
+
+  /**
+   * 同一族、顶层容器（`2.4`）：旧写法给的也是「整表」那张纸（`retryGuidanceArray`），
+   * 而模型这一步用的是 `id` —— 指引同样要给容器按条写的口径。
+   */
+  const TOP_LEVEL_LEGACY_CALLS = [
+    [
+      '顶层旧 id + value',
+      { name: 'write_state', args: { path: '2.4', id: 'id_2', value: { '2.4.1': '厚斗篷', '2.4.2': 2 } } },
+    ],
+    ['顶层旧 id + delete:true', { name: 'write_state', args: { path: '2.4', id: 'id_2', delete: true } }],
+  ]
+
+  it('旧写法（无 op、按 id）落在顶层容器上：指引同样给 parent_ids / id 的容器口径', async () => {
+    for (const [note, call] of TOP_LEVEL_LEGACY_CALLS) {
+      const error = {
+        tool: 'write_state',
+        path: '2.4',
+        code: 'E_VALIDATION',
+        message: '写进 2.4：按 id 写 / 删要走按条写',
+      }
+      const guidance = guidanceOf(await blockOf(nestedCard(), ['2.4'], call, error))
+      expect(guidance, `${note}：指引要点名 parent_ids（按条写的地址）`).toContain('parent_ids')
+      expect(guidance, `${note}：指引要点名 id（按条写的身份）`).toContain('id')
     }
   })
 })

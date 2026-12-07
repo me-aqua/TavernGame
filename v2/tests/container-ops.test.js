@@ -227,14 +227,14 @@ describe('op 与别的格矛盾 ⇒ E_VALIDATION（每种 op 只收自己那几�
     })
   })
 
-  it('op:"set" 带 delete:true ⇒ E_VALIDATION', async () => {
-    await writeErrorWith(holdCard(), ['2.4'], {
+  /** 只挂 `delete:true`（不给 id）：钉的是 set 对 delete 这一格自己的拒绝，不是借 id 那条先撞上的 */
+  it('op:"set" 带 delete:true（不带 id）⇒ E_VALIDATION，tree 不动', async () => {
+    const { error } = await writeErrorWith(holdCard(), ['2.4'], {
       path: '2.4',
       op: 'set',
-      id: 'id_2',
       delete: true,
-      value: wholeTable(),
     })
+    expect(`${error.message} ${JSON.stringify(error.detail ?? {})}`, '报文要点到 delete').toContain('delete')
   })
 
   it('op:"set" 带非空 parent_ids ⇒ E_VALIDATION（顶层容器没有祖先，静默忽略就是错地址）', async () => {
