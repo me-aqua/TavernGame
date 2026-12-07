@@ -235,7 +235,7 @@ SaveStore = {
 3. **坏 JSON / 坏 schemaVersion / 顶层不是数组 ⇒ 抛 `E_VALIDATION`**，不许静默当空列表；读失败不改盘。
 4. `saveCards([])` 之后 `loadCards()` 必须是 `[]`（删空后机制照常）。
 5. **不放松整表读**：`loadCards()` / `loadSaves()` 仍整表逐条校验、坏一条就抛；逐条读与宽松写是另外入口；逐条读只把 `AppError` 收成「这一条坏了」，其它异常原样抛。
-6. **存档可以换后端**：给了 `saveStore` ⇒ 存档只走它（**一个字节都不写 `tg2.saves`**；唯一的删除是 `init()` 判定旧键可安全删除 —— 迁移成功，或已证明是所有 id 都在库里的安全副本）；没给 ⇒ 照旧整表写 localStorage。有后端时 `saveSaves` / `saveSavesLoose` 返回 Promise，**页面每个调用点都要 await**（写失败整回合失败）。
+6. **存档可以换后端**：给了 `saveStore` ⇒ 存档只走它（**一个字节都不写 `tg2.saves`**；唯一的删除是 `init()` 判定旧键可安全删除 —— 迁移成功，或已证明是所有 id 都在库里、且不比库里新的安全副本）；没给 ⇒ 照旧整表写 localStorage。有后端时 `saveSaves` / `saveSavesLoose` 返回 Promise，**页面每个调用点都要 await**（写失败整回合失败）。
 7. **同步读只认缓存**：`init()` 之后 `loadSaves` / `loadSaveEntries` / `loadSaveById` 从内存缓存读，页面读法不变；缓存没打开完就挂 App 会先画出空列表，所以 `main.ts` 先 `await storage.init()` 再 mount。
 
 ### 3.1 内置示例卡（`晨风镇`）—— 资产，不是玩家数据
@@ -256,13 +256,13 @@ SaveStore = {
 - **迁移**（`init()` 里一次）：
   · 库空 + `tg2.saves` 是数组 ⇒ 逐条导入（`order` = 数组下标，顺序不变）⇒ **写成功之后**才删 `tg2.saves`；
   · 库空 + 导入写失败 / `tg2.saves` 坏 JSON / 顶层不是数组 ⇒ 旧键**一个字节都不删**，`init()` 抛中文 `AppError`；
-  · 库非空 ⇒ 以库为准（按 `order` 读回）。旧键只有**证明是安全过期副本**时才删：它是数组、每条都有字符串 id、而且每个 id 库里都有；坏 JSON / 非数组 / 缺 id / 库外 id 一律**逐字保留**（另一个标签页可能刚写回一条库里的存档，删了就丢数据），启动照常；
+  · 库非空 ⇒ 以库为准（按 `order` 读回）。旧键只有**证明是安全过期副本**时才删：它是数组、每条都有字符串 id、每个 id 库里都有，而且本地那份的 `updatedAt` **不比库里的新**（相同或更旧）；坏 JSON / 非数组 / 缺 id / 库外 id / 缺或解析不了 `updatedAt` / 本地更新 / 库里有同 id 的多份 ⇒ 一律**逐字保留**（另一个标签页可能刚写回一条库里的存档，删了就丢数据），启动照常；
   · 库与旧键都空 / 旧键是空数组 ⇒ 正常读空，旧键不出现。
 - **写只写变化的记录**：按 `raw` **对象引用**认「没变」（页面都是不可变更新，原样传回的那一条不写）；引用不同再按存档 `id` 认同一条记录（改名 / 换回合只写这一条）。新条目进 `changed`、列表里没了的键进 `removedKeys`；`order` 变了也要写（否则刷新后顺序回退）。没有变化就不发 `write()`。
 - **缓存里一条记录存两样**：`raw` = 页面最后交来的那份引用（按引用认「没变」），`plain` = 它过完 JSON 的值（迁移 / 校验 / 写后端只用这份）。理由：页面交来的是 Vue 响应式代理，而 `migrateSave` 的 `structuredClone` 与 IndexedDB 的结构克隆都不认代理；没变的记录 `plain` 原样复用，不重复克隆。`loadSaveEntries()` 交回的 `raw` 仍是页面那份引用（原样传回 ⇒ 不写）。
 - **坏项宽松写回照旧**：没有合法 id 的坏项用 `k-<n>` 当键，JSON 值原样进库，不修、不迁移、不丢项。
 - **错误**：后端读写失败一律抛中文 `AppError`（码 `E_VALIDATION`，见 §6）：写配额（`QuotaExceededError`）⇒「本地存档空间不足」；其它写失败 ⇒「存档写入失败」；读失败 ⇒「存档读取失败」。不落到 `E_UNKNOWN` 的泛文案。
-- 判据 `v2/tests/save-store.test.js`（19 条：迁移 / 安全副本判定 / 只写变化 / 100 回合 / 写失败）+ `v2/tests/storage.test.js`（localStorage 那条路与五个键）；真 IndexedDB 不进单测（注入 fake store）。浏览器侧由 `v2/e2e/**` 覆盖：`boot()` 仍把存档种进 `tg2.saves`，首次加载的迁移把它导入 IndexedDB；spec 用 `support/app.js` 的 `readSaves` / `writeSaves` 直接读写 IndexedDB（`readStorage` / `readRaw` 对存档键也走它）。
+- 判据 `v2/tests/save-store.test.js`（21 条：迁移 / 安全副本判定含 `updatedAt` / 只写变化 / 100 回合 / 写失败）+ `v2/tests/storage.test.js`（localStorage 那条路与五个键）；真 IndexedDB 不进单测（注入 fake store）。浏览器侧由 `v2/e2e/**` 覆盖：`boot()` 仍把存档种进 `tg2.saves`，首次加载的迁移把它导入 IndexedDB；spec 用 `support/app.js` 的 `readSaves` / `writeSaves` 直接读写 IndexedDB（`readStorage` / `readRaw` 对存档键也走它）。
 
 ## 4. 引擎（`src/core/engine.ts`）
 
