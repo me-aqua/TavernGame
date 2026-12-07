@@ -12,7 +12,7 @@
  *   4. 判定节点收到的提示词里是中文键数组（`2.4「背包」`、物品 / 数量），不是字段 code。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, KEYS, boot, route } from './support/app.js'
+import { APP_PATH, KEYS, boot, readSaves, route } from './support/app.js'
 import { holdCard, holdItems, holdSave } from '../tests/support/array-fixtures.js'
 
 const CARD_ID = 'c-array-write'
@@ -100,15 +100,10 @@ async function sendAction(page) {
   await page.locator('[data-send]').click()
 }
 
-/** 盘上这一份存档的 2.4 */
+/** 盘上这一份存档的 2.4（从 IndexedDB 读） */
 async function storedItems(page) {
-  const saves = await readLocal(page, KEYS.saves)
+  const saves = await readSaves(page)
   return saves.find((save) => save.id === SAVE_ID).tree['2.4']
-}
-
-/** 读 localStorage 的某个键（解析） */
-async function readLocal(page, key) {
-  return page.evaluate(`JSON.parse(window.localStorage.getItem(${JSON.stringify(key)}) ?? 'null')`)
 }
 
 test('模型 write_state 整份数组：合法值落盘、故事照常产出、提示词是中文键数组', async ({ page }) => {

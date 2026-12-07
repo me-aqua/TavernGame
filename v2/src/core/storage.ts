@@ -1,8 +1,10 @@
 /**
- * 存储层（CONTRACT §3）：只读写 localStorage 的五个 `tg2.*` 键。
+ * 存储层（CONTRACT §3）：卡 / 预设 / 设置 / 模型映射读写 localStorage 的 `tg2.*` 键；
+ * **存档可以走注入的 `SaveStore`**（浏览器里是 IndexedDB，见 `src/indexeddb-store.ts`）——
+ * 一份存档一条记录，每回合只写动过的那一条，不再整份数组重写。
  *
  * 三条硬规矩：
- *   1. **只写五个键**，一个字节都不许写到 `tg.*`（旧站）或别的地方；
+ *   1. **只写 `tg2.*` 键**，一个字节都不许写到 `tg.*`（旧站）或别的地方；
  *   2. **不种数据** —— 任何 `load*()` 都不往盘上写东西（「首次打开铺模型映射」是编辑器的动作）；
  *   3. **坏数据必须出声** —— 坏 JSON / 不认的 schemaVersion 一律抛 `E_VALIDATION`，
  *      不许静默当空列表（那会让「卡没了」看起来像正常状态，我们连红都看不见）。
@@ -39,6 +41,22 @@ export interface StorageBackend {
 }
 
 /**
+ * 存档后端里的一条记录：`raw` 是这条存档的 JSON 值（读出时按引用交回，用来判断「变没变」），
+ * `order` 是列表里的位置（`loadAll()` 按它升序读回），`key` 是这条记录自己稳定的键。
+ */
+export interface SaveRecord {
+  key: string
+  order: number
+  raw: unknown
+}
+
+/** 存档后端（浏览器实现 = IndexedDB）：整库读一次，写的时候只交变化的记录与删掉的键。 */
+export interface SaveStore {
+  loadAll(): Promise<SaveRecord[]>
+  write(changed: SaveRecord[], removedKeys: string[]): Promise<void>
+}
+
+/**
  * 逐条读回来的一条：`raw` 是盘上那个元素的**解析值**（原样带着，写回时按 JSON 值重新序列化）。
  * 合法则给 `card`，不合法则给校验器抛出的那个 `error` —— 两者恰好有一个。
  * ⚠️ 「原样」是**值**层面的：解析再序列化会改空白与数字写法，不承诺字节逐字相同。
@@ -49,6 +67,13 @@ export interface CardEntry {
   error?: AppError
 }
 
+/**
+ * 存档的一条：`save` 是迁移 / 校验之后的存档（页面与引擎都读它）。
+ *
+ * `raw` 是**写回用的原值**：
+ *   · 没有 `SaveStore`（localStorage）时它也是迁移之后的值 —— 与老行为一致；
+ *   · 有 `SaveStore` 时它是库里那条记录的 `raw`（**引用不变**）—— 页面原样传回时靠它认「没变」。
+ */
 export interface SaveEntry {
   raw: unknown
   save?: Save
@@ -56,6 +81,8 @@ export interface SaveEntry {
 }
 
 export interface Storage {
+  /** 打开存档后端：有 `SaveStore` 时读库（库空则导入 `tg2.saves` 一次）；没有则什么都不做 */
+  init(): Promise<void>
   loadCards(): Card[]
   // 逐条读：一条坏的只影响它自己（顺序 = 盘上数组顺序）
   loadCardEntries(): CardEntry[]
@@ -67,8 +94,9 @@ export interface Storage {
   loadSaves(): Save[]
   loadSaveEntries(): SaveEntry[]
   loadSaveById(id: string): Save
-  saveSaves(saves: Save[]): void
-  saveSavesLoose(entries: unknown[]): void
+  // 有 SaveStore 时返回 Promise（页面要 await）；没有时同步写 tg2.saves、返回 void
+  saveSaves(saves: Save[]): void | Promise<void>
+  saveSavesLoose(entries: unknown[]): void | Promise<void>
   loadPresets(): Preset[]
   savePresets(presets: Preset[]): void
   loadSettings(): Settings
@@ -86,8 +114,22 @@ function browserBackend(): StorageBackend {
   return (globalThis as unknown as { localStorage: StorageBackend })['localStorage']
 }
 
-// 建一份存储：后端由调用方给（浏览器 localStorage，或单测里的内存版）
-export function createStorage(backend: StorageBackend = browserBackend()): Storage {
+/**
+ * 缓存里的一条存档：`raw` 是页面最后交来的那份引用（按它认「没变」），
+ * `plain` 是它过完 JSON 的值（读 / 写盘只用它 —— 页面交来的值可能是 Vue 响应式代理）。
+ */
+interface CachedSave extends SaveRecord {
+  plain: unknown
+}
+
+/**
+ * 建一份存储：后端由调用方给（浏览器 localStorage，或单测里的内存版）；
+ * `saveStore` 给了就把存档改走它（浏览器里是 IndexedDB），没给就继续走 localStorage。
+ */
+export function createStorage(backend: StorageBackend = browserBackend(), saveStore?: SaveStore): Storage {
+  /** 存档缓存：有 `SaveStore` 时它是**库里的样子**（key / order / raw 引用 / 纯值）；没有时不用它 */
+  let cachedSaves: CachedSave[] = []
+
   function read(key: string): string | null {
     return backend.getItem(key)
   }
@@ -147,7 +189,182 @@ export function createStorage(backend: StorageBackend = browserBackend()): Stora
     return { raw, error: cause }
   }
 
+  /**
+   * 一条存档 entry：`value` 用来迁移 / 校验（纯 JSON），`raw` 是写回时要交回给调用方的那份引用。
+   * 坏项只带自己的 `error`，不让一条坏数据拖垮整页。
+   */
+  function saveEntryOf(raw: unknown, value: unknown): SaveEntry {
+    try {
+      const save = migrateSave(value as Save)
+      validateSave(save)
+      if (snapshotNameOf(save) === undefined) {
+        throw new AppError('E_VALIDATION', {
+          message: t('error.snapshotMissing'),
+          nextStep: t('next.home'),
+        })
+      }
+      validateCard(save.cardSnapshot)
+      // 没有 SaveStore 时 raw 就是迁移后的那份值（与老行为一致）；有则交回页面交来的引用
+      return { raw: saveStore === undefined ? save : raw, save }
+    } catch (cause) {
+      return entryError(raw, cause)
+    }
+  }
+
+  /** 存档的原始值：没有 `SaveStore` 时读 localStorage 数组（坏 JSON 照样出声），有则读缓存里那份纯值 */
+  function saveValues(): unknown[] {
+    if (saveStore === undefined) return parseArray(STORAGE_KEYS.saves)
+    return cachedSaves.map((record) => record.plain)
+  }
+
+  /** 一条新记录的键：优先用存档自己的字符串 id；不可用（没有 / 已被占）就用 `k-<n>` 里没被占的那个 */
+  function freshKey(raw: unknown, taken: Set<string>): string {
+    const id = idOf(raw)
+    if (typeof id === 'string' && id !== '' && !taken.has(id)) return id
+    let serial = taken.size + 1
+    while (taken.has(`k-${serial}`)) serial += 1
+    return `k-${serial}`
+  }
+
+  /**
+   * 一次写要落库的内容：新记录 / 变了的记录进 `changed`，列表里没了的那几条键进 `removedKeys`。
+   *
+   * 认人分两步：**同一引用**优先（页面都是不可变更新、没动过的条目原样传回），认不出再按存档 id。
+   * `order` 也参与比较 —— 只有顺序挪了而值没变时，那条记录仍要写（否则刷新后顺序会回退）。
+   */
+  function planSaveWrites(entries: unknown[]): {
+    changed: SaveRecord[]
+    removedKeys: string[]
+    next: CachedSave[]
+  } {
+    const byRaw = new Map<unknown, CachedSave>()
+    const byId = new Map<string, CachedSave>()
+    const reserved = new Set(cachedSaves.map((record) => record.key))
+    for (const record of cachedSaves) {
+      if (!byRaw.has(record.raw)) byRaw.set(record.raw, record)
+      const id = idOf(record.raw)
+      if (typeof id === 'string' && !byId.has(id)) byId.set(id, record)
+    }
+    const used = new Set<string>()
+    const changed: SaveRecord[] = []
+    const next: CachedSave[] = []
+    entries.forEach((raw, order) => {
+      const id = idOf(raw)
+      const seen = byRaw.get(raw) ?? (typeof id === 'string' ? byId.get(id) : undefined)
+      const key =
+        seen !== undefined && !used.has(seen.key) ? seen.key : freshKey(raw, new Set([...used, ...reserved]))
+      used.add(key)
+      const isChanged = seen === undefined || seen.raw !== raw || seen.order !== order || seen.key !== key
+      const record: CachedSave = { key, order, raw, plain: isChanged ? plainValue(raw) : seen.plain }
+      next.push(record)
+      if (isChanged) changed.push({ key, order, raw: record.plain })
+    })
+    const removedKeys = cachedSaves.filter((record) => !used.has(record.key)).map((record) => record.key)
+    return { changed, removedKeys, next }
+  }
+
+  /** 存档后端的读写失败 -> 中文 `AppError`（写配额单独一句；不再落到「没预料到的问题」） */
+  function saveStoreError(cause: unknown, step: 'read' | 'write'): AppError {
+    if (cause instanceof AppError) return cause
+    const name = (cause as { name?: unknown } | null)?.name
+    const message =
+      step === 'write' && name === 'QuotaExceededError'
+        ? t('error.storageFull')
+        : t(step === 'write' ? 'error.storageWrite' : 'error.storageRead')
+    return new AppError('E_VALIDATION', {
+      message,
+      nextStep: t('next.storage'),
+      detail: cause instanceof Error ? cause.message : String(cause),
+      cause,
+    })
+  }
+
+  /**
+   * 打开存档库：库里有记录 ⇒ 直接用（顺序按 `order`）；库空且 `tg2.saves` 有数组 ⇒ 逐条导入。
+   *
+   * 迁移只在**写成功之后**才删 `tg2.saves`：写失败 / 坏 JSON 都留着旧键并把错抛出去，
+   * 一份数据都不会丢。库非空时旧键已经过期（存档以库为准），直接删掉把空间还回去。
+   */
+  async function openSaveStore(store: SaveStore): Promise<CachedSave[]> {
+    let loaded: SaveRecord[]
+    try {
+      loaded = await store.loadAll()
+    } catch (cause) {
+      throw saveStoreError(cause, 'read')
+    }
+    const sorted = [...loaded].sort((left, right) => left.order - right.order)
+    const stale = read(STORAGE_KEYS.saves) !== null
+    if (sorted.length > 0) {
+      if (stale) backend.removeItem(STORAGE_KEYS.saves)
+      // 库里的值本来就是纯 JSON（IndexedDB 结构克隆出来的），引用与值同一份
+      return sorted.map((record) => ({ ...record, plain: record.raw }))
+    }
+    if (!stale) return []
+    const imported = parseArray(STORAGE_KEYS.saves)
+    if (imported.length === 0) {
+      backend.removeItem(STORAGE_KEYS.saves)
+      return []
+    }
+    const taken = new Set<string>()
+    const records = imported.map((raw, order) => {
+      const key = freshKey(raw, taken)
+      taken.add(key)
+      return { key, order, raw, plain: raw }
+    })
+    try {
+      await store.write(records, [])
+    } catch (cause) {
+      throw saveStoreError(cause, 'write')
+    }
+    backend.removeItem(STORAGE_KEYS.saves)
+    return records
+  }
+
+  /**
+   * 缓存与存档后端只收**纯 JSON 值**：页面交来的是 Vue 响应式代理，而 `migrateSave` 的
+   * `structuredClone` 与 IndexedDB 的结构克隆都不认代理。JSON 这一趟与写 localStorage 同口径。
+   */
+  function plainValue(value: unknown): unknown {
+    return JSON.parse(JSON.stringify(value))
+  }
+
+  /**
+   * 有 `SaveStore` 时的写盘：只把变化的记录与删掉的键交给后端；**成功之后缓存才跟上**。
+   * 写失败时缓存还是盘上那份 —— 下一次写盘会重新带上这一条，不会假装已经存好。
+   */
+  async function writeSavesToStore(store: SaveStore, entries: unknown[]): Promise<void> {
+    let plan: ReturnType<typeof planSaveWrites>
+    try {
+      plan = planSaveWrites(entries)
+      if (plan.changed.length === 0 && plan.removedKeys.length === 0) {
+        cachedSaves = plan.next
+        return
+      }
+      await store.write(plan.changed, plan.removedKeys)
+    } catch (cause) {
+      throw saveStoreError(cause, 'write')
+    }
+    cachedSaves = plan.next
+  }
+
+  /**
+   * 写存档：没有 `SaveStore` ⇒ 整表写 `tg2.saves`（同步、返回 void）；
+   * 有 ⇒ 只写变化的记录与删掉的键，返回 Promise（页面必须 await，写失败整回合失败）。
+   */
+  function writeSaves(entries: unknown[]): void | Promise<void> {
+    if (saveStore === undefined) {
+      write(STORAGE_KEYS.saves, entries)
+      return
+    }
+    return writeSavesToStore(saveStore, entries)
+  }
+
   return {
+    // 打开存档后端：没有 SaveStore 时无事可做（localStorage 随读随用）
+    async init() {
+      if (saveStore === undefined) return
+      cachedSaves = await openSaveStore(saveStore)
+    },
     // 读全部卡；逐张过结构校验，坏一张就抛（不静默丢）
     loadCards() {
       const cards = (parseArray(STORAGE_KEYS.cards) as Card[]).map(migrateCard)
@@ -188,33 +405,24 @@ export function createStorage(backend: StorageBackend = browserBackend()): Stora
     },
     // 读全部存档；逐份过结构校验
     loadSaves() {
-      const saves = (parseArray(STORAGE_KEYS.saves) as Save[]).map(migrateSave)
+      const saves = (saveValues() as Save[]).map(migrateSave)
       for (const save of saves) validateSave(save)
       return saves
     },
     // 逐条读：校验存档自己那一半；快照必须是一张**合法卡**（首页显示 / 进游戏都靠它）——
     // 卡不在盘上不要紧（跑的是快照），但快照本身坏了就是坏项
     loadSaveEntries(): SaveEntry[] {
-      return parseArray(STORAGE_KEYS.saves).map((raw) => {
-        try {
-          const save = migrateSave(raw as Save)
-          validateSave(save)
-          if (snapshotNameOf(save) === undefined) {
-            throw new AppError('E_VALIDATION', {
-              message: t('error.snapshotMissing'),
-              nextStep: t('next.home'),
-            })
-          }
-          validateCard(save.cardSnapshot)
-          return { raw: save, save }
-        } catch (cause) {
-          return entryError(raw, cause)
-        }
-      })
+      if (saveStore === undefined) {
+        return parseArray(STORAGE_KEYS.saves).map((raw) => saveEntryOf(raw, raw))
+      }
+      return cachedSaves.map((record) => saveEntryOf(record.raw, record.plain))
     },
     // 按 id 只校验目标项：不存在 ⇒ 中文 E_VALIDATION；目标自己坏了 ⇒ 校验器那个错（中文）
     loadSaveById(id) {
-      const target = parseArray(STORAGE_KEYS.saves).find((raw) => idOf(raw) === id)
+      const target =
+        saveStore === undefined
+          ? parseArray(STORAGE_KEYS.saves).find((raw) => idOf(raw) === id)
+          : cachedSaves.find((record) => idOf(record.plain) === id)?.plain
       if (target === undefined) {
         throw new AppError('E_VALIDATION', {
           message: t('error.missingSave'),
@@ -226,10 +434,10 @@ export function createStorage(backend: StorageBackend = browserBackend()): Stora
       return save
     },
     saveSaves(saves) {
-      write(STORAGE_KEYS.saves, saves)
+      return writeSaves(saves)
     },
     saveSavesLoose(entries) {
-      write(STORAGE_KEYS.saves, entries)
+      return writeSaves(entries)
     },
     loadPresets() {
       return parseArray(STORAGE_KEYS.presets) as Preset[]

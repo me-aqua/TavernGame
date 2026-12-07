@@ -4,6 +4,8 @@
  * 硬问题（`cardIssues` / `saveTreeIssues` / `refChangeIssues`）⇒ 交给 `[data-save-errors]` 清单，
  * 不进警告层；硬校验过了但 `saveWarnings` 非空 ⇒ 弹警告层，等用户选「返回修改」还是「仍然保存」；
  * 零警告 ⇒ 直接写盘。警告**不阻止保存**，也不会混进那份硬错误清单。
+ *
+ * 🔴 存档写盘走后端时是 Promise（IndexedDB）⇒ 这里 `await` 它：写不进去就进错误清单、草稿不标干净。
  */
 import type { Ref } from 'vue'
 import { ref } from 'vue'
@@ -23,8 +25,8 @@ export interface EditorSaveOptions {
   snapshot: () => Save | null
   /** 卡模式的写盘（只替换这一张卡那一行） */
   writeCard: (next: Card) => void
-  /** 存档模式的写盘（只替换这一份存档那一行） */
-  writeSave: (next: Card) => void
+  /** 存档模式的写盘（只替换这一份存档那一行）；存档走后端时是 Promise，这里要 await */
+  writeSave: (next: Card) => void | Promise<void>
   /** 写盘成功之后：页面把草稿标为不脏 */
   saved: () => void
 }
@@ -34,8 +36,8 @@ export function useEditorSave(options: EditorSaveOptions): {
   saveIssues: Ref<CardIssue[]>
   savedOk: Ref<boolean>
   pendingWarnings: Ref<SaveWarning[] | null>
-  saveCard: () => void
-  confirmSave: () => void
+  saveCard: () => Promise<void>
+  confirmSave: () => Promise<void>
   cancelSave: () => void
   hideSaved: () => void
 } {
@@ -55,12 +57,12 @@ export function useEditorSave(options: EditorSaveOptions): {
   }
 
   /** 真正写盘：形状层校验（`validateCard`）过了才替换那一行；抛错按一条卡级问题显示 */
-  function writeDraft(draft: Card): void {
+  async function writeDraft(draft: Card): Promise<void> {
     try {
       // 清单空 ⇒ 只剩形状层（数组 / 字符串）；校验器抛的错按一条「卡级」问题显示
       validateCard(draft, { initial: options.snapshot() === null })
       if (options.snapshot() === null) options.writeCard(draft)
-      else options.writeSave(draft)
+      else await options.writeSave(draft)
       saveIssues.value = []
       savedOk.value = false
       options.saved()
@@ -74,7 +76,7 @@ export function useEditorSave(options: EditorSaveOptions): {
   }
 
   /** 点【保存】：先硬校验、再警告、最后才是写盘（§5.1） */
-  function saveCard(): void {
+  async function saveCard(): Promise<void> {
     const draft = options.draft()
     if (!draft) return
     const issues = issuesOf(draft)
@@ -90,15 +92,15 @@ export function useEditorSave(options: EditorSaveOptions): {
       pendingWarnings.value = warnings
       return
     }
-    writeDraft(draft)
+    await writeDraft(draft)
   }
 
   /** 警告层上的「仍然保存」：关掉层，走**与原来完全相同**的写盘路径 */
-  function confirmSave(): void {
+  async function confirmSave(): Promise<void> {
     const draft = options.draft()
     if (!draft) return
     pendingWarnings.value = null
-    writeDraft(draft)
+    await writeDraft(draft)
   }
 
   /** 警告层上的「返回修改」：只关层（草稿保留、盘上不写） */

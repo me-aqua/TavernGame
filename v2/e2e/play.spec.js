@@ -649,8 +649,8 @@ test.describe('对话页：玩家行动不是气泡（左对齐 / 虚线分隔�
 
 /**
  * 写盘失败（评审 P2-2）：回合"跑完"不等于"存上了"。
- * 模拟办法：在页面里把 `Storage.prototype.setItem` 对 `tg2.saves` 改成抛 `QuotaExceededError`
- * （localStorage 满就是这条），然后照常发一句话。
+ * 模拟办法：在页面里把 `IDBObjectStore.prototype.put` 对 `saves` store 改成抛
+ * `QuotaExceededError`（浏览器写 IndexedDB 满时就是这条），然后照常发一句话。
  * 判据：**界面上不许前进**（回合数、故事流、状态行）、盘上还是上一回合、草稿放回、错误条是中文。
  * 旧实现先 `save.value = result.save` 再写盘，写失败也只弹一句错 —— 这条会在那三格上红。
  */
@@ -659,14 +659,14 @@ test.describe('写盘失败：回合不能算成功', () => {
     await boot(page, { storage: seeded() })
     await openStory(page, CARD_ID, 's1')
 
-    // 只让存档这个键写失败（卡片 / 预设的写不受影响）
+    // 只让存档库写失败（卡片 / 预设的 localStorage 写不受影响）
     await page.evaluate(`(() => {
-      const original = Storage.prototype.setItem
-      Storage.prototype.setItem = function (key, value) {
-        if (key === ${JSON.stringify(KEYS.saves)}) {
+      const original = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'saves') {
           throw new DOMException('quota exceeded', 'QuotaExceededError')
         }
-        return original.call(this, key, value)
+        return original.apply(this, args)
       }
     })()`)
 

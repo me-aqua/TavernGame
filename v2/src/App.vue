@@ -27,7 +27,12 @@ import SettingsPage from './pages/SettingsPage.vue'
 
 const route = ref<Route>(parseRoute(location.hash))
 const portrait = ref(false)
-const bootError = ref<AppError | null>(null)
+/**
+ * 启动期的中文错误：`main.ts` 打开存档后端失败时从入口传进来；
+ * 设置页主题读不出来时也落在这一格（两者都在挂载前发生，先到的那个说了算）。
+ */
+const props = defineProps<{ bootError?: AppError | null }>()
+const bootError = ref<AppError | null>(props.bootError ?? null)
 let media: MediaQueryList | null = null
 
 const PORTRAIT = '(max-width: 767px) and (orientation: portrait)'
@@ -41,10 +46,12 @@ function onMediaChange(event: MediaQueryListEvent): void {
 }
 
 onMounted(() => {
-  try {
-    setTheme(storage().loadSettings().theme)
-  } catch (cause) {
-    bootError.value = asAppError(cause)
+  if (bootError.value === null) {
+    try {
+      setTheme(storage().loadSettings().theme)
+    } catch (cause) {
+      bootError.value = asAppError(cause)
+    }
   }
   media = window.matchMedia(PORTRAIT)
   portrait.value = media.matches

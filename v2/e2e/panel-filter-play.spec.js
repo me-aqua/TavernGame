@@ -25,6 +25,7 @@ import {
   nodeModelsFor,
   readStorage,
   route,
+  writeSaves,
 } from './support/app.js'
 import { panel } from '../tests/support/panels-fixtures.js'
 import { identityKeyOf, sceneIdentityOf } from '../tests/support/panel-filter-fixtures.js'
@@ -120,16 +121,14 @@ test.describe('样例卡：场景中的角色面板按「同一场景」筛（�
     expect(empty, '0 命中 ⇒ 「无」').toContain('无')
     for (const name of expected) expect(empty, `玩家不在场时 ${name} 不许出现`).not.toContain(name)
 
-    // ② 把**存档里**的玩家挪回角色场景（改 localStorage 再刷新）⇒ 角色出现。
+    // ② 把**存档里**的玩家挪回角色场景（替换 IDB 里的存档再刷新）⇒ 角色出现。
     //    卡初值在这时帮不上忙：① 与 ② 读的是同一张卡，只有 save.tree 不同。
     const saves = await readStorage(page, KEYS.saves)
     const moved = saves.map((save) => ({
       ...save,
       tree: { ...save.tree, 4.5: JSON.parse(JSON.stringify(roleScene)) },
     }))
-    await page.evaluate(
-      `window.localStorage.setItem(${JSON.stringify(KEYS.saves)}, ${JSON.stringify(JSON.stringify(moved))})`,
-    )
+    await writeSaves(page, moved)
     await page.reload()
     await expect(page.locator('[data-page="play"]')).toBeVisible()
     const filled = await page.locator(block('panel-3')).innerText()

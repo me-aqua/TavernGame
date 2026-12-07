@@ -277,8 +277,8 @@ function savePanelOrder(panelOrder: Record<string, string[]>): void {
   markDirty()
 }
 
-/** 存档模式：快照 + 这一份自己的模型映射一起换进 `tg2.saves` 那一行，别的存档原样带回 */
-function writeSave(next: Card): void {
+/** 存档模式：快照 + 这一份自己的模型映射一起换进后端那一行，别的存档原样带回（写盘是 Promise，要 await） */
+async function writeSave(next: Card): Promise<void> {
   const current = save.value
   if (!current) return
   const nextSave: Save = { ...current, cardSnapshot: next, nodeModels: { ...nodePresets.value } }
@@ -286,7 +286,7 @@ function writeSave(next: Card): void {
   const entries = storage()
     .loadSaveEntries()
     .map((entry) => (entry.save?.id === nextSave.id ? { raw: nextSave, save: nextSave } : entry))
-  storage().saveSavesLoose(entries.map((entry) => entry.raw))
+  await storage().saveSavesLoose(entries.map((entry) => entry.raw))
   save.value = nextSave
 }
 
@@ -562,9 +562,9 @@ function confirmPending(): void {
 
 /**
  * 改某一格的模型预设：卡模式写 `tg2.nodeModels[cardId]`（整张表连别的卡那几片一起写回）；
- * 存档模式写进**这一份存档自己的** `nodeModels`，卡的映射一个字不动。
+ * 存档模式写进**这一份存档自己的** `nodeModels`，卡的映射一个字不动（写盘要 await）。
  */
-function choosePreset(nodeId: string, presetId: string): void {
+async function choosePreset(nodeId: string, presetId: string): Promise<void> {
   try {
     nodePresets.value = { ...nodePresets.value, [nodeId]: presetId }
     if (editingSave) {
@@ -575,7 +575,7 @@ function choosePreset(nodeId: string, presetId: string): void {
       const entries = storage()
         .loadSaveEntries()
         .map((entry) => (entry.save?.id === nextSave.id ? { raw: nextSave, save: nextSave } : entry))
-      storage().saveSavesLoose(entries.map((entry) => entry.raw))
+      await storage().saveSavesLoose(entries.map((entry) => entry.raw))
       save.value = nextSave
       return
     }

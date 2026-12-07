@@ -21,6 +21,7 @@
  * 那一条：坏项的 `raw` 原样带回盘上（**JSON 值不变**；解析 / 重新序列化会改空白与数字写法，
  * 不承诺字节逐字相同）—— 这一票不修、不迁移坏项；坏项删除按**行下标**认人（重复原始值也
  * 只删点中的那一条）。
+ * 🔴 **存档写盘是 Promise**（存档走 IndexedDB）⇒ 每个调用点都 `await`，失败进页内错误面板。
  *
  * 🔴 **整表读失败时整页只留错误面板**（`loadFailed`）：坏 JSON / 顶层不是数组时，
  * 内存里那份列表是空的 / 半截的 —— 这时只要能点到「新建」，写盘就会把盘上那份整表覆盖。
@@ -105,8 +106,9 @@ function writeCards(): void {
   storage().saveCardsLoose(cardEntries.value.map((entry) => entry.raw))
 }
 
-function writeSaves(): void {
-  storage().saveSavesLoose(saveEntries.value.map((entry) => entry.raw))
+/** 写回整表：只序列化 `raw`（存档走 IndexedDB 时返回 Promise，调用方必须 await） */
+async function writeSaves(): Promise<void> {
+  await storage().saveSavesLoose(saveEntries.value.map((entry) => entry.raw))
 }
 
 function isSelected(entry: CardEntry): boolean {
@@ -218,7 +220,7 @@ async function importCardFromFile(): Promise<void> {
   }
 }
 
-function createSave(): void {
+async function createSave(): Promise<void> {
   const card = cards.value.find((item) => item.id === selectedCardId.value)
   if (!card) return
   try {
@@ -235,7 +237,7 @@ function createSave(): void {
       updatedAt: new Date().toISOString(),
     }
     saveEntries.value = [...saveEntries.value, { raw: save, save }]
-    writeSaves()
+    await writeSaves()
   } catch (cause) {
     error.value = asAppError(cause)
   }
@@ -248,7 +250,7 @@ function startRename(kind: 'card' | 'save', id: string): void {
   renameValue.value = target?.name ?? ''
 }
 
-function commitRename(): void {
+async function commitRename(): Promise<void> {
   const target = renaming.value
   if (!target) return
   renaming.value = null
@@ -267,14 +269,14 @@ function commitRename(): void {
         const next = { ...entry.save, name }
         return { raw: next, save: next }
       })
-      writeSaves()
+      await writeSaves()
     }
   } catch (cause) {
     error.value = asAppError(cause)
   }
 }
 
-function confirmDelete(): void {
+async function confirmDelete(): Promise<void> {
   const target = confirming.value
   confirming.value = null
   if (!target) return
@@ -286,7 +288,7 @@ function confirmDelete(): void {
         writeCards()
       } else {
         saveEntries.value = saveEntries.value.filter((_, at) => at !== target.index)
-        writeSaves()
+        await writeSaves()
       }
       return
     }
@@ -298,7 +300,7 @@ function confirmDelete(): void {
       if (selectedCardId.value === target.id) selectedCardId.value = null
     } else {
       saveEntries.value = saveEntries.value.filter((entry) => entry.save?.id !== target.id)
-      writeSaves()
+      await writeSaves()
     }
   } catch (cause) {
     error.value = asAppError(cause)

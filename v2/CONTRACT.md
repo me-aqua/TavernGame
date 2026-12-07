@@ -18,7 +18,7 @@ v2/
   vite.config.mjs  root v2/, base '/TavernGame/', outDir '../dist', plugin vue()
   tsconfig.json  strict + include src/**/*.ts|vue + stories/**/*.ts + .storybook/**/*.ts
   scripts/check-lines.mjs  v2 文件长度闸（800 行）
-  src/  main.ts  router.ts  i18n.ts  env.d.ts
+  src/  main.ts  router.ts  i18n.ts  env.d.ts  indexeddb-store.ts
     core/  storage.ts errors.ts prompt.ts engine.ts schema.ts statetree.ts chain-edit.ts panels.ts panel-flat.ts panel-order.ts panel-values.ts panel-filter.ts mock.ts tool-definitions.ts (+ provider.ts deadline.ts types.ts)
        statetree 的活按种类分在 state-codes / state-values / state-array / state-data / state-issues（statetree 只留导出面）
        chain-edit 管工作流节点的增删 / 换序 / 保存警告（纯函数，不碰 DOM）
@@ -202,31 +202,41 @@ v2/
 ```js
 export const STORAGE_KEYS = { cards: 'tg2.cards', saves: 'tg2.saves', presets: 'tg2.presets', settings: 'tg2.settings', nodeModels: 'tg2.nodeModels' }
 export const DEFAULT_SETTINGS = { schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 } }
-export function createStorage(backend) -> Storage   // backend 由调用方注入；只有 main.ts 走浏览器 localStorage
+// backend 由调用方注入；saveStore 给了就只把「存档」改走它（浏览器里是 IndexedDB）
+export function createStorage(backend, saveStore?) -> Storage
+
+// 存档后端（一份存档一条记录；raw 是那条存档的 JSON 值）
+SaveStore = {
+  loadAll(): Promise<{ key, order, raw }[]>          // 按 order 升序读回全部
+  write(changed: { key, order, raw }[], removedKeys: string[]): Promise<void>
+}
 ```
 
 `backend` 只需实现 `getItem(key) / setItem(key, value) / removeItem(key)`。
 
-| 方法                                        | 语义                                                                                                             |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `loadCards()`                               | 无键 ⇒ `[]`；否则逐张 `validateCard`；不合法 ⇒ `E_VALIDATION`                                                    |
-| `loadCardEntries()`                         | 按盘上顺序逐条（`raw` 是解析值）⇒ `{ raw, card }` / `{ raw, error }`；一条坏的只影响它自己                       |
-| `loadCardById(id)`                          | 按严格相等的字符串 id 找那一条并只校验它；找不到 / 不合法 ⇒ 中文 `E_VALIDATION`                                  |
-| `saveCards(cards)`                          | 整表写入（JSON 字符串），无返回值                                                                                |
-| `saveCardsLoose(entries)`                   | 原样写 `entries`（不校验 / 不归一化 / 不丢项）；坏项 **JSON 值**不变（不承诺字节逐字相同）                       |
-| `loadSaves()` / `saveSaves(saves)`          | 同卡（`validateSave`）                                                                                           |
-| `loadSaveEntries()`                         | 按盘上顺序逐条（`raw` 是解析值）；`validateSave` 只校验存档自身那一半 + 快照必须有字符串 name + 快照本身是合法卡 |
-| `loadSaveById(id)`                          | 按严格相等的字符串 id 找那一条并只校验存档自身那一半；目标坏 / 不存在 ⇒ 中文 `E_VALIDATION`                      |
-| `saveSavesLoose(entries)`                   | 同宽松写（`tg2.saves`）                                                                                          |
-| `loadPresets()` / `savePresets(presets)`    | 无键 ⇒ `[]`；不校验任何字段                                                                                      |
-| `loadSettings()` / `saveSettings(settings)` | 无键 ⇒ `DEFAULT_SETTINGS`；有键按默认值深合并（缺字段补默认，未知字段保留）；不是对象 ⇒ 报错                     |
-| `loadNodeModels()` / `saveNodeModels(map)`  | 无键 ⇒ `{}`；有键必须是「对象套对象套字符串」，否则 `E_VALIDATION`（不静默当空）                                 |
+| 方法                                        | 语义                                                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init()`                                    | `Promise<void>`。有 `saveStore` 时打开它（库空则导入 `tg2.saves`，见 §3.2）；没有时什么都不做                                                               |
+| `loadCards()`                               | 无键 ⇒ `[]`；否则逐张 `validateCard`；不合法 ⇒ `E_VALIDATION`                                                                                               |
+| `loadCardEntries()`                         | 按盘上顺序逐条（`raw` 是解析值）⇒ `{ raw, card }` / `{ raw, error }`；一条坏的只影响它自己                                                                  |
+| `loadCardById(id)`                          | 按严格相等的字符串 id 找那一条并只校验它；找不到 / 不合法 ⇒ 中文 `E_VALIDATION`                                                                             |
+| `saveCards(cards)`                          | 整表写入（JSON 字符串），无返回值                                                                                                                           |
+| `saveCardsLoose(entries)`                   | 原样写 `entries`（不校验 / 不归一化 / 不丢项）；坏项 **JSON 值**不变（不承诺字节逐字相同）                                                                  |
+| `loadSaves()` / `saveSaves(saves)`          | 同卡（`validateSave`）；`saveSaves` 有 `saveStore` 时返回 Promise、没有时同步写 `tg2.saves` 返回 void                                                       |
+| `loadSaveEntries()`                         | 按盘上顺序逐条（`raw` 是解析值；有 `saveStore` 时是库里那份原值、引用不变）；`validateSave` 只校验存档自身那一半 + 快照必须有字符串 name + 快照本身是合法卡 |
+| `loadSaveById(id)`                          | 按严格相等的字符串 id 找那一条并只校验存档自身那一半；目标坏 / 不存在 ⇒ 中文 `E_VALIDATION`                                                                 |
+| `saveSavesLoose(entries)`                   | 同宽松写（有 `saveStore` 时只写变化的记录 + 删掉的键），返回值同 `saveSaves`                                                                                |
+| `loadPresets()` / `savePresets(presets)`    | 无键 ⇒ `[]`；不校验任何字段                                                                                                                                 |
+| `loadSettings()` / `saveSettings(settings)` | 无键 ⇒ `DEFAULT_SETTINGS`；有键按默认值深合并（缺字段补默认，未知字段保留）；不是对象 ⇒ 报错                                                                |
+| `loadNodeModels()` / `saveNodeModels(map)`  | 无键 ⇒ `{}`；有键必须是「对象套对象套字符串」，否则 `E_VALIDATION`（不静默当空）                                                                            |
 
 1. **五个键之外一个字节都不许写**，尤其不写 `tg.*`（旧站）；判据 `v2/tests/storage.test.js`。
 2. **存储层不种数据**：任何 `load*()` 都不在空后端写默认卡 / 存档 / 映射。
 3. **坏 JSON / 坏 schemaVersion / 顶层不是数组 ⇒ 抛 `E_VALIDATION`**，不许静默当空列表；读失败不改盘。
 4. `saveCards([])` 之后 `loadCards()` 必须是 `[]`（删空后机制照常）。
 5. **不放松整表读**：`loadCards()` / `loadSaves()` 仍整表逐条校验、坏一条就抛；逐条读与宽松写是另外入口；逐条读只把 `AppError` 收成「这一条坏了」，其它异常原样抛。
+6. **存档可以换后端**：给了 `saveStore` ⇒ 存档只走它（**一个字节都不写 `tg2.saves`**，除非迁移成功那一刻删旧键）；没给 ⇒ 照旧整表写 localStorage。有后端时 `saveSaves` / `saveSavesLoose` 返回 Promise，**页面每个调用点都要 await**（写失败整回合失败）。
+7. **同步读只认缓存**：`init()` 之后 `loadSaves` / `loadSaveEntries` / `loadSaveById` 从内存缓存读，页面读法不变；缓存没打开完就挂 App 会先画出空列表，所以 `main.ts` 先 `await storage.init()` 再 mount。
 
 ### 3.1 内置示例卡（`晨风镇`）—— 资产，不是玩家数据
 
@@ -238,6 +248,21 @@ export function createStorage(backend) -> Storage   // backend 由调用方注�
 - 同一份资产也是首页「恢复内置样例」`[data-restore-sample]` 的来源（§8.1）：克隆 + 新运行时 id，不覆盖玩家已有卡。
 - 设置读不出来 / 卡表读不出来 / 资产本身不合法 ⇒ 不种、不写标记，启动照常。
 - 判据 `v2/e2e/sample.spec.js`；其它所有 e2e 由 `boot()` 默认写标记 ⇒ 看到的是「没有示例卡」的世界。
+
+### 3.2 存档后端（`SaveStore` / IndexedDB）
+
+- 浏览器实现 `createIndexedDbSaveStore()`（`src/indexeddb-store.ts`）：数据库 `tavern-game`、object store `saves`（`keyPath: 'key'`、index `order`）。**一份存档一条记录**，一回合只写这一份 —— 不再整份数组重写，localStorage 的约 5M 字符配额不再是存档上限。
+- `main.ts` 有 IndexedDB 就注入它、没有就退回 localStorage（单测 / 老环境）；**`await storage.init()` 之后才 mount App**。`init()` 失败 ⇒ 挂带中文错误的页面（`bootError`），不种卡、不铺预设、不动任何旧数据。
+- **迁移**（`init()` 里一次）：
+  · 库空 + `tg2.saves` 是数组 ⇒ 逐条导入（`order` = 数组下标，顺序不变）⇒ **写成功之后**才删 `tg2.saves`；
+  · 导入写失败 / `tg2.saves` 坏 JSON / 顶层不是数组 ⇒ 旧键**一个字节都不删**，`init()` 抛中文 `AppError`；
+  · 库非空 ⇒ 以库为准（按 `order` 读回），过期的 `tg2.saves` 直接删掉；
+  · 库与旧键都空 / 旧键是空数组 ⇒ 正常读空，旧键不出现。
+- **写只写变化的记录**：按 `raw` **对象引用**认「没变」（页面都是不可变更新，原样传回的那一条不写）；引用不同再按存档 `id` 认同一条记录（改名 / 换回合只写这一条）。新条目进 `changed`、列表里没了的键进 `removedKeys`；`order` 变了也要写（否则刷新后顺序回退）。没有变化就不发 `write()`。
+- **缓存里一条记录存两样**：`raw` = 页面最后交来的那份引用（按引用认「没变」），`plain` = 它过完 JSON 的值（迁移 / 校验 / 写后端只用这份）。理由：页面交来的是 Vue 响应式代理，而 `migrateSave` 的 `structuredClone` 与 IndexedDB 的结构克隆都不认代理；没变的记录 `plain` 原样复用，不重复克隆。`loadSaveEntries()` 交回的 `raw` 仍是页面那份引用（原样传回 ⇒ 不写）。
+- **坏项宽松写回照旧**：没有合法 id 的坏项用 `k-<n>` 当键，JSON 值原样进库，不修、不迁移、不丢项。
+- **错误**：后端读写失败一律抛中文 `AppError`（码 `E_VALIDATION`，见 §6）：写配额（`QuotaExceededError`）⇒「本地存档空间不足」；其它写失败 ⇒「存档写入失败」；读失败 ⇒「存档读取失败」。不落到 `E_UNKNOWN` 的泛文案。
+- 判据 `v2/tests/save-store.test.js`（迁移 / 只写变化 / 100 回合 / 写失败）+ `v2/tests/storage.test.js`（localStorage 那条路与五个键）；真 IndexedDB 不进单测（注入 fake store）。浏览器侧本票用一次性冒烟验过（迁移 / 两回合 / 刷新 / 开库失败），`v2/e2e/**` 里仍在 `localStorage` 读 `tg2.saves` 的那些判据尚未跟上（另开卡处理）。
 
 ## 4. 引擎（`src/core/engine.ts`）
 
@@ -415,6 +440,8 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 
 **判据**：五个码的 `message` 与 `nextStep` 都必须含中文（正则 `[\u4e00-\u9fff]`），且 `nextStep` 非空。
 
+**存档写不进后端**（IndexedDB 配额 / 事务失败，§3.2）也落 `E_VALIDATION`：`message` 是「本地存档空间不足」或「存档写入失败」，`nextStep` 指向清掉不需要的存档 / 刷新重试 —— 不许用 `E_UNKNOWN` 的泛文案顶替（判据 `v2/tests/save-store.test.js`）。
+
 ### 6.1 链校验（`src/core/schema.ts` 的 `validateCard`）
 
 命中就抛 `E_CHAIN`，`message` 里必须写出**节点 id** 或**规则名**：
@@ -516,7 +543,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - **确认**：删状态元素、删公共提示词都先弹 `[data-confirm]`（`[data-confirm-ok]` 才真删，`[data-confirm-cancel]` 取消 = 草稿一个字不动）；有未保存改动点 `[data-back]` 也先确认（取消 = 留在编辑器）。
 - 不挂教程提示：中栏空态、没有预设时、设置页没有预设时、首页改名框上都没有 `.hint` / 教程文案。
 - 只按 id 校验目标卡：`#/edit/:cardId` 用 `loadCardById()` 打开 —— 盘上别的坏卡不挡；目标自己坏了照样中文 `E_VALIDATION`；保存时只替换这一张（`saveCardsLoose()`），盘上别的卡（含坏卡）原样保留。
-- 存档模式 `#/edit-save/:saveId`（同一份 `EditorPage`）：编辑目标是这一份存档的 `cardSnapshot`（深拷贝）与 `save.nodeModels`，写回只替换 `tg2.saves` 那一行、`tg2.cards` 一个字节不动；**结构锁死** —— 没有 `[data-add-state]` / `[data-add-child]` / `[data-delete-state]`（不渲染，不是禁用）、没有节点增删排序（细条不渲染 `[data-node-add]` / `[data-node-remove]` / `[data-node-drag]`，`saveWarnings` 照常适用）、卡名不改，其余字段（名字 / 备注 / 提示词块 / 节点名字 / 节点提示词 / 历史轮数 / 眼睛 / 模型预设）照常可改；**初始值整块不渲染**（存档模式不显示也不判初始值，当前值住在 `save.tree`）。保存时校验**新的快照容得下这一份存档的当前树**（`saveTreeIssues`：每条值路径都还在、值仍合类型与上下限，**不判初始值**），再看 **ref 定义只许放宽**（2026-11-29 补充契约 §4，`refChangeIssues(save.cardSnapshot, draft, save)`）：改 `refSource` / `refFields` / ref 类型 / 子元素 schema ⇒ 拒绝；**移除 `refFilter` 永远允许**，新增或改筛选字段 / 值要当前每一条引用仍满足（ref 没有 `min` / `max`，所以没有「放宽 / 收紧数量」那一族）—— 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**，不写盘、草稿保留；卡模式（活卡）**不并入这份清单**（改活卡只影响新存档）。不兼容 ⇒ 不写盘、草稿保留、错误点名路径；卡模式仍按整卡（含初始值）校验。
+- 存档模式 `#/edit-save/:saveId`（同一份 `EditorPage`）：编辑目标是这一份存档的 `cardSnapshot`（深拷贝）与 `save.nodeModels`，写回只替换存档后端里那一行（`saveSavesLoose` 只交变化的记录）、`tg2.cards` 一个字节不动；**结构锁死** —— 没有 `[data-add-state]` / `[data-add-child]` / `[data-delete-state]`（不渲染，不是禁用）、没有节点增删排序（细条不渲染 `[data-node-add]` / `[data-node-remove]` / `[data-node-drag]`，`saveWarnings` 照常适用）、卡名不改，其余字段（名字 / 备注 / 提示词块 / 节点名字 / 节点提示词 / 历史轮数 / 眼睛 / 模型预设）照常可改；**初始值整块不渲染**（存档模式不显示也不判初始值，当前值住在 `save.tree`）。保存时校验**新的快照容得下这一份存档的当前树**（`saveTreeIssues`：每条值路径都还在、值仍合类型与上下限，**不判初始值**），再看 **ref 定义只许放宽**（2026-11-29 补充契约 §4，`refChangeIssues(save.cardSnapshot, draft, save)`）：改 `refSource` / `refFields` / ref 类型 / 子元素 schema ⇒ 拒绝；**移除 `refFilter` 永远允许**，新增或改筛选字段 / 值要当前每一条引用仍满足（ref 没有 `min` / `max`，所以没有「放宽 / 收紧数量」那一族）—— 拒绝消息点名**存档 id / 引用元素 / 当前值 / 新约束**，不写盘、草稿保留；卡模式（活卡）**不并入这份清单**（改活卡只影响新存档）。不兼容 ⇒ 不写盘、草稿保留、错误点名路径；卡模式仍按整卡（含初始值）校验。存档写盘是 Promise ⇒ 这里 await，写失败按硬错误显示、草稿不标干净。
 - 存档模式打开时 `save.nodeModels` 缺省先按卡级映射显示，玩家真改了某一格才把整片写进存档（不迁移、不补写）；模型映射不属于卡草稿，所以它**即时写**（卡模式写 `tg2.nodeModels`，存档模式只换 `save.nodeModels`、快照不动）。
 - 控件 / 行高：`--control-h: 28px` 用于 button / input / select / `.icon` / `.chip` / 工作流 `.node`；`--row-h: 36px` 用于 `[data-prompt-block]` / `[data-state-item]` / 首页卡行 / 存档行 / 设置页预设字段行；行内控件仍 28 且垂直居中；多行编辑器不在这一档（行动输入 44 / 节点提示词 120 / 提示词正文 160）。
 - **输入框聚焦样式统一（阶段 7 小项）**：所有单行文本 / 数字输入框共用一条全局规则 —— 默认 `border: 1px solid var(--line-strong)`，聚焦时 `border: 2px solid var(--accent)`（`outline: none`；勾选框不参与）。`box-sizing: border-box` + 单行控件固定 28 ⇒ 加粗的边框吃进去，**聚焦不引起布局跳动**；首页改名输入框 / 节点「调用重试次数」/ 面板名字输入框三处同一条（改名中的行本身不带选中深底，只留输入框的聚焦边框）。
@@ -538,10 +565,10 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 顶部：`[data-turn]`（**测试钩子**：`textContent` 恰好是回合数，纯阿拉伯数字；**视觉隐藏**，不占页栏位置）、`[data-status]`（**唯一可见的回合显示**：存档 `turn > 0` 时可见，文字同时含 `已保存` 与 `第 N 回合`；`turn === 0` 可以为空）、`[data-back]`。页栏里不许再有第二处可见回合文字（可见的裸回合数字也算）。
 - 发送：`[data-send]` / 回车 ⇒ **立刻**把这一句行动当 `[data-line="action"][data-pending-action]` 挂到故事流末尾（乐观副本，排在本回合 trace 之前）；同一时刻清空输入框、禁用输入、显示 `[data-stop]`、清掉上一回合的流式正文。
 - 第一段正文未到 ⇒ 行动下面一行 `[data-generating]`（文案 = `play.generating`「生成中……」）；第一段 `chunk` 一到 ⇒ `[data-generating]` 消失、换成 `[data-line="narration"]` 流式正文，行动气泡留着；调试开着时 trace 卡片照常按节点顺序出现，`[data-generating]` 只有一行。
-- 回合成功 ⇒ **先校验 `result.save`、再写回 `tg2.saves`，写盘成功之后才更新内存与界面**：撤掉乐观副本（`save.events` 里已有这条 `action`，不许出现两个气泡）、隐藏 `[data-stop]`、恢复输入、更新 `[data-turn]` 与 `[data-status]`；校验不过 / 写盘失败 ⇒ 整回合按出错处理，`[data-turn]`、故事流与内存 `save` 都停在上一回合。
+- 回合成功 ⇒ **先校验 `result.save`、再写回存档后端（并 await 它），写盘成功之后才更新内存与界面**：撤掉乐观副本（`save.events` 里已有这条 `action`，不许出现两个气泡）、隐藏 `[data-stop]`、恢复输入、更新 `[data-turn]` 与 `[data-status]`；校验不过 / 写盘失败 ⇒ 整回合按出错处理，`[data-turn]`、故事流与内存 `save` 都停在上一回合。
 - 停止：点 `[data-stop]` ⇒ 中止本轮、丢弃本轮半截文本与乐观行动（故事流回到本轮开始前）、恢复输入、把刚才那句放回 `[data-action-input]`（输入框仍为空时才放）、存档不变。
 - 出错：`[data-error]` 出现，`[data-error-code]` = 错误码字符串、`[data-error-next]` = 下一步中文；乐观气泡撤掉、刚才那句放回输入框（仍为空时才放）、**存档只多一格 `failedTurn`**（`turn` / `tree` / `events` 不动）、界面不白屏、不丢卡。
-- 失败回合槽：失败时把 `{ action, at, error: { code, message, nextStep }, events: 这次收到的 trace / turnStats, text: 已收到的半截正文 }` 写回 `tg2.saves`；刷新 / 重开 ⇒ 输入框从 `failedTurn.action` 回填。调试开着时 `[data-failed-turn]` 卡片可见（`[data-failed-action]` / `[data-failed-error]` / `[data-failed-next]` / `[data-failed-text]`，逐节点读数复用 `[data-trace]` / `[data-turn-stats]`），调试关着时**不渲染**。重发前先摘掉旧槽：成功回合不带 `failedTurn`，再失败就替换这一格。
+- 失败回合槽：失败时把 `{ action, at, error: { code, message, nextStep }, events: 这次收到的 trace / turnStats, text: 已收到的半截正文 }` 写回存档后端；刷新 / 重开 ⇒ 输入框从 `failedTurn.action` 回填。调试开着时 `[data-failed-turn]` 卡片可见（`[data-failed-action]` / `[data-failed-error]` / `[data-failed-next]` / `[data-failed-text]`，逐节点读数复用 `[data-trace]` / `[data-turn-stats]`），调试关着时**不渲染**。重发前先摘掉旧槽：成功回合不带 `failedTurn`，再失败就替换这一格。
 - **编辑中间行动 / 回退重发（2026-11-29）**：时间轴上每条 `action` 气泡带一颗 `[data-action-edit]`。点它 ⇒ **该条 action 气泡原位变成编辑态**：那一行仍是 `[data-line="action"]`，里面换成 `[data-action-edit-input]`（textarea：**全宽 `width:100%`、`min-height:120px`、不加左右外边距**，可纵向拉伸）与 `[data-action-resend]`「重发」/ `[data-action-cancel]`「取消」；**不使用屏幕底部输入框**。「取消」⇒ 该条恢复为原 action，会话历史与存档**一个字节不动**。「重发」⇒ 先弹警告窗 `[data-edit-warning]`，文案**逐字** = `play.editWarning`「此轮之后的所有游戏记录都会被清除」；警告窗取消 ⇒ 保持编辑态（刚改的字还在）、什么都不写；确认 ⇒ **覆盖式重来**：取 `save.snapshots` 里 `turn === N` 的那一条，按 `turn = N − 1`、`tree = 深拷贝(snapshot.tree)`、`events = events.slice(0, snapshot.eventCount)`、清 `failedTurn`、删除该快照及之后所有快照还原（先写盘），然后用新行动重跑第 N 轮；成功后把新的第 N 轮快照重新推入。`cardSnapshot` / `nodeModels` / 存档设置不动；不保留分支。
 - **没有快照就不能回退**：第 1 轮的快照 = 开场后、第一次行动前的树；**旧存档**（没有 `snapshots`）或已被 50 条上限挤掉的轮次 ⇒ `[data-action-edit]` 禁用（`disabled`）并把 `title` / `aria-label` 指到 `play.editUnavailable`（说明「旧存档，或快照已被最近 50 轮的记录挤出」）。
 - 调试内联（**没有右侧调试面板**，`[data-debug]` / `[data-debug-node]` / `[data-debug-prompt]` / 旧表头 `[data-turn-ms]` 都不存在）：故事流按 `save.events` 顺序排成时间轴；`action` / `narration` **永远在**；`trace` 卡片**只在调试开着时**出现；`turnStats` **永远在**（紧凑一行：回合 / 总 token / 总耗时 / t/s）。
@@ -619,6 +646,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 | 首页列表 / 改名 / 删除确认 / 三态                                                                          | `v2/e2e/lists.spec.js` + `v2/e2e/list-styles.spec.js`                                                                                |
 | 存档编辑器（快照 / 结构锁死 / 节点改名）                                                                   | `v2/e2e/save-editor.spec.js` + `v2/e2e/node-name.spec.js`                                                                            |
 | 非法卡 / 非法存档逐项标记、按 id 只校验目标                                                                | `v2/tests/invalid-items.test.js` + `v2/e2e/invalid-items.spec.js` + `v2/e2e/invalid-snapshot.spec.js` + `v2/e2e/orphan-save.spec.js` |
+| 存档迁 IndexedDB：迁移 / 只写变化的记录 / 100 回合 / 写失败报中文                                          | `v2/tests/save-store.test.js` + `v2/tests/storage.test.js`                                                                           |
 | 旧格式卡 / 不迁移                                                                                          | `v2/tests/chain.test.js` + `v2/e2e/old-data.spec.js`                                                                                 |
 | 流式可停止 / 错误中文 / 思考                                                                               | `v2/e2e/stream-abort.spec.js` + `v2/e2e/errors.spec.js` + `v2/e2e/reasoning.spec.js`                                                 |
 | 调试内联：trace / turnStats 落盘、开关翻面、加载旧存档后仍能回看                                           | `v2/e2e/play.spec.js` + `v2/tests/engine.test.js`                                                                                    |

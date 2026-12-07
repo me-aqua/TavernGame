@@ -47,6 +47,10 @@ export const KEYS = {
   nodeModels: 'tg2.nodeModels',
 }
 
+/** 存档库：与 `v2/src/indexeddb-store.ts` 同一份 schema（e2e 只读 / 替换，不依赖产品内部实现） */
+const SAVES_DB = 'tavern-game'
+const SAVES_STORE = 'saves'
+
 /** 中文正则：断言「这句人话是中文」而不抄一份字面量（ascii 钩子也不许源码里出现中文） */
 export const CJK = /[\u4e00-\u9fff]/
 
@@ -95,6 +99,9 @@ export const SEEDED_MARKER = { sampleSeeded: true }
  * 打开应用。`storage` 里给的对象会被 JSON 序列化后写进 localStorage，
  * **只在第一次导航时写**（刷新不再写，否则持久化判据是假的）。
  *
+ * `KEYS.saves` 仍然可以种：首次加载 `storage.init()` 会把它一次性迁进 IndexedDB 并删掉旧键。
+ * 但**应用已经加载完之后**再换存档别走这里（init 已经跑过）—— 用 `writeSaves()` 再 `reload()`。
+ *
  * @param {object}  options
  * @param {object?} options.storage  种进 `tg2.*` 的键（对象会被 JSON 序列化）
  * @param {string?} options.hash     打开的路由
@@ -125,16 +132,114 @@ export async function boot(page, { storage = null, hash = route.home, query = ''
   await page.goto(`${APP_PATH}${query}${hash}`)
 }
 
-/** 读一个 localStorage 键（解析成对象）；键不存在读回 null */
+/**
+ * 页面里打开存档库。DB 不存在时按产品同一份 schema 建（store `saves` / keyPath `key` /
+ * index `order`）—— helper 可能先于应用第一次 `init()` 被调用，不能留下一个没有 store 的库。
+ */
+const OPEN_SAVES_DB = `(async () => {
+  const request = indexedDB.open(${JSON.stringify(SAVES_DB)}, 1)
+  request.onupgradeneeded = () => {
+    const database = request.result
+    if (database.objectStoreNames.contains(${JSON.stringify(SAVES_STORE)})) return
+    const store = database.createObjectStore(${JSON.stringify(SAVES_STORE)}, { keyPath: 'key' })
+    store.createIndex('order', 'order')
+  }
+  return await new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+})()`
+
+/**
+ * 读全部存档（IDB 里的 `raw`，按 `order` 升序）。
+ *
+ * 存档已经从 `localStorage` 迁到 IndexedDB：**别再从 `tg2.saves` 读** —— 首次加载迁移成功之后
+ * 那个键会被删掉，读它只会拿到 null。
+ */
+export async function readSaves(page) {
+  return page.evaluate(`(async () => {
+    const database = await ${OPEN_SAVES_DB}
+    const records = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(${JSON.stringify(SAVES_STORE)}, 'readonly')
+      const request = transaction.objectStore(${JSON.stringify(SAVES_STORE)}).index('order').getAll()
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    database.close()
+    return records.sort((left, right) => left.order - right.order).map((record) => record.raw)
+  })()`)
+}
+
+/**
+ * 整体替换存档库（清空后按数组顺序逐条写）并删掉 `tg2.saves`。
+ *
+ * 只给「页面已经加载完之后要换存档」的用例用（例如改完再刷新）；应用的内存缓存不会跟着变，
+ * 所以调用方改完要 `page.reload()`。首次加载的种子仍走 `boot()` 的 localStorage（迁移会导入）。
+ */
+export async function writeSaves(page, saves) {
+  await page.evaluate(`(async () => {
+    const saves = ${JSON.stringify(saves)}
+    const database = await ${OPEN_SAVES_DB}
+    const transaction = database.transaction(${JSON.stringify(SAVES_STORE)}, 'readwrite')
+    const store = transaction.objectStore(${JSON.stringify(SAVES_STORE)})
+    store.clear()
+    const used = new Set()
+    saves.forEach((raw, order) => {
+      const id = raw !== null && typeof raw === 'object' ? raw.id : undefined
+      let key = typeof id === 'string' && id !== '' && !used.has(id) ? id : ''
+      if (key === '') {
+        let serial = used.size + 1
+        while (used.has('k-' + serial)) serial += 1
+        key = 'k-' + serial
+      }
+      used.add(key)
+      store.put({ key, order, raw })
+    })
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('transaction aborted'))
+    })
+    database.close()
+    window.localStorage.removeItem(${JSON.stringify(KEYS.saves)})
+  })()`)
+}
+
+/**
+ * 「盘上没动」的规范串：IndexedDB 存的是 JSON 值，没有 localStorage 那种原始字符串。
+ * 统一按 `order` 排好、对象键递归排序再 `JSON.stringify` —— 比的是值，不是键序 / 空白。
+ */
+export function canonicalJson(value) {
+  const sorted = (item) => {
+    if (Array.isArray(item)) return item.map(sorted)
+    if (item !== null && typeof item === 'object') {
+      return Object.fromEntries(
+        Object.keys(item)
+          .sort()
+          .map((key) => [key, sorted(item[key])]),
+      )
+    }
+    return item
+  }
+  return JSON.stringify(sorted(value))
+}
+
+/**
+ * 读一个键（解析成对象）。
+ * 存档透明走 IndexedDB；卡 / 预设 / 设置 / 模型映射仍读 localStorage。
+ */
 export async function readStorage(page, key) {
+  if (key === KEYS.saves) return readSaves(page)
   return page.evaluate(`JSON.parse(window.localStorage.getItem(${JSON.stringify(key)}) ?? 'null')`)
 }
 
 /**
- * 读一个 localStorage 键的**原始字符串**（不解析）。
- * 旧数据安全判据要靠它：坏数据没有被「顺手回写成一份新的」，字节必须逐字相同。
+ * 读一个键的**原始字符串**（不解析）。
+ * 存档没有 localStorage 原始字符串了 ⇒ 返回规范化后的 raw 数组（`canonicalJson`，按 order 排序）；
+ * 别的键仍是 localStorage 的原始字符串，「坏数据没被顺手回写」那条字节判据靠它。
  */
 export async function readRaw(page, key) {
+  if (key === KEYS.saves) return canonicalJson(await readSaves(page))
   return page.evaluate(`window.localStorage.getItem(${JSON.stringify(key)})`)
 }
 
@@ -255,13 +360,16 @@ export async function openStory(page, cardId, saveId, { debug = false } = {}) {
 
 /**
  * 从首页给某张卡新建一个存档，返回新存档的 id。
- * 新建的存档排在列表末尾（`tg2.saves` 也是这个顺序）—— 这里读盘取最后一个，不靠界面文案。
+ * 新存档按 `order` 排在列表末尾 —— 这里读 IDB 取最后一个，不靠界面文案。
+ * 点完之后**等库里的记录数 +1**：写盘是异步 Promise，点完立刻读会撞上事务还没提交的那一瞬。
  */
 export async function createSave(page, cardId) {
   await page.goto(`${APP_PATH}${route.home}`)
+  const before = (await readSaves(page)).length
   await page.locator(`[data-card-id="${cardId}"]`).click()
   await page.locator('[data-new-save]').click()
-  const saves = await readStorage(page, KEYS.saves)
+  await expect.poll(async () => (await readSaves(page)).length).toBe(before + 1)
+  const saves = await readSaves(page)
   return saves[saves.length - 1].id
 }
 

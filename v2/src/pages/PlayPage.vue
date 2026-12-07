@@ -122,7 +122,12 @@ const {
  * 游戏页拖完一块面板里的块行：顺序写进**这一份存档**的 `panelOrder`，只写存档
  * （卡快照 / `tree` / `events` / 回合数一个字不动）。一次拖拽 = 一次落盘。
  */
-function reorderBlocks(panelId: string, source: string, target: string, placement: 'before' | 'after'): void {
+async function reorderBlocks(
+  panelId: string,
+  source: string,
+  target: string,
+  placement: 'before' | 'after',
+): Promise<void> {
   const current = save.value
   if (current === null) return
   const block = [...leftBlocks.value, ...rightBlocks.value].find((item) => item.panel.id === panelId)
@@ -137,7 +142,7 @@ function reorderBlocks(panelId: string, source: string, target: string, placemen
   if (next === undefined) return
   const nextSave: Save = { ...current, panelOrder: { ...current.panelOrder, [panelId]: next } }
   try {
-    persistSave(nextSave)
+    await persistSave(nextSave)
   } catch (cause) {
     error.value = asAppError(cause)
     return
@@ -252,12 +257,15 @@ onBeforeUnmount(() => {
   disconnect()
 })
 
-function persistSave(next: Save): void {
-  // 只替换这一份，别把盘上其它存档（包括坏掉的那些）洗掉
+/**
+ * 只替换这一份存档那一行：别的存档（包括坏掉的那些）原样带回。
+ * 存档写盘是 Promise（IndexedDB）⇒ 调用方必须 await，写失败整回合失败。
+ */
+async function persistSave(next: Save): Promise<void> {
   const entries = storage()
     .loadSaveEntries()
     .map((entry) => (entry.save?.id === next.id ? { raw: next, save: next } : entry))
-  storage().saveSavesLoose(entries.map((entry) => entry.raw))
+  await storage().saveSavesLoose(entries.map((entry) => entry.raw))
 }
 
 /** 点发送：清空底部输入框，跑这一回合 */
@@ -311,7 +319,7 @@ async function confirmResend(): Promise<void> {
   let restored: Save
   try {
     restored = restoreTurn(current, target.turn)
-    persistSave(restored)
+    await persistSave(restored)
   } catch (cause) {
     error.value = asAppError(cause)
     return
@@ -357,7 +365,7 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
     // 先验、先写盘，成功之后才认账：校验不过 / 存储写不进去 ⇒ 内存停在上一回合，不更新 [data-turn]
     const next = result.save
     validateSave(next, next.cardSnapshot)
-    persistSave(next)
+    await persistSave(next)
     save.value = next
     liveEvents.value = []
     status.value = t('play.status', { turn: next.turn })
@@ -379,7 +387,7 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
       }
       try {
         validateSave(failed)
-        persistSave(failed)
+        await persistSave(failed)
       } catch (persistCause) {
         // 失败槽写不进盘就只留在内存里（盘上仍是上一回合），并把写盘错误报出来
         error.value = asAppError(persistCause)

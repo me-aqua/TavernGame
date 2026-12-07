@@ -14,7 +14,7 @@
  * 正控（第 2 条）保证「没有报错」不是「整条链路根本没跑」。
  */
 import { expect, test } from '@playwright/test'
-import { APP_PATH, boot, KEYS, route } from './support/app.js'
+import { APP_PATH, boot, KEYS, readSaves, route } from './support/app.js'
 import { cardWithTime, v6Save } from '../tests/support/v6-fixtures.js'
 
 const CARD_ID = 'c-advance'
@@ -109,11 +109,9 @@ async function sendAction(page, action) {
   await page.locator('[data-send]').click()
 }
 
-/** 读这一份存档在盘上的时间值 */
+/** 读这一份存档在 IDB 里的时间值 */
 async function storedTime(page) {
-  const saves = await page.evaluate(
-    `JSON.parse(window.localStorage.getItem(${JSON.stringify(KEYS.saves)}) ?? '[]')`,
-  )
+  const saves = await readSaves(page)
   return saves.find((save) => save.id === SAVE_ID).tree['0']
 }
 
