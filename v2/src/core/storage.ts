@@ -279,11 +279,21 @@ export function createStorage(backend: StorageBackend = browserBackend(), saveSt
     })
   }
 
+  /** 存档上的 `updatedAt`：合法时间戳给毫秒数；缺失 / 不是字符串 / 解析不了给 null（判不了） */
+  function updatedAtOf(value: unknown): number | null {
+    const updatedAt = (value as { updatedAt?: unknown } | null)?.updatedAt
+    if (typeof updatedAt !== 'string') return null
+    const at = Date.parse(updatedAt)
+    return Number.isNaN(at) ? null : at
+  }
+
   /**
-   * 旧键是不是一份**安全的过期副本**：它是数组、每条都有字符串 id、而且每个 id 库里都有。
+   * 旧键是不是一份**安全的过期副本**：它是数组、每条都有字符串 id、每个 id 库里都有，
+   * 而且本地那份**不比库里的新**（`updatedAt` 相同或更旧）。
    *
-   * 判不了（坏 JSON / 非数组 / 缺 id / 库外 id）一律不当副本 —— 另一个标签页可能刚往旧键
-   * 写回一条库里的存档，删掉旧键就是删用户数据。
+   * 判不了（坏 JSON / 非数组 / 缺 id / 缺 `updatedAt` / 解析不了 / 库外 id / 本地更新 /
+   * 库里有同 id 的多份）一律不当副本 —— 另一个标签页可能刚往旧键写回一条库里的存档，
+   * 删掉旧键就是删用户数据。
    */
   function isSafeStaleCopy(raw: string, stored: SaveRecord[]): boolean {
     let local: unknown
@@ -293,14 +303,19 @@ export function createStorage(backend: StorageBackend = browserBackend(), saveSt
       return false
     }
     if (!Array.isArray(local)) return false
-    const ids = new Set<string>()
+    const storeTimes = new Map<string, number | null>()
     for (const record of stored) {
       const id = idOf(record.raw)
-      if (typeof id === 'string') ids.add(id)
+      if (typeof id !== 'string') continue
+      // 同一个 id 在库里有好几份时认不出对应哪一份 ⇒ 记成「判不了」
+      storeTimes.set(id, storeTimes.has(id) ? null : updatedAtOf(record.raw))
     }
     return local.every((item) => {
       const id = idOf(item)
-      return typeof id === 'string' && ids.has(id)
+      if (typeof id !== 'string') return false
+      const storedAt = storeTimes.get(id)
+      const localAt = updatedAtOf(item)
+      return storedAt !== undefined && storedAt !== null && localAt !== null && localAt <= storedAt
     })
   }
 

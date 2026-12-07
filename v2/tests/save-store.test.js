@@ -124,11 +124,60 @@ describe('存档迁 IndexedDB：init 与迁移', () => {
     expect(backend.getItem('tg2.saves'), '本地还有库外的 id，旧键必须逐字保留').toBe(raw)
   })
 
-  it('库非空 + tg2.saves 的 id 在库里 ⇒ 删掉旧键（安全副本）', async () => {
+  it('库非空 + 同 id 的本地副本更新 ⇒ 保留旧键（旧标签页可能刚写回）', async () => {
     const { createStorage } = await loadStorage()
     const card = makeCard()
-    const fromStore = makeSave(card, { id: 's-store', name: 'from store' })
-    const localCopy = makeSave(card, { id: 's-store', name: 'local copy' })
+    const fromStore = makeSave(card, {
+      id: 's-store',
+      name: 'from store',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    })
+    const localNewer = makeSave(card, {
+      id: 's-store',
+      name: 'newer local',
+      updatedAt: '2026-12-07T01:00:00.000Z',
+    })
+    const raw = JSON.stringify([localNewer])
+    const store = fakeSaveStore([{ key: 'k-store', order: 0, raw: fromStore }])
+    const backend = fakeBackend({ 'tg2.saves': raw })
+    const storage = createStorage(backend, store)
+
+    await storage.init()
+
+    // 读哪一份是另一条判据（按设计读库）；这里只钉「比库新的本地副本不许被当垃圾删掉」。
+    expect(storage.loadSaveById('s-store').name).toBe('from store')
+    expect(backend.getItem('tg2.saves'), '本地副本比库新，旧键必须逐字保留').toBe(raw)
+  })
+
+  it('库非空 + 同 id 的本地副本更旧 ⇒ 删掉旧键（安全副本）', async () => {
+    const { createStorage } = await loadStorage()
+    const card = makeCard()
+    const fromStore = makeSave(card, {
+      id: 's-store',
+      name: 'from store',
+      updatedAt: '2026-12-07T01:00:00.000Z',
+    })
+    const localOlder = makeSave(card, {
+      id: 's-store',
+      name: 'older local',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    })
+    const store = fakeSaveStore([{ key: 'k-store', order: 0, raw: fromStore }])
+    const backend = fakeBackend({ 'tg2.saves': JSON.stringify([localOlder]) })
+    const storage = createStorage(backend, store)
+
+    await storage.init()
+
+    expect(backend.getItem('tg2.saves'), '本地副本更旧，删掉是安全的').toBeNull()
+    expect(store.records.has('k-store')).toBe(true)
+  })
+
+  it('库非空 + tg2.saves 的 id 在库里、时间相同 ⇒ 删掉旧键（安全副本）', async () => {
+    const { createStorage } = await loadStorage()
+    const card = makeCard()
+    const updatedAt = '2026-12-07T00:00:00.000Z'
+    const fromStore = makeSave(card, { id: 's-store', name: 'from store', updatedAt })
+    const localCopy = makeSave(card, { id: 's-store', name: 'local copy', updatedAt })
     const store = fakeSaveStore([{ key: 'k-store', order: 0, raw: fromStore }])
     const backend = fakeBackend({ 'tg2.saves': JSON.stringify([localCopy]) })
     const storage = createStorage(backend, store)
@@ -136,7 +185,7 @@ describe('存档迁 IndexedDB：init 与迁移', () => {
     await storage.init()
 
     expect(storage.loadSaveById('s-store').name, '读的是库里的那份').toBe('from store')
-    expect(backend.getItem('tg2.saves'), '本地每条 id 都在库里，旧键是安全副本').toBeNull()
+    expect(backend.getItem('tg2.saves'), '同时间也算安全副本').toBeNull()
     expect(store.records.has('k-store')).toBe(true)
   })
 
