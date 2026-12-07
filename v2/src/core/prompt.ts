@@ -620,12 +620,14 @@ function compareCodeOrder(left: string, right: string): number {
 /**
  * `<可写状态>` 的几行：`node.writable` 的每个引用一行（`- <code>「<name>」：<约束>`）。
  *   · 元素 / `.0` 引用 ⇒ 按 `pathsOf` 展开成真实值路径；
- *   · **数组容器** `2.4` ⇒ 整表替换（可增删项目）；
+ *   · **数组 / 字典容器** `2.4` ⇒ 整表替换（可增删条目），并按条写（`op`）见下面那一段说明；
  *   · **数组字段** `2.4.1` ⇒ 一个按数组层嵌套、每层长度 = 那一层当前项目数的数组，只改这一格；
  *   · 时间路径 ⇒ 只写「只能 `advance_time` 推进，不能 `write_state`」；一条都没有 ⇒ `无可写状态`。
  * 容器与字段引用同时开 ⇒ **两行都在**（整表替换与整列替换是两种不同的写操作，增补 §四）。
  * 全部行按 **code 数字序**排（`2.0` / `2.1` / `2.2` / `2.4` / `2.4.1` / `3`）：与 `writable` 的
  * 点击顺序、派生顺位都无关；行内容一个字不动，只换次序。
+ * 有容器行时补一段 `prompt.writeOps`（四种 `op` + 嵌套容器的 `parent_ids`，`可写状态` 这一段里唯一的
+ * 用法说明）—— 没有容器可写时它只会误导模型去叫不存在的工具。
  * 末尾恒有一句「未列出的状态只读」——这是写权限的权威说明，节点提示词里的说法不作数。
  * `output` 节点整段不出现（见 `buildPrompt`）。
  */
@@ -633,10 +635,14 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
   const refs = [...new Set(node.writable)]
   const entries: { code: string; line: string }[] = []
   const emitted = new Set<string>()
+  /** 有没有容器值路径行（只有它会用到 `op` / `parent_ids`） */
+  let withContainer = false
   for (const ref of refs) {
     const field = isFieldRef(card.state, ref) ? refElementOf(card.state, ref) : undefined
     if (field) {
       const name = field.name
+      // 容器字段（嵌套数组 / 字典）也能按条写：它的行同样要那段 `op` 说明
+      if (field.type === 'array' || field.type === 'dictionary') withContainer = true
       entries.push({
         code: ref,
         line: `${t('prompt.stateLine', { code: ref, name })}${fieldWriteRuleOf(card.state, ref)}`,
@@ -649,6 +655,7 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
       // `pathsOf` 产出的路径一定属于某个元素（`chainIssues` 已把悬空引用拦在保存之前）
       const element = elementOfPath(card.state, path) as Card['state'][number]
       const rule = element.type === 'time' ? t('prompt.writableTime') : writeRuleOf(card.state, element)
+      if (element.type === 'array' || element.type === 'dictionary') withContainer = true
       entries.push({
         code: path,
         line: `${t('prompt.stateLine', { code: path, name: element.name })}${rule}`,
@@ -683,6 +690,7 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
   entries.sort((left, right) => compareCodeOrder(left.code, right.code))
   const lines = entries.map((entry) => entry.line)
   if (lines.length === 0) lines.push(t('prompt.writableEmpty'))
+  else if (withContainer) lines.push(t('prompt.writeOps'))
   lines.push(t('prompt.writableReadOnly'))
   return lines
 }

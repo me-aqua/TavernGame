@@ -12,11 +12,13 @@ import { t } from '../i18n'
 import { toolsForNode } from './schema'
 import { arrayFieldRulesOf, fieldWriteRuleOf } from './prompt'
 import { writeStateArgsOf } from './tool-definitions'
-import { integerRangeOf, elementOfPath, isFieldRef, refPathsOf, unitsOfMode } from './statetree'
+import { integerRangeOf, elementOfPath, isFieldRef, refElementOf, refPathsOf, unitsOfMode } from './statetree'
 import type { Card, ChainNode, ProviderToolCall, TimeMode, TraceAttemptError } from './types'
 
 /**
  * 「正确值形状」的指引：**从目标元素的类型派生**，不是复述模型的原文。
+ *   · 容器**按条写**（`op` 是 add / update / delete，或带了 `parent_ids`）⇒ 三种 op + 嵌套容器的
+ *     `parent_ids`（`prompt.retryGuidanceContainerOp`）—— 指向容器的字段路径也一样，它不是「一列」；
  *   · 文本 / 整数 / 下拉 ⇒ JSON 值形状（整数带该元素的上下限与步幅）；
  *   · 时间 ⇒ 只能走 `advance_time`，列该时间模式允许的单位；
  *   · 路径不存在 ⇒ 列这个节点可写的值路径；
@@ -32,9 +34,17 @@ function guidanceOf(card: Card, node: ChainNode, call: ProviderToolCall): string
     const mode = card.state[0].timeMode as TimeMode
     return t('prompt.retryGuidanceTime', { units: unitsOfMode(mode).join(separator) })
   }
-  const { path } = writeStateArgsOf(call.args)
-  // 字段引用：写的是「每个 item / entry 一格」，值按容器层嵌套（长度各等于那一层的当前条数）
+  const { path, op, parent_ids } = writeStateArgsOf(call.args)
+  /** 这次调用想按条写（`op` 三档之一，或给了 `parent_ids`）—— 指引要给容器口径，不是字段列口径 */
+  const containerOp = op === 'add' || op === 'update' || op === 'delete' || parent_ids !== undefined
+  const containerOpRule = (code: string) =>
+    t('prompt.retryGuidanceContainerOp', { fields: arrayFieldRulesOf(card.state, code) })
+  // 字段引用：指向容器（嵌套数组 / 字典）且这次是按条写 ⇒ 容器口径；其余（纯 set / 标量）仍是字段列口径
   if (typeof path === 'string' && isFieldRef(card.state, path)) {
+    const field = refElementOf(card.state, path)
+    if (containerOp && (field?.type === 'array' || field?.type === 'dictionary')) {
+      return containerOpRule(field.code)
+    }
     return fieldWriteRuleOf(card.state, path)
   }
   const element = typeof path === 'string' ? elementOfPath(card.state, path) : undefined
@@ -44,11 +54,11 @@ function guidanceOf(card: Card, node: ChainNode, call: ProviderToolCall): string
     })
   }
   if (element.type === 'time') return t('prompt.retryGuidanceAdvance')
-  if (element.type === 'array') {
-    return t('prompt.retryGuidanceArray', { fields: arrayFieldRulesOf(card.state, element.code) })
-  }
-  if (element.type === 'dictionary') {
-    return t('prompt.retryGuidanceDictionary', { fields: arrayFieldRulesOf(card.state, element.code) })
+  if (element.type === 'array' || element.type === 'dictionary') {
+    if (containerOp) return containerOpRule(element.code)
+    return element.type === 'array'
+      ? t('prompt.retryGuidanceArray', { fields: arrayFieldRulesOf(card.state, element.code) })
+      : t('prompt.retryGuidanceDictionary', { fields: arrayFieldRulesOf(card.state, element.code) })
   }
   if (element.type === 'integer') {
     const { min, max, stepMin, stepMax } = integerRangeOf(element)

@@ -39,9 +39,7 @@ import {
   isFieldRef,
   isInsideContainer,
   valueFits,
-  isRecord,
   isTimeValue,
-  normalizeItemValue,
   normalizeWriteValue,
   pathsOf,
   WriteValueError,
@@ -57,9 +55,10 @@ import {
 import {
   patchFieldLayer,
   dictionaryTableWrite,
-  dictionaryByIdWrite,
   dictionaryColumnWrite,
-  reorderDictionary,
+  containerWrite,
+  writtenSlotOf,
+  type ContainerWriteProblem,
 } from './state-write'
 import { advanceTimeArgsOf, writeStateArgsOf } from './tool-definitions'
 import type {
@@ -148,18 +147,25 @@ function timePathOf(card: Card): string {
  *
  * 数组三种写法（权限引用决定模型能用哪种）：
  *   · 数组容器 `2.4` + 无 id ⇒ **整表替换**（可增删项目，新 item 的 id 由机器生成）；
- *   · 数组容器 `2.4` + `id` + `value` ⇒ **按 id 写一条**（`value` 是完整 item，只换那一条、不能新增 / 改 id）；
- *   · 数组容器 `2.4` + `id` + `delete: true` ⇒ **按 id 删一条**（走与整表删 item 同一条引用级联检查）；
+ *   · 数组容器 `2.4` + `op: 'add'` ⇒ **追加一条**（`value` 是完整 item，id 由机器按这个数组当前最大 + 1 生成）；
+ *   · 数组容器 `2.4` + `id` + `value`（`op: 'update'`）⇒ **换一条**（只换那一条、不能新增 / 改 id）；
+ *   · 数组容器 `2.4` + `id` + `delete: true`（`op: 'delete'`）⇒ **删一条**（走与整表删 item 同一条引用级联检查）；
  *   · 数组字段 `2.4.1` ⇒ 一个**长度 = 当前项目数**的数组，逐个 item 只改这一格（不增删项目、不动别的字段）。
  *
- * 字典（阶段 5）与数组**共用同一个入口**，三种写法形状逐字相同（`x.0` 是键列、条目身份是隐藏 `id`）：
+ * 字典（阶段 5）与数组**共用同一个入口**，写法形状逐字相同（`x.0` 是键列、条目身份是隐藏 `id`）：
  *   · 字典容器 `3` + 无 id ⇒ 整表替换；键值必须给、模板字段缺了按类型补默认值；落盘按**键升序**；
- *   · 字典容器 `3` + `id` + `value` ⇒ 按 id 写一条（换完按键值重排；其余条目原样）；
- *   · 字典容器 `3` + `id` + `delete: true` ⇒ 按 id 删一条（同一套引用级联）；
+ *   · 字典容器 `3` + `op: 'add'` ⇒ 新增一条（键值必须给、同表内唯一；id 取当前最大 + 1，落盘按键升序）；
+ *   · 字典容器 `3` + `id` + `value` ⇒ 换一条（换完按键值重排；其余条目原样）；
+ *   · 字典容器 `3` + `id` + `delete: true` ⇒ 删一条（同一套引用级联）；
  *   · 字段列 `3.0` / `3.1` ⇒ 按键升序后逐条写这一格（长度 = 条数，不增删条目）。
  *
- * 判序：先权限（`E_CHAIN`）再值（`E_VALIDATION`）。按 id 的地址只覆盖容器（数组 / 字典）的值路径，
- * 而且要求**容器权限**（容器自己的引用，或 object / array / dictionary 祖先容器的引用）—— 只有字段引用时不授权。
+ * **嵌套容器**用 `parent_ids` 寻址：目标容器 `2.4.2.2` 里那一格，`parent_ids` = 它每一层**祖先容器**的
+ * item / entry id（`["id_1"]`），从最外层到最近一层、**外层在前**；顶层容器给 `[]` 或省略。
+ * 层数 / id / 形状对不上 ⇒ `E_VALIDATION` 且 tree 一个字不动。
+ *
+ * 判序：先权限（`E_CHAIN`）再值（`E_VALIDATION`）。按条写只认容器（数组 / 字典）**值路径**，且要求
+ * **容器权限**（容器自己的引用，或 object / array / dictionary 祖先容器的引用）—— 只有字段引用时不授权；
+ * 目标容器自己的 code 或任一**容器**祖先的 code 在 `writable` 里就够（标量祖先不算）。
  */
 export function applyWrite({
   card,
@@ -169,16 +175,22 @@ export function applyWrite({
   value,
   id,
   delete: deleting,
+  op,
+  parent_ids,
 }: {
   card: Card
   node: ChainNode
   tree: Tree
   path: string
   value?: unknown
-  /** 按 id 写 / 删的地址：容器里一条已存在的 item id（形状由这里判，非字符串 ⇒ `E_VALIDATION`） */
+  /** 按条写的地址：目标容器里一条已存在的 item / entry id（非字符串 ⇒ `E_VALIDATION`） */
   id?: unknown
   /** `true` ⇒ 按 id 删一条（与 `value` 互斥） */
   delete?: unknown
+  /** `set`（缺省）/ `add` / `update` / `delete`；认不出 ⇒ `E_VALIDATION` */
+  op?: unknown
+  /** 嵌套容器的祖先 item / entry id，**外层在前**；顶层容器给 `[]` 或省略 */
+  parent_ids?: unknown
 }): Tree {
   const element = elementOfPath(card.state, path)
   const field = isFieldRef(card.state, path) ? refElementOf(card.state, path) : undefined
@@ -258,6 +270,22 @@ export function applyWrite({
       nextStep: t('next.editor'),
       detail: { path, ...problem },
     })
+  /** 按条写的地址 / id 不合：中文报文点名路径与 id（`detail` 至少带 `{ path, id }`） */
+  const rejectItem = (key: string, extra: Record<string, unknown> = {}): AppError =>
+    new AppError('E_VALIDATION', {
+      message: t(key, { path, id: String(id), ...extra }),
+      nextStep: t('next.editor'),
+      detail: { path, id, ...extra },
+    })
+  /** 按条写「写不成」的那一条：地址 / id 走 `rejectItem`，值层的具体报文原样用，其余归通用 / 归一化那句 */
+  const writeProblem = (problem: ContainerWriteProblem): AppError =>
+    problem.kind === 'item'
+      ? rejectItem(problem.key, problem.extra)
+      : problem.kind === 'message'
+        ? rejectWithMessage(problem.message)
+        : problem.kind === 'normalize'
+          ? rejectNormalize(problem.problem)
+          : reject()
   /** 把提示词的中文名 / 自身 换成 code；归一化失败 ⇒ 点名字段的 E_VALIDATION */
   const normalize = (incoming: unknown): unknown | undefined => {
     try {
@@ -283,66 +311,23 @@ export function applyWrite({
     }
     return nextTree
   }
-  // 按 id 写 / 删：地址 = 容器（数组 / 字典）的值路径 + 一条已存在的 id（R3 / D9）。
-  // 权限已在上面按容器口径判过（容器自己的引用，或 object / array / dictionary 祖先容器的引用）；这里只判地址与值。
-  if (id !== undefined || deleting !== undefined) {
-    /** 按 id 的地址 / 值不合：中文报文点名路径与 id，detail 至少带 `{ path, id }` */
-    const rejectItem = (key: string, extra: Record<string, unknown> = {}): AppError =>
-      new AppError('E_VALIDATION', {
-        message: t(key, { path, id: String(id), ...extra }),
-        nextStep: t('next.editor'),
-        detail: { path, id, ...extra },
-      })
-    if (
-      (element?.type !== 'array' && element?.type !== 'dictionary') ||
-      isInsideContainer(card.state, path)
-    ) {
-      throw rejectItem('error.writeByIdContainer')
-    }
-    if (typeof id !== 'string') throw rejectItem('error.writeByIdIdMissing')
-    // 容器值一定是 item / entry 列表（卡 / 存档已在入场校验过；这里只判地址）
-    const items: ItemObject[] = Array.isArray(tree[path]) ? (tree[path] as ItemObject[]) : []
-    const at = items.findIndex((item) => isRecord(item) && item.id === id)
-    if (at < 0) throw rejectItem('error.writeByIdUnknown')
-    // `delete` 与 `value` 同时给 ⇒ 歧义不猜；两者都不给 ⇒ 不知道要做什么
-    const wantsDelete = deleting === true
-    if (wantsDelete && value !== undefined) throw rejectItem('error.writeByIdAmbiguous')
-    if (!wantsDelete && value === undefined) throw rejectItem('error.writeByIdPayload')
-    const dictionary = element?.type === 'dictionary'
-    if (wantsDelete) {
-      const nextItems = items.filter((_, index) => index !== at)
-      return commit({ ...tree, [path]: nextItems })
-    }
-    let normalized: ItemObject | undefined
-    try {
-      normalized = normalizeItemValue(card.state, path, value)
-    } catch (cause) {
-      if (cause instanceof WriteValueError) throw rejectNormalize(cause.problem)
-      throw cause
-    }
-    if (normalized === undefined) throw reject()
-    if (normalized.id !== undefined && normalized.id !== id) {
-      throw rejectItem('error.writeByIdIdMismatch', { valueId: normalized.id })
-    }
-    let fixed: ItemObject
-    if (dictionary) {
-      const written = dictionaryByIdWrite(card.state, element, normalized, id, items, at)
-      if ('message' in written) throw rejectWithMessage(written.message)
-      if (!('entry' in written)) throw reject()
-      fixed = written.entry
-    } else {
-      // 与整表写同一套：id 由地址给（键序也照整表写的条目 —— id 在前）、嵌套数组的 id 接着这一条旧值生成
-      const item: ItemObject = { id, ...normalized }
-      const [next] = assignIdsDeep(card.state, element, [item], [items[at]]) as ItemObject[]
-      if (!arrayValueFits(card.state, path, [next])) throw reject()
-      fixed = next
-    }
-    const nextItems = items.map((entry, index) => (index === at ? fixed : entry))
-    // 字典按键值升序落盘（数组保持 item 顺序：顺序是作者 / 模型的语义）
-    return commit({
-      ...tree,
-      [path]: dictionary ? reorderDictionary(card.state, element, nextItems) : nextItems,
+  // 按条写（`op`: add / update / delete；`id` + `value` / `id` + `delete:true` 折成后两个，等价）：
+  // 地址 = 容器（数组 / 字典）的值路径 + 一条已存在的 id，嵌套容器再给 `parent_ids`。
+  // 权限已在上面按容器口径判过；值树那半（逐层重建 item）住在 `state-write`。
+  // 返回 `undefined` ⇒ 这次是 `set`（整表 / 字段列），落到下面那两条路。
+  if (op !== undefined || id !== undefined || deleting !== undefined) {
+    const written = containerWrite({
+      state: card.state,
+      tree,
+      path,
+      op,
+      parentIds: parent_ids,
+      value,
+      id,
+      deleting,
     })
+    if (written !== undefined && 'problem' in written) throw writeProblem(written.problem)
+    if (written !== undefined) return commit(written.tree)
   }
   // 字段列（`2.4.1` / `3.0` / `3.1` 这类引用，没有值路径）：整列替换。
   // 值**按容器层嵌套**：最外层长度 = 容器当前条数；路上每穿过一个 array 字段就多一层数组，
@@ -507,7 +492,7 @@ function runTool({
     }
   }
   // 实参名与 provider 声明的 schema 同一份（`tool-definitions.ts`）
-  const { path, value, id, delete: deleting } = writeStateArgsOf(args)
+  const { path, value, id, delete: deleting, op, parent_ids } = writeStateArgsOf(args)
   if (typeof path !== 'string') {
     throw new AppError('E_VALIDATION', {
       message: t('error.field', { field: 'path' }),
@@ -515,14 +500,15 @@ function runTool({
       detail: { nodeId: node.id, args },
     })
   }
-  const next = applyWrite({ card, node, tree, path, value, id, delete: deleting })
-  // 字段引用（`2.4.1`）不是值路径：前 / 后取它所属的**整个容器列表**；直接路径取 tree[path]
-  const container = isFieldRef(card.state, path) ? arrayRootOf(card.state, path) : undefined
-  const before = container === undefined ? tree[path] : tree[container]
-  const after = container === undefined ? next[path] : next[container]
-  // 事件记的是**真正落进 tree 的值**（数字字符串已被收成数字；数组整表 / 按 id 写删就是新列表；
+  const next = applyWrite({ card, node, tree, path, value, id, delete: deleting, op, parent_ids })
+  /** 被寻址那一格：按条写取目标容器自己的列表（嵌套按 `parent_ids` 下钻），字段引用取所属容器列表 */
+  const slotOf = (target: Tree) =>
+    writtenSlotOf({ state: card.state, tree: target, path, op, parentIds: parent_ids, id, deleting })
+  const before = slotOf(tree)
+  const after = slotOf(next)
+  // 事件记的是**真正落进 tree 的值**（数字字符串已被收成数字；按条写 / 整表写就是新列表；
   // 数组字段写的是那一列的值，tree 里没有一条独立路径可以取）
-  const written = isFieldRef(card.state, path) ? value : next[path]
+  const written = after.containerOp ? after.value : isFieldRef(card.state, path) ? value : next[path]
   return {
     tree: next,
     events: [
@@ -530,8 +516,8 @@ function runTool({
       { type: 'write', text: path, detail: { path, value: written }, at },
     ],
     result: typeof written === 'object' ? JSON.stringify(written) : String(written),
-    before,
-    after,
+    before: before.value,
+    after: after.value,
   }
 }
 
