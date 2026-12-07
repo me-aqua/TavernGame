@@ -47,6 +47,8 @@ export interface PanelFlatRecord {
   key?: string
   keyName?: string
   own?: string
+  /** 结构体自己的名字（只有结构体记录带：字典的键名是 `keyName`，数组没有自己的值） */
+  ownName?: string
   fields: PanelFlatField[]
 }
 

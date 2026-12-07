@@ -67,6 +67,8 @@ function recordWidthsOf(records: PanelFlatRecord[], showNames: boolean): number[
   return records.map((record) => {
     const parts = [record.key, record.own].filter((part): part is string => part !== undefined)
     let width = parts.reduce((sum, part) => sum + textWidth(part) + FIELD_GAP, 0)
+    // 结构体自己的名字与字段名同一档（渲染层同样按 showNames 决定显不显示）
+    if (showNames && record.ownName !== undefined) width += textWidth(record.ownName) + 2
     for (const field of record.fields) {
       width += textWidth(field.value) + FIELD_GAP
       if (showNames) width += textWidth(field.name) + 2

@@ -72,9 +72,14 @@ function flatOf(model) {
   return model.nodes[0]
 }
 
-/** 一条记录的可读形状（顺序 / 字段都在里面） */
+/** 一条记录的可读形状（顺序 / 父元素名 / 字段都在里面；别把新加的可选字段漏在判据外） */
 const shapeOf = (records) =>
-  records.map((record) => ({ key: record.key, own: record.own, fields: record.fields }))
+  records.map((record) => ({
+    key: record.key,
+    own: record.own,
+    ownName: record.ownName,
+    fields: record.fields,
+  }))
 
 describe('扁平容器换行：宽度在「最宽一条」与「整行」之间仍是 columns（2026-12-07）', () => {
   it('夹具前提：7 条记录、整行 334、最宽一条 79；不传宽度 ⇒ columns', async () => {

@@ -227,6 +227,7 @@ describe('筛选只动自己的根（总契约 §8.1 / §11.5-3）', () => {
     expect(flatStructure.kind, '孩子全是标量 ⇒ 扁平形态（一条记录一列）').toBe('columns')
     expect(flatStructure.records, '结构体 = 只有一条记录的容器').toHaveLength(1)
     expect(flatStructure.records[0].own, '自身值在 5.0').toBe('北门')
+    expect(flatStructure.records[0].ownName, '父元素名也从元素来（5 据点）').toBe('据点')
     expect(
       flatStructure.records[0].fields.map((field) => field.value),
       '两个孩子都在',

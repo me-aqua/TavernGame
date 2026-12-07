@@ -23,7 +23,7 @@
  *   | { kind: 'record'; code: string; name: string; key?: string; keyName?: string; own?: string;
  *       children: PanelNode[] }                                                 // 嵌套容器：每条记录一块
  *   | { kind: 'columns' | 'stacked'; code: string; name: string; minWidth: number; recordWidth: number;
- *       records: { key?: string; keyName?: string; own?: string;
+ *       records: { key?: string; keyName?: string; own?: string; ownName?: string;
  *                  fields: { code: string; name: string; value: string }[] }[] } // 扁平容器：宽=列 / 窄=块
  *   | { kind: 'group'; keyName: string; keyValue: string; children: PanelNode[] } // 祖先键链分组
  *   | { kind: 'empty'; code: string; name: string }                            // 空数组 / 空字典

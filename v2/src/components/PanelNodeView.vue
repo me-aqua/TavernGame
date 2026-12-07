@@ -104,7 +104,10 @@ function caretOf(node: PanelGroupNode | PanelRecordNode): 'before' | 'after' | u
         <span v-if="showNames" class="key-name">{{ record.keyName }}</span>
         <span class="key-value">{{ record.key }}</span>
       </span>
-      <span v-else-if="record.own !== undefined" class="own">{{ record.own }}</span>
+      <span v-else-if="record.own !== undefined" class="own">
+        <span v-if="showNames" class="field-name">{{ record.ownName }}</span>
+        <span class="field-value">{{ record.own }}</span>
+      </span>
       <span v-for="field in record.fields" :key="field.code" class="field" data-panel-field>
         <span v-if="showNames" class="field-name">{{ field.name }}</span>
         <span class="field-value">{{ field.value }}</span>
@@ -246,6 +249,14 @@ function caretOf(node: PanelGroupNode | PanelRecordNode): 'before' | 'after' | u
   align-items: baseline;
   min-width: 0;
   flex: 0 0 auto;
+}
+
+/* 结构体自己的那一格（名字 + 自己的值）与字典的键同一排法：名字 4px、值可收缩折行 */
+.flat-record .own {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+  min-width: 0;
 }
 
 .flat-record.stacked .field {

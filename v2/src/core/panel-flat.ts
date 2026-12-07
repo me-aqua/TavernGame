@@ -6,6 +6,8 @@
  *     窄到**一条记录都放不下**才竖排成一块块（`width < recordWidth`）；
  *     两种形态的记录内容逐字相同；
  *   · 字典的键元素不算内容字段（键值是记录头）；记录顺序由调用方给（字典走 `sortedEntriesOf`）；
+ *   · 结构体自己的值（`own`）与自己的名字（`ownName`）同排：名字在这里抄进记录，
+ *     渲染层才有东西给那一格做前缀（字典有 `keyName`、数组两者都没有）；
  *   · 选中容器里的**叶子**时仍渲染同一个扁平容器：调用方把「这个容器只显示哪些内容孩子」
  *     放进 `RenderOptions.flatFields`，这里按它过滤字段；记录照旧一条一列。
  *   · 有记录的容器落扁平节点，真空的容器落 `empty`；被筛选清空的容器由调用方剪掉整支。
@@ -63,7 +65,7 @@ export function flatNodeOf(
     const own = isListItemType(element.type) ? undefined : ownTextOf(card, element, record, tree)
     return {
       ...(key === undefined ? {} : { key, keyName: element.name }),
-      ...(own === undefined ? {} : { own }),
+      ...(own === undefined ? {} : { own, ownName: element.name }),
       fields: flatFieldsOf(card, kids, record, tree, allowed),
     }
   })

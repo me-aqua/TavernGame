@@ -219,6 +219,27 @@ export function panelCard(over = {}) {
   }
 }
 
+/**
+ * 天气结构体卡：阶段 7 那张状态表 + 一根扁平结构体 `5 天气`（自身值 `晴朗`，孩子 `5.1 气温` = 18）。
+ *
+ * 直接孩子全是标量 ⇒ 渲染成一条记录的扁平容器；面板「天气」选它、`showNames:true`。
+ * 这一份只给「扁平结构体的父元素名」那一组判据用（单测与 e2e 共用）。
+ */
+export function weatherCard(over = {}) {
+  return panelCard({
+    state: [
+      ...panelState(),
+      element('5', '天气', 'text', { initial: { '5.0': '晴朗', 5.1: 18 } }),
+      element('5.1', '气温', 'integer', { min: -50, max: 60 }),
+    ],
+    panels: {
+      left: [panel('panel-1', { name: '天气', showNames: true, items: ['5'] })],
+      right: [],
+    },
+    ...over,
+  })
+}
+
 /** 不显示任何面板的卡：`panels` 整格缺失（旧卡 / 手写卡） */
 export function panellessCard(over = {}) {
   const card = panelCard(over)
