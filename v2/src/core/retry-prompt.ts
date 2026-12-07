@@ -34,9 +34,18 @@ function guidanceOf(card: Card, node: ChainNode, call: ProviderToolCall): string
     const mode = card.state[0].timeMode as TimeMode
     return t('prompt.retryGuidanceTime', { units: unitsOfMode(mode).join(separator) })
   }
-  const { path, op, parent_ids } = writeStateArgsOf(call.args)
-  /** 这次调用想按条写（`op` 三档之一，或给了 `parent_ids`）—— 指引要给容器口径，不是字段列口径 */
-  const containerOp = op === 'add' || op === 'update' || op === 'delete' || parent_ids !== undefined
+  const { path, op, parent_ids, id, delete: deleting } = writeStateArgsOf(call.args)
+  /**
+   * 这次调用想按条写：`op` 三档之一、给了 `parent_ids`，或者旧的 `id` + `value` / `id` + `delete:true`
+   * （它们折成 update / delete）—— 指引要给容器口径，不是字段列口径。
+   */
+  const containerOp =
+    op === 'add' ||
+    op === 'update' ||
+    op === 'delete' ||
+    parent_ids !== undefined ||
+    id !== undefined ||
+    deleting !== undefined
   const containerOpRule = (code: string) =>
     t('prompt.retryGuidanceContainerOp', { fields: arrayFieldRulesOf(card.state, code) })
   // 字段引用：指向容器（嵌套数组 / 字典）且这次是按条写 ⇒ 容器口径；其余（纯 set / 标量）仍是字段列口径

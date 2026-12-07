@@ -49,7 +49,7 @@ export function itemIdsOf(items: unknown): string[] {
   return items.flatMap((item) => (isRecord(item) && isItemId(item.id) ? [item.id] : []))
 }
 
-/** 下一个 id：本数组当前最大编号 + 1（删除后不回收；每个数组各自从 `id_1` 起） */
+/** 下一个 id：这份列表当前**最大编号 + 1**（每个数组各自从 `id_1` 起；删掉末尾那条之后编号会被复用） */
 export function nextItemIdOf(items: unknown): string {
   const numbers = itemIdsOf(items).map((id) => Number(id.slice(3)))
   const max = numbers.length === 0 ? 0 : Math.max(...numbers)

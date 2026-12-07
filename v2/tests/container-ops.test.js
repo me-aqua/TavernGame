@@ -212,6 +212,50 @@ describe('数组 · op 与载荷的形状（定形 §工具形状 的「不许�
   })
 })
 
+describe('op 与别的格矛盾 ⇒ E_VALIDATION（每种 op 只收自己那几格）', () => {
+  /** 一次合法的整表（`set` 的 value）：拿它当载荷，看矛盾格会不会被静默忽略 */
+  const wholeTable = () => [holdItems()[0], holdItems()[2]]
+  /** 一次合法的单条（`add` / `update` 的 value） */
+  const oneItem = () => item('长弓', 7)
+
+  it('op:"set" 带 id ⇒ E_VALIDATION（不许静默改成按 id 写 / 或把 id 当空气整表替换）', async () => {
+    await writeErrorWith(holdCard(), ['2.4'], {
+      path: '2.4',
+      op: 'set',
+      id: 'id_2',
+      value: wholeTable(),
+    })
+  })
+
+  it('op:"set" 带 delete:true ⇒ E_VALIDATION', async () => {
+    await writeErrorWith(holdCard(), ['2.4'], {
+      path: '2.4',
+      op: 'set',
+      id: 'id_2',
+      delete: true,
+      value: wholeTable(),
+    })
+  })
+
+  it('op:"set" 带非空 parent_ids ⇒ E_VALIDATION（顶层容器没有祖先，静默忽略就是错地址）', async () => {
+    await writeErrorWith(holdCard(), ['2.4'], {
+      path: '2.4',
+      op: 'set',
+      parent_ids: ['id_1'],
+      value: wholeTable(),
+    })
+  })
+
+  it('op:"add" 带 delete:true ⇒ E_VALIDATION（add 只有「加一条」这一种意思）', async () => {
+    await writeErrorWith(holdCard(), ['2.4'], {
+      path: '2.4',
+      op: 'add',
+      delete: true,
+      value: oneItem(),
+    })
+  })
+})
+
 describe('字典 · add / update / delete（fieldDictCard：键 2.0 / 模板 2.1、2.2）', () => {
   /** 夹具前提：存序是 甲(id_1) / 乙(id_2)，按键升序是 乙 / 甲（乙 U+4E59 < 甲 U+7532） */
   const entry = (id, key, text, note) => ({ id, '2.0': key, 2.1: text, 2.2: note })

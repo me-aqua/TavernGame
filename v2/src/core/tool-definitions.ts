@@ -115,7 +115,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   },
   write_state: {
     description:
-      'Write one value into the state tree of the current scene. With "op" / "parent_ids" it also adds, updates or deletes a single item of a nested array or dictionary.',
+      'Write one value into the state tree of the current scene. With "op" / "parent_ids" it also adds, updates or deletes a single item of an array or dictionary (top-level or nested).',
     inputSchema: {
       type: 'object',
       properties: WRITE_STATE_SHAPE,

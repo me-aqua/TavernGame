@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nestedCard } from './support/array-fixtures.js'
 import { MOCK_PRESET, nodeModelsFor } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
@@ -149,5 +150,38 @@ describe('引擎 trace：工具调用的前 / 后快照', () => {
     expect(call.after.map((item) => item['4.4.2'])).toEqual(call.before.map((item) => item['4.4.2']))
     expect(call.before, '前快照不是 result 的副本').not.toEqual(call.result)
     expect(result.save.tree['4.4'], '存档里的列表就是后快照').toEqual(call.after)
+  })
+
+  /**
+   * 🔴 按条写的地址**不是值路径**：`2.4.2.2` 住在 `2.4` 的 item 里，`tree['2.4.2.2']` 根本不存在。
+   * 前后快照与 `write` 事件都必须取**目标容器自己的列表**（引擎重试 / 调试面板读的就是这三格）。
+   */
+  it('write_state（嵌套容器 op:add）：前 / 后 = 目标嵌套列表，write 事件的值 = 后', async () => {
+    const card = nestedCard()
+    const args = {
+      path: '2.4.2.2',
+      parent_ids: ['id_1'],
+      op: 'add',
+      value: { '2.4.2.2.1': '灼热', '2.4.2.2.2': 5 },
+    }
+    model.queue.push(reply([]), reply([{ name: 'write_state', args }]))
+
+    const result = await turn(card)
+    const node = traceOf(result, 'check')
+    const call = node.toolCalls[0]
+    const before = [{ id: 'id_1', '2.4.2.2.1': '锋锐', '2.4.2.2.2': 2 }]
+    const after = [...before, { id: 'id_2', '2.4.2.2.1': '灼热', '2.4.2.2.2': 5 }]
+
+    expect(call.name).toBe('write_state')
+    expect(call.before, '前快照 = 目标嵌套列表（不是不存在的 tree["2.4.2.2"]）').toEqual(before)
+    expect(call.after, '后快照 = 目标嵌套列表（多了一条）').toEqual(after)
+    expect(call.result, 'result 是后快照的 JSON').toBe(JSON.stringify(after))
+
+    const written = result.events.filter((event) => event.type === 'write')
+    expect(written, '一次 write_state 落一条 write 事件').toHaveLength(1)
+    expect(written[0].detail.value, 'write 事件记的是后快照，不是 undefined / 单条 item').toEqual(after)
+
+    expect(result.save.tree['2.4.2.2'], '容器路径不是 tree 的键').toBeUndefined()
+    expect(result.save.tree['2.4'][0]['2.4.2']['2.4.2.2'], '存档里就是后快照').toEqual(after)
   })
 })

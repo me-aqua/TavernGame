@@ -607,6 +607,18 @@ export function fieldWriteRuleOf(state: Card['state'], ref: string): string {
   return t('prompt.writableArrayFieldNested', { levels, rule })
 }
 
+/**
+ * 一条**容器字段**引用（`2.4.2.2` / `2.4.1.1` 这类嵌套数组、字典）的写约束：`set` 是整列替换
+ * （长度 = 那一层的当前条数），**也能按条改这个容器**（`op` 的 add / update / delete，嵌套容器再给
+ * `parent_ids`）—— 只说字段列会骗模型不去用按条写。
+ */
+export function containerFieldRuleOf(state: Card['state'], ref: string): string {
+  const rule = fieldRuleOf(state, refElementOf(state, ref) as Card['state'][number])
+  const levels = fieldArrayLevels(state, ref)
+  if (levels === 1) return t('prompt.writableContainerField', { rule })
+  return t('prompt.writableContainerFieldNested', { levels, rule })
+}
+
 /** code 的数字段比较：`2` < `2.1` < `2.1.1` < `2.2` < `3`（与 `reorder.ts` 同一把尺，各自留一份） */
 function compareCodeOrder(left: string, right: string): number {
   const a = left.split('.').map(Number)
@@ -622,6 +634,7 @@ function compareCodeOrder(left: string, right: string): number {
  *   · 元素 / `.0` 引用 ⇒ 按 `pathsOf` 展开成真实值路径；
  *   · **数组 / 字典容器** `2.4` ⇒ 整表替换（可增删条目），并按条写（`op`）见下面那一段说明；
  *   · **数组字段** `2.4.1` ⇒ 一个按数组层嵌套、每层长度 = 那一层当前项目数的数组，只改这一格；
+ *     **容器字段**（`2.4.2.2` 这类嵌套数组 / 字典）另说「set 是整列替换，也能按条改这个容器」；
  *   · 时间路径 ⇒ 只写「只能 `advance_time` 推进，不能 `write_state`」；一条都没有 ⇒ `无可写状态`。
  * 容器与字段引用同时开 ⇒ **两行都在**（整表替换与整列替换是两种不同的写操作，增补 §四）。
  * 全部行按 **code 数字序**排（`2.0` / `2.1` / `2.2` / `2.4` / `2.4.1` / `3`）：与 `writable` 的
@@ -641,11 +654,14 @@ function writableLinesOf(card: Card, node: ChainNode): string[] {
     const field = isFieldRef(card.state, ref) ? refElementOf(card.state, ref) : undefined
     if (field) {
       const name = field.name
-      // 容器字段（嵌套数组 / 字典）也能按条写：它的行同样要那段 `op` 说明
-      if (field.type === 'array' || field.type === 'dictionary') withContainer = true
+      // 容器字段（嵌套数组 / 字典）既能整列替换、也能按条写：它的行同样要那段 `op` 说明
+      const container = field.type === 'array' || field.type === 'dictionary'
+      if (container) withContainer = true
       entries.push({
         code: ref,
-        line: `${t('prompt.stateLine', { code: ref, name })}${fieldWriteRuleOf(card.state, ref)}`,
+        line: `${t('prompt.stateLine', { code: ref, name })}${
+          container ? containerFieldRuleOf(card.state, ref) : fieldWriteRuleOf(card.state, ref)
+        }`,
       })
       continue
     }

@@ -59,6 +59,14 @@ function windowAround(text, needle, radius = 300) {
   return text.slice(Math.max(0, at - radius), at + radius)
 }
 
+/** 可写状态块里以 `- <code>「<name>」` 开头的那一行（行级断言用） */
+function lineOf(block, code, name) {
+  const prefix = `- ${code}「${name}」`
+  const line = block.split('\n').find((row) => row.trimStart().startsWith(prefix))
+  expect(line, `可写状态块里没有「${prefix}」这一行`).toBeTruthy()
+  return line
+}
+
 /** 四种 op 的说明 + parent_ids + set 是整表：逐字出现（token 只可能来自这段说明） */
 function expectWriteOps(block, label) {
   for (const token of ['op', 'set', 'add', 'update', 'delete', 'parent_ids', '整表']) {
@@ -102,6 +110,24 @@ describe('提示词 · 可写状态块说明四种 op 与 parent_ids', () => {
     expectWriteOps(block, 'writable 2（字典）')
     expectNoWholeTableOnlyWording(block, 'writable 2（字典）')
     expect(block, '字典行仍要说明落盘按键值升序').toContain('按键值升序')
+  })
+
+  it('容器行**本身**（2.4「背包」）就写 add / update / delete，不是只靠下面那段全局说明', async () => {
+    const block = writableBlock(await promptOf(nestedCard(), ['2.4']))
+    const line = lineOf(block, '2.4', '背包')
+    for (const token of ['add', 'update', 'delete']) {
+      expect(line, `2.4「背包」这一行本身没有说明「${token}」`).toContain(token)
+    }
+  })
+
+  it('嵌套容器字段行（2.4.2.2「附魔」）不再说「不能增删项目」，并点到 add', async () => {
+    const block = writableBlock(await promptOf(nestedCard(), ['2.4.2.2']))
+    const line = lineOf(block, '2.4.2.2', '附魔')
+    expect(
+      line,
+      '2.4.2.2 是能按条写的嵌套容器，行里不许再说「不能增删项目」（它只对纯字段列成立）',
+    ).not.toContain('不能增删项目')
+    expect(line, '2.4.2.2 行本身要点到 add（否则模型只看得到字段列口径）').toContain('add')
   })
 })
 
@@ -236,5 +262,36 @@ describe('重试失败块 · 容器按条写的指引（引擎重试时追加的
     const guidance = guidanceOf(await blockOf(nestedCard(), ['2.4.2.2.1'], call, error))
     expect(guidance, '标量字段列的重试指引仍要说清它是「一列」').toContain('只改这一格')
     expect(guidance, '标量字段列没有容器地址，不许提 parent_ids').not.toContain('parent_ids')
+  })
+
+  /**
+   * 旧写法（`op` 缺省、`id` + `value` / `id` + `delete:true`）落在**嵌套容器**上：
+   * 这种调用缺的正是 `parent_ids`（地址那一层），指引必须把它点出来 —— 不能退回「字段列」那张纸。
+   */
+  const LEGACY_ADDRESS_ERROR = {
+    tool: 'write_state',
+    path: '2.4.2.2',
+    code: 'E_VALIDATION',
+    message: '写进 2.4.2.2：parent_ids 指不到那一层容器（每层祖先容器的 id，外层在前）',
+  }
+  const legacyCalls = [
+    [
+      '旧 id + value',
+      {
+        name: 'write_state',
+        args: { path: '2.4.2.2', id: 'id_1', value: { '2.4.2.2.1': '霜咬', '2.4.2.2.2': 3 } },
+      },
+    ],
+    ['旧 id + delete:true', { name: 'write_state', args: { path: '2.4.2.2', id: 'id_1', delete: true } }],
+  ]
+
+  it('旧写法（无 op、按 id）落在嵌套容器上：指引给 parent_ids / id 的容器口径，不是字段列', async () => {
+    for (const [note, call] of legacyCalls) {
+      const guidance = guidanceOf(await blockOf(nestedCard(), ['2.4.2.2'], call, LEGACY_ADDRESS_ERROR))
+      expect(guidance, `${note}：指引要点名 parent_ids（缺的就是它）`).toContain('parent_ids')
+      expect(guidance, `${note}：指引要点名 id（按条写的身份）`).toContain('id')
+      expect(guidance, `${note}：指引不许再说「不能增删项目」`).not.toContain('不能增删项目')
+      expect(guidance, `${note}：指引不许再说「只改这一格」`).not.toContain('只改这一格')
+    }
   })
 })
