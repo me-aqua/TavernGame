@@ -106,20 +106,78 @@ describe('存档迁 IndexedDB：init 与迁移', () => {
     expect(backend.writes).not.toContain('tg2.saves')
   })
 
-  it('库非空 ⇒ 用库里的存档，过期的 tg2.saves 直接删掉', async () => {
+  it('库非空 + tg2.saves 有库里没有的 id ⇒ 保留旧键（可能来自旧标签页）', async () => {
     const { createStorage } = await loadStorage()
     const card = makeCard()
     const fromStore = makeSave(card, { id: 's-store', name: 'from store' })
-    const stale = makeSave(card, { id: 's-stale', name: 'stale local' })
+    const localOnly = makeSave(card, { id: 's-stale', name: 'local only' })
+    const raw = JSON.stringify([localOnly])
     const store = fakeSaveStore([{ key: 'k-store', order: 0, raw: fromStore }])
-    const backend = fakeBackend({ 'tg2.saves': JSON.stringify([stale]) })
+    const backend = fakeBackend({ 'tg2.saves': raw })
     const storage = createStorage(backend, store)
 
     await storage.init()
 
     expect(storage.loadSaveEntries().map((entry) => entry.save.id)).toEqual(['s-store'])
-    expect(backend.getItem('tg2.saves'), '库非空时旧键是过期的，必须删').toBeNull()
     expect(store.records.has('k-store')).toBe(true)
+    // 旧标签页可能刚写回一条库里有、但 IDB 还没有的存档：删旧键就是删用户数据。
+    expect(backend.getItem('tg2.saves'), '本地还有库外的 id，旧键必须逐字保留').toBe(raw)
+  })
+
+  it('库非空 + tg2.saves 的 id 在库里 ⇒ 删掉旧键（安全副本）', async () => {
+    const { createStorage } = await loadStorage()
+    const card = makeCard()
+    const fromStore = makeSave(card, { id: 's-store', name: 'from store' })
+    const localCopy = makeSave(card, { id: 's-store', name: 'local copy' })
+    const store = fakeSaveStore([{ key: 'k-store', order: 0, raw: fromStore }])
+    const backend = fakeBackend({ 'tg2.saves': JSON.stringify([localCopy]) })
+    const storage = createStorage(backend, store)
+
+    await storage.init()
+
+    expect(storage.loadSaveById('s-store').name, '读的是库里的那份').toBe('from store')
+    expect(backend.getItem('tg2.saves'), '本地每条 id 都在库里，旧键是安全副本').toBeNull()
+    expect(store.records.has('k-store')).toBe(true)
+  })
+
+  it('库空 + tg2.saves 是坏 JSON ⇒ init 拒绝、旧键字节不变、store 不写', async () => {
+    const { createStorage } = await loadStorage()
+    const raw = '{not json'
+    const backend = fakeBackend({ 'tg2.saves': raw })
+    const store = fakeSaveStore()
+    const storage = createStorage(backend, store)
+
+    let caught = null
+    try {
+      await storage.init()
+    } catch (error) {
+      caught = error
+    }
+
+    expect(caught, '坏 JSON 必须让 init 拒绝').toBeTruthy()
+    expect(caught.message, '错误正文必须是中文').toMatch(CJK)
+    expect(backend.getItem('tg2.saves'), '坏数据一个字节都不许动').toBe(raw)
+    expect(store.calls, '解析失败前不许写库').toHaveLength(0)
+  })
+
+  it('库空 + tg2.saves 不是数组（JSON 合法）⇒ init 拒绝、旧键字节不变、store 不写', async () => {
+    const { createStorage } = await loadStorage()
+    const raw = JSON.stringify({ nope: true })
+    const backend = fakeBackend({ 'tg2.saves': raw })
+    const store = fakeSaveStore()
+    const storage = createStorage(backend, store)
+
+    let caught = null
+    try {
+      await storage.init()
+    } catch (error) {
+      caught = error
+    }
+
+    expect(caught, '非数组必须让 init 拒绝').toBeTruthy()
+    expect(caught.message, '错误正文必须是中文').toMatch(CJK)
+    expect(backend.getItem('tg2.saves'), '坏数据一个字节都不许动').toBe(raw)
+    expect(store.calls, '解析失败前不许写库').toHaveLength(0)
   })
 
   it('库和 tg2.saves 都空 ⇒ init 正常，读空，旧键不出现', async () => {

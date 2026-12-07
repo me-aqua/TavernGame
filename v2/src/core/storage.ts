@@ -280,10 +280,36 @@ export function createStorage(backend: StorageBackend = browserBackend(), saveSt
   }
 
   /**
+   * 旧键是不是一份**安全的过期副本**：它是数组、每条都有字符串 id、而且每个 id 库里都有。
+   *
+   * 判不了（坏 JSON / 非数组 / 缺 id / 库外 id）一律不当副本 —— 另一个标签页可能刚往旧键
+   * 写回一条库里的存档，删掉旧键就是删用户数据。
+   */
+  function isSafeStaleCopy(raw: string, stored: SaveRecord[]): boolean {
+    let local: unknown
+    try {
+      local = JSON.parse(raw)
+    } catch {
+      return false
+    }
+    if (!Array.isArray(local)) return false
+    const ids = new Set<string>()
+    for (const record of stored) {
+      const id = idOf(record.raw)
+      if (typeof id === 'string') ids.add(id)
+    }
+    return local.every((item) => {
+      const id = idOf(item)
+      return typeof id === 'string' && ids.has(id)
+    })
+  }
+
+  /**
    * 打开存档库：库里有记录 ⇒ 直接用（顺序按 `order`）；库空且 `tg2.saves` 有数组 ⇒ 逐条导入。
    *
    * 迁移只在**写成功之后**才删 `tg2.saves`：写失败 / 坏 JSON 都留着旧键并把错抛出去，
-   * 一份数据都不会丢。库非空时旧键已经过期（存档以库为准），直接删掉把空间还回去。
+   * 一份数据都不会丢。库非空时旧键只有**证明是安全过期副本**才删（见 `isSafeStaleCopy`），
+   * 判不了就逐字留着 —— 少一次清理，不少一份数据。
    */
   async function openSaveStore(store: SaveStore): Promise<CachedSave[]> {
     let loaded: SaveRecord[]
@@ -293,13 +319,13 @@ export function createStorage(backend: StorageBackend = browserBackend(), saveSt
       throw saveStoreError(cause, 'read')
     }
     const sorted = [...loaded].sort((left, right) => left.order - right.order)
-    const stale = read(STORAGE_KEYS.saves) !== null
+    const local = read(STORAGE_KEYS.saves)
     if (sorted.length > 0) {
-      if (stale) backend.removeItem(STORAGE_KEYS.saves)
+      if (local !== null && isSafeStaleCopy(local, sorted)) backend.removeItem(STORAGE_KEYS.saves)
       // 库里的值本来就是纯 JSON（IndexedDB 结构克隆出来的），引用与值同一份
       return sorted.map((record) => ({ ...record, plain: record.raw }))
     }
-    if (!stale) return []
+    if (local === null) return []
     const imported = parseArray(STORAGE_KEYS.saves)
     if (imported.length === 0) {
       backend.removeItem(STORAGE_KEYS.saves)

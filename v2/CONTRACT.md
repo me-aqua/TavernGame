@@ -6,7 +6,7 @@
 ## 0. 四条总则
 
 1. **新旧站隔离**：`v2/` 是独立 Vite 应用，不 import 旧站 `src/` 的组件 / store / 类型，不读写旧站 `tg.*`，也不搬旧站的卡格式 / 状态树；判据 `v2/tests/boundaries.test.js`。
-2. **项目本体不含玩家数据**：仓库里没有卡 / 存档 / 预设种子；卡与存档只住浏览器 localStorage 的 `tg2.*`（示例卡资产与首次种入见 §3.1）。
+2. **项目本体不含玩家数据**：仓库里没有卡 / 存档 / 预设种子；卡 / 预设 / 设置 / 模型映射住浏览器 localStorage 的 `tg2.*`，**存档住浏览器 IndexedDB**（数据库 `tavern-game`，§3.2）—— 旧 `tg2.saves` 只在迁移成功或证明是安全副本时才删（示例卡资产与首次种入见 §3.1）。
 3. **中文文案住在 `v2/src/locales/zh-CN.json`**：`.ts` / `.vue` / `.html` / `.css` / `.js` 只出现 key（`t('key')`），注释除外；这是提交钩子的硬约束（§9.3）。
 4. **Vue 只负责界面**：存储 / 引擎 / 提示词 / 校验是 `src/core/**` 的纯 TS；不 import `vue`、不碰 DOM，引擎可在 node 里单测。
 
@@ -39,7 +39,7 @@ v2/
 | `src/core/**` 不碰 `document` / `window` / `globalThis.localStorage`       | 存储 backend 由调用方注入，只有 `main.ts` 给浏览器默认值 |
 | `src/**` 不 import 旧站（`../../src/`、`@/`、`cards/`）、`react`、`svelte` | 新旧站隔离；`@/` 是旧站别名                              |
 | `src/**` 不把示例卡 / 存档搬进项目                                         | 数据与本体分离                                           |
-| 不引入 `vue-router` / `pinia`                                              | 原生 hashchange + 一份 localStorage                      |
+| 不引入 `vue-router` / `pinia`                                              | 原生 hashchange + 一份存储层（§3）                       |
 
 `v2/tsconfig.json` 是硬要求：`strict` 与 `include` 不许去掉。
 `v2/vite.config.mjs` 的 `root` / `base` / `build.outDir` 与 vue 插件不许去掉。
@@ -235,7 +235,7 @@ SaveStore = {
 3. **坏 JSON / 坏 schemaVersion / 顶层不是数组 ⇒ 抛 `E_VALIDATION`**，不许静默当空列表；读失败不改盘。
 4. `saveCards([])` 之后 `loadCards()` 必须是 `[]`（删空后机制照常）。
 5. **不放松整表读**：`loadCards()` / `loadSaves()` 仍整表逐条校验、坏一条就抛；逐条读与宽松写是另外入口；逐条读只把 `AppError` 收成「这一条坏了」，其它异常原样抛。
-6. **存档可以换后端**：给了 `saveStore` ⇒ 存档只走它（**一个字节都不写 `tg2.saves`**，除非迁移成功那一刻删旧键）；没给 ⇒ 照旧整表写 localStorage。有后端时 `saveSaves` / `saveSavesLoose` 返回 Promise，**页面每个调用点都要 await**（写失败整回合失败）。
+6. **存档可以换后端**：给了 `saveStore` ⇒ 存档只走它（**一个字节都不写 `tg2.saves`**；唯一的删除是 `init()` 判定旧键可安全删除 —— 迁移成功，或已证明是所有 id 都在库里的安全副本）；没给 ⇒ 照旧整表写 localStorage。有后端时 `saveSaves` / `saveSavesLoose` 返回 Promise，**页面每个调用点都要 await**（写失败整回合失败）。
 7. **同步读只认缓存**：`init()` 之后 `loadSaves` / `loadSaveEntries` / `loadSaveById` 从内存缓存读，页面读法不变；缓存没打开完就挂 App 会先画出空列表，所以 `main.ts` 先 `await storage.init()` 再 mount。
 
 ### 3.1 内置示例卡（`晨风镇`）—— 资产，不是玩家数据
@@ -255,14 +255,14 @@ SaveStore = {
 - `main.ts` 有 IndexedDB 就注入它、没有就退回 localStorage（单测 / 老环境）；**`await storage.init()` 之后才 mount App**。`init()` 失败 ⇒ 挂带中文错误的页面（`bootError`），不种卡、不铺预设、不动任何旧数据。
 - **迁移**（`init()` 里一次）：
   · 库空 + `tg2.saves` 是数组 ⇒ 逐条导入（`order` = 数组下标，顺序不变）⇒ **写成功之后**才删 `tg2.saves`；
-  · 导入写失败 / `tg2.saves` 坏 JSON / 顶层不是数组 ⇒ 旧键**一个字节都不删**，`init()` 抛中文 `AppError`；
-  · 库非空 ⇒ 以库为准（按 `order` 读回），过期的 `tg2.saves` 直接删掉；
+  · 库空 + 导入写失败 / `tg2.saves` 坏 JSON / 顶层不是数组 ⇒ 旧键**一个字节都不删**，`init()` 抛中文 `AppError`；
+  · 库非空 ⇒ 以库为准（按 `order` 读回）。旧键只有**证明是安全过期副本**时才删：它是数组、每条都有字符串 id、而且每个 id 库里都有；坏 JSON / 非数组 / 缺 id / 库外 id 一律**逐字保留**（另一个标签页可能刚写回一条库里的存档，删了就丢数据），启动照常；
   · 库与旧键都空 / 旧键是空数组 ⇒ 正常读空，旧键不出现。
 - **写只写变化的记录**：按 `raw` **对象引用**认「没变」（页面都是不可变更新，原样传回的那一条不写）；引用不同再按存档 `id` 认同一条记录（改名 / 换回合只写这一条）。新条目进 `changed`、列表里没了的键进 `removedKeys`；`order` 变了也要写（否则刷新后顺序回退）。没有变化就不发 `write()`。
 - **缓存里一条记录存两样**：`raw` = 页面最后交来的那份引用（按引用认「没变」），`plain` = 它过完 JSON 的值（迁移 / 校验 / 写后端只用这份）。理由：页面交来的是 Vue 响应式代理，而 `migrateSave` 的 `structuredClone` 与 IndexedDB 的结构克隆都不认代理；没变的记录 `plain` 原样复用，不重复克隆。`loadSaveEntries()` 交回的 `raw` 仍是页面那份引用（原样传回 ⇒ 不写）。
 - **坏项宽松写回照旧**：没有合法 id 的坏项用 `k-<n>` 当键，JSON 值原样进库，不修、不迁移、不丢项。
 - **错误**：后端读写失败一律抛中文 `AppError`（码 `E_VALIDATION`，见 §6）：写配额（`QuotaExceededError`）⇒「本地存档空间不足」；其它写失败 ⇒「存档写入失败」；读失败 ⇒「存档读取失败」。不落到 `E_UNKNOWN` 的泛文案。
-- 判据 `v2/tests/save-store.test.js`（迁移 / 只写变化 / 100 回合 / 写失败）+ `v2/tests/storage.test.js`（localStorage 那条路与五个键）；真 IndexedDB 不进单测（注入 fake store）。浏览器侧本票用一次性冒烟验过（迁移 / 两回合 / 刷新 / 开库失败），`v2/e2e/**` 里仍在 `localStorage` 读 `tg2.saves` 的那些判据尚未跟上（另开卡处理）。
+- 判据 `v2/tests/save-store.test.js`（19 条：迁移 / 安全副本判定 / 只写变化 / 100 回合 / 写失败）+ `v2/tests/storage.test.js`（localStorage 那条路与五个键）；真 IndexedDB 不进单测（注入 fake store）。浏览器侧由 `v2/e2e/**` 覆盖：`boot()` 仍把存档种进 `tg2.saves`，首次加载的迁移把它导入 IndexedDB；spec 用 `support/app.js` 的 `readSaves` / `writeSaves` 直接读写 IndexedDB（`readStorage` / `readRaw` 对存档键也走它）。
 
 ## 4. 引擎（`src/core/engine.ts`）
 
