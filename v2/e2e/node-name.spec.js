@@ -19,13 +19,16 @@ import {
   readRaw,
   readStorage,
   route,
+  withPreInjection,
 } from './support/app.js'
 
 const CARD_ID = 'c1'
 const SAVE_ID = 's1'
 
 function seeded() {
-  const card = makeCard()
+  // 按**现在**的卡形状种（含前置注入）：本文件量「结构指纹在改名前后逐字相同」，
+  // 缺预置块的老卡读入时会补一块，指纹就变了 —— 那是读路径的迁移，不是改名
+  const card = withPreInjection(makeCard())
   return {
     [KEYS.cards]: [card],
     [KEYS.saves]: [makeSave(card)],

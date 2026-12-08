@@ -8,7 +8,14 @@
  * 卡片 / 设置 / 预设 / 模型映射仍住 localStorage —— 那几条在这里当回归保护。
  */
 import { describe, expect, it } from 'vitest'
-import { MOCK_PRESET, fakeBackend, makeCard, makeSave, nodeModelsFor } from './support/fixtures.js'
+import {
+  MOCK_PRESET,
+  fakeBackend,
+  makeCard,
+  makeSave,
+  nodeModelsFor,
+  withPreInjection,
+} from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
 const CJK = /[\u4e00-\u9fff]/
@@ -445,7 +452,9 @@ describe('存档迁 IndexedDB：100 回合', () => {
 describe('存档迁 IndexedDB：别的键仍走 localStorage', () => {
   it('卡片 / 预设 / 设置 / 模型映射照旧写 localStorage，存档键不出现', async () => {
     const { createStorage } = await loadStorage()
-    const card = makeCard()
+    // 种**现在**形状的卡（含 pre-inject）：判的是「这几个键仍然住 localStorage」，
+    // 别让旧卡迁移在 `loadCards` 那一步插进这条例据
+    const card = withPreInjection(makeCard())
     const backend = fakeBackend()
     const store = fakeSaveStore()
     const storage = createStorage(backend, store)

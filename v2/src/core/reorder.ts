@@ -6,7 +6,8 @@
  * `readsUpstream` 存的是节点 id，不是状态 code，不参与映射。时间 `0` 固定第一位。
  * 字典只有**模板字段** `<D>.1..n` 互相换序：键元素 `<D>.0` 钉在第一位（不能拖、也不能把字段插到它前面）。
  *
- * 右栏提示词只换 `prompts` 数组顺序：`opening` 固定第一位，id 与正文一字不动。
+ * 右栏提示词只换 `prompts` 数组顺序：`opening` 钉在第一位、`pre-inject` 钉在第二位
+ * （两块都不能当拖源，别的块也插不到它们前面），id 与正文一字不动。
  *
  * 两个函数都返回新卡、不改入参；被拒 ⇒ 中文 `E_VALIDATION`，一个字节都不写。
  */
@@ -21,7 +22,7 @@ import {
   subtreeCodes,
 } from './state-codes'
 import { cloneValue, remapArrayValue } from './state-array'
-import { OPENING_PROMPT_ID } from './schema'
+import { OPENING_PROMPT_ID, PRE_INJECT_PROMPT_ID } from './schema'
 import type { ArrayValue, Card, InitialTable, StateElement, TreeValue } from './types'
 
 /** `before` = 插到目标前面，`after` = 插到目标后面 */
@@ -203,7 +204,7 @@ export function reorderStateWithMapping(
 
 /**
  * 右栏：把 `sourceId` 这块提示词拖到 `targetId` 的前 / 后。
- * `opening` 固定第一位（不能拖、也不能被别的块插到它前面）；id 与正文一字不动。
+ * `opening` / `pre-inject` 这两块位置固定（不能拖、也不能被别的块插到前面）；id 与正文一字不动。
  */
 export function reorderPrompt(card: Card, sourceId: string, targetId: string, placement: Placement): Card {
   if (sourceId === targetId) throw invalid(t('error.reorderSelf', { code: sourceId }))
@@ -213,7 +214,11 @@ export function reorderPrompt(card: Card, sourceId: string, targetId: string, pl
     throw invalid(t('error.reorderMissing', { code: source === undefined ? sourceId : targetId }))
   }
   if (sourceId === OPENING_PROMPT_ID) throw invalid(t('error.reorderOpening'))
+  if (sourceId === PRE_INJECT_PROMPT_ID) throw invalid(t('error.reorderPreInject'))
   if (targetId === OPENING_PROMPT_ID && placement === 'before') throw invalid(t('error.reorderOpening'))
+  if (targetId === PRE_INJECT_PROMPT_ID && placement === 'before') {
+    throw invalid(t('error.reorderPreInject'))
+  }
 
   const rest = card.prompts.filter((prompt) => prompt.id !== sourceId)
   const at = rest.findIndex((prompt) => prompt.id === targetId)

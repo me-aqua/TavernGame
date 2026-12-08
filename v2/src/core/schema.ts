@@ -35,6 +35,20 @@ const NODE_TYPES = ['time', 'normal', 'output'] as const
 /** 每张卡都带的那块「开场」提示词：对话页把它的正文当故事的第一段（§8.3） */
 export const OPENING_PROMPT_ID = 'opening'
 
+/**
+ * 每张卡都带的第二块固定提示词「前置注入」（定形 2026-12-08）：正文非空时作为
+ * **system 消息**放在发给模型的对话最前面，不拼进 user 文本。
+ */
+export const PRE_INJECT_PROMPT_ID = 'pre-inject'
+
+/**
+ * 位置与删除权都不归玩家的两块：`opening` 钉在 `prompts[0]`、`pre-inject` 钉在 `prompts[1]`
+ * （右栏不给 ×、不给拖，别的块也插不到它们前面）。老卡缺 `pre-inject` 时由迁移补上。
+ */
+export function isPinnedPrompt(id: string): boolean {
+  return id === OPENING_PROMPT_ID || id === PRE_INJECT_PROMPT_ID
+}
+
 /** 节点「调用重试次数」的上限：`retryCount ∈ [0, 10]` 的整数，缺省 0（§2.1） */
 export const MAX_RETRY_COUNT = 10
 

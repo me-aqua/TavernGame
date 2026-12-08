@@ -15,7 +15,17 @@
  * 所以存活项用「两边 `JSON.parse` 之后深相等」量；取消那一格要求**一个字节都不写**，才用原始字符串比。
  */
 import { expect, test } from '@playwright/test'
-import { boot, CJK, KEYS, makeCard, makeSave, MOCK_PRESET, nodeModelsFor, readRaw } from './support/app.js'
+import {
+  boot,
+  CJK,
+  KEYS,
+  makeCard,
+  makeSave,
+  MOCK_PRESET,
+  nodeModelsFor,
+  readRaw,
+  withPreInjection,
+} from './support/app.js'
 
 const CARD_ID = 'c1'
 const SAVE_ID = 's1'
@@ -47,7 +57,9 @@ const invalidSaveRow = (page, name) => page.locator('[data-invalid-save]').filte
 const parsed = async (page, key) => JSON.parse(await readRaw(page, key))
 
 test('非法卡可以删：不靠 id、只删那一条；取消不写盘；合法卡与另一条坏卡值不变', async ({ page }) => {
-  const card = makeCard()
+  // 合法卡按**现在**的形状种（含前置注入）：删坏行写回的是「读进来的那张表」，
+  // 缺预置块的老卡会被补一块，看起来就像「删坏卡改写了合法卡」
+  const card = withPreInjection(makeCard())
   const badNoId = badCard('BAD_CARD_NO_ID', undefined)
   const badNumericId = badCard('BAD_CARD_NUMERIC_ID', 42)
   await boot(page, {
@@ -198,7 +210,7 @@ test('非法存档可以删：不靠 id、只删那一条；取消不写盘；�
 })
 
 test('重复的坏 raw（卡：42 / 42）：删第一行只少一条，另一条原样留着', async ({ page }) => {
-  const card = makeCard()
+  const card = withPreInjection(makeCard())
   await boot(page, { storage: { [KEYS.cards]: [card, 42, 42], [KEYS.presets]: [MOCK_PRESET] } })
   await expect(page.locator('[data-invalid-card]'), '两条坏 raw 各一行').toHaveCount(2)
 

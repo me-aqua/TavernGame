@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: 1,
   theme: 'light',
   editorColumns: { left: 280, right: 320 },
-  // 默认非流式：整段回来才上屏（玩家可在设置页打开）
+  // 旧全局流式开关：只作缺 `streaming` 这一格的旧预设的回退（设置页没有它的入口，流式按每条预设决定）
   streaming: false,
 }
 

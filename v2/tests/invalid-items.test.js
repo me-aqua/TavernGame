@@ -13,7 +13,7 @@
  * 红的位置能直接点名「哪个能力缺」，而不是只丢一句「模块加载失败」。
  */
 import { describe, expect, it } from 'vitest'
-import { fakeBackend, makeCard, makeSave, OPENING_PROMPT } from './support/fixtures.js'
+import { fakeBackend, makeCard, makeSave, OPENING_PROMPT, withPreInjection } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
 const CJK = /[\u4e00-\u9fff]/
@@ -71,7 +71,9 @@ describe('存储：逐条读 —— 一条坏的不挡合法的', () => {
   })
 
   it('卡：一条合法 + 一条非法 ⇒ 两条都回来（顺序不变），合法项带 card、非法项带中文 error', async () => {
-    const card = makeCard()
+    // 合法那条按**现在**的卡形状种下去（含 pre-inject）：判的是「读回来的就是种下去的那张」，
+    // 别让读路径的旧卡迁移替它补一块，否则「深相等」量到的是迁移而不是读盘
+    const card = withPreInjection(makeCard())
     const bad = brokenCard()
     const { storage } = await storageWith({ 'tg2.cards': JSON.stringify([card, bad]) })
 
@@ -90,7 +92,7 @@ describe('存储：逐条读 —— 一条坏的不挡合法的', () => {
   })
 
   it('存档：一条合法 + 一条非法 ⇒ 两条都回来，非法项带中文 error', async () => {
-    const card = makeCard()
+    const card = withPreInjection(makeCard())
     const save = makeSave(card)
     const bad = brokenSave(card)
     const { storage } = await storageWith({ 'tg2.saves': JSON.stringify([save, bad]) })
@@ -117,7 +119,7 @@ describe('存储：逐条读 —— 一条坏的不挡合法的', () => {
 
 describe('存储：按 id 取单条 —— 只校验目标项', () => {
   it('合法卡挨着一个坏项：loadCardById 照样返回那张卡', async () => {
-    const card = makeCard()
+    const card = withPreInjection(makeCard())
     const { storage } = await storageWith({ 'tg2.cards': JSON.stringify([brokenCard(), card]) })
     expect(storage.loadCardById('c1')).toEqual(card)
   })
@@ -150,7 +152,7 @@ describe('存储：按 id 取单条 —— 只校验目标项', () => {
   })
 
   it('合法存档挨着一个坏项：loadSaveById 照样返回那份存档', async () => {
-    const card = makeCard()
+    const card = withPreInjection(makeCard())
     const save = makeSave(card)
     const { storage } = await storageWith({ 'tg2.saves': JSON.stringify([brokenSave(card), save]) })
     expect(storage.loadSaveById('s1')).toEqual(save)

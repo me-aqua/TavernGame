@@ -23,7 +23,7 @@
  *   · **自由度只有两个**（左宽、右宽），中栏恒为余量；细条宽度固定，不参与拖拽。
  *
  * **拖拽换序**（阶段 4 补充契约 / 阶段 6 契约 §4）：左栏同一父的兄弟行、右栏整列提示词、工作流细条的
- * 时间 / 普通节点都能拖；置顶的 `0 时间` / `开场` / 输出节点不是拖源、别的行也不能插到它们前面。
+ * 时间 / 普通节点都能拖；置顶的 `0 时间` / `开场` / `前置注入` / 输出节点不是拖源、别的行也不能插到它们前面。
  * 落点按目标行中线判前 / 后；能不能换由 `core/reorder` 与 `core/chain-edit` 的纯函数判，
  * 被拒就**零写入**（草稿、盘上都不动）。换序后同层重编号、被拖子树整段改名，选中的行跟着映射到新 code；
  * 节点换序只改数组顺序，顺手清掉失效的 `readsUpstream` 并弹一条非阻塞提示。
@@ -54,7 +54,7 @@ import { useEditorPanels } from '../composables/useEditorPanels'
 import { useEditorReorder } from '../composables/useEditorReorder'
 import { useEditorSave } from '../composables/useEditorSave'
 import type { AppError } from '../core/errors'
-import { validateCard, validateSave } from '../core/schema'
+import { isPinnedPrompt, validateCard, validateSave } from '../core/schema'
 import {
   addChild,
   conversionWarningsOf,
@@ -532,9 +532,9 @@ function requestRemoveState(code: string): void {
   pending.value = { kind: 'state', code }
 }
 
-/** 点提示词块的【×】：同样先确认 */
+/** 点提示词块的【×】：同样先确认（固定块 —— 开场 / 前置注入 —— 删不掉：右栏不渲染 ×，这里再挡一道） */
 function requestRemovePrompt(id: string): void {
-  pending.value = { kind: 'prompt', id }
+  if (!isPinnedPrompt(id)) pending.value = { kind: 'prompt', id }
 }
 
 /** 提示词块真的删掉：同样要把它从每个节点的 `reads` 里摘掉 */

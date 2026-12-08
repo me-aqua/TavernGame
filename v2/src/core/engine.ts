@@ -24,7 +24,7 @@ import { AppError } from './errors'
 import { mockReply } from './mock'
 import { buildPrompt } from './prompt'
 import { failureBlockOf } from './retry-prompt'
-import { elementOfPath, toolsForNode, validateCard, validateSave } from './schema'
+import { elementOfPath, PRE_INJECT_PROMPT_ID, toolsForNode, validateCard, validateSave } from './schema'
 import { withTurnSnapshot } from './snapshots'
 import {
   advanceTime,
@@ -587,6 +587,11 @@ export async function runTurn({
   const upstreamToolCalls: Record<string, TraceToolCall[]> = {}
   /** 这张卡的时间模式：真 provider 的工具表按它收窄 `advance_time.unit` 的枚举（卡已校验过） */
   const timeMode = timeElementOf(card).timeMode as TimeMode
+  /**
+   * 「前置注入」的正文（每张卡 / 快照里 `pre-inject` 那一块，§5）：**每个节点、每次尝试**都用同一段 ——
+   * 重试只改 user 提示词末尾的失败块，前置一个字不动。老卡缺这一块 ⇒ 空串（不发空 system 消息）。
+   */
+  const preInjection = card.prompts.find((prompt) => prompt.id === PRE_INJECT_PROMPT_ID)?.body ?? ''
 
   /**
    * 跑一个节点：最多 `1 + retryCount` 次模型尝试。
@@ -658,6 +663,8 @@ export async function runTurn({
             // `advance_time.unit` 的枚举再按这张卡的时间模式收窄（模型看不到模式外的单位）
             tools: toolsForNode(card, node),
             timeMode,
+            // 前置注入：这一段是 system 消息，不在 prompt 里（重试也只换 prompt 的末尾）
+            preInjection,
             streaming: nodeStreaming,
             onChunk,
             signal,

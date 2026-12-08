@@ -117,6 +117,11 @@ export interface CallProviderArgs {
   tools: string[]
   /** 这张卡的时间模式：`advance_time.unit` 的枚举按它收窄（引擎从卡里取） */
   timeMode: TimeMode
+  /**
+   * 「前置注入」的正文（卡 / 存档快照里 `pre-inject` 那一块）：非空（去空白后）时作为
+   * **system 消息**放在对话最前面。可选 —— 空串 / 纯空白 / 没给都按「没有」处理（只发 user 一条）。
+   */
+  preInjection?: string
   /** true = 流式返回（`streamText`）；缺省 false = 整段返回（`generateText`） */
   streaming?: boolean
   /** 只有 output 节点会拿到它：流式增量（非流式路径一次都不调） */
@@ -145,6 +150,7 @@ export async function callProvider({
   prompt,
   tools,
   timeMode,
+  preInjection,
   streaming = false,
   onChunk,
   signal,
@@ -171,7 +177,18 @@ export async function callProvider({
   // 两个独立的「别再等了」合流：玩家点停止（`signal`，可以没有）与引擎给的 60 秒 deadline
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
   const model = openai.chat(preset.model)
-  const messages = [{ role: 'user' as const, content: prompt }]
+  // 「前置注入」非空（去空白后）⇒ 它当 system 消息排在最前面，正文逐字发出去；
+  // 空 / 纯空白 / 没给 ⇒ 不发空 system 消息，只有 user 一条（老调用方不传它也照旧）
+  const messages =
+    preInjection === undefined || preInjection.trim() === ''
+      ? [{ role: 'user' as const, content: prompt }]
+      : [
+          { role: 'system' as const, content: preInjection },
+          { role: 'user' as const, content: prompt },
+        ]
+  // AI SDK 7 默认**拒绝** `messages` 里的 system 消息（会抛 AI_InvalidPromptError），
+  // 这个开关就是「允许它」—— 打开后请求体里就是 `[{ role:'system', … }, { role:'user', … }]`。
+  const allowSystemInMessages = true
   const requestTools = toolSetOf(tools, timeMode)
   let text = ''
   let reasoning = ''
@@ -183,6 +200,7 @@ export async function callProvider({
       const result = await generateText({
         model,
         messages,
+        allowSystemInMessages,
         tools: requestTools,
         abortSignal: combined,
         // 玩家就在屏幕前等：连不上就当场说，不替他静默重试三次（一次 2 秒起步）
@@ -203,6 +221,7 @@ export async function callProvider({
     const result = streamText({
       model,
       messages,
+      allowSystemInMessages,
       tools: requestTools,
       abortSignal: combined,
       maxRetries: 0,

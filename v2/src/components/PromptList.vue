@@ -5,14 +5,17 @@
  * 名字点一下就选中（S3），改名与正文都在中栏的 `PromptForm` 里 —— 右栏不摆输入框。
  * 选中了工作流节点时，每块旁边多一只「读」眼睛（决定选中节点读不读这一块）；
  * 没选节点时眼睛不出现（没有「谁读」可言）。
- * `+` 永远是裸的一个加号；`×` 对「开场」那块不出现（每张卡都有它，删不掉）。
+ * `+` 永远是裸的一个加号。
  *
- * **拖拽换序**（阶段 4 补充契约）：整列可拖，块带 `[data-prompt-drag="<id>"]`；
- * 「开场」固定第一位、不是拖源（也不带钩子），别的块也不能插到它前面（core 里判）。
+ * 两块固定提示词（`isPinnedPrompt`）：**开场**（故事第一段）与**前置注入**（对话最前面的 system 消息）。
+ * 它们**没有 ×、不是拖源**，别的块也插不到它们前面（规则在 `core/reorder`）。
+ * 前置注入另外**没有读眼睛** —— 它永远注入，没有「读不读」这一说；开场照旧有眼睛（同时进历史块）。
+ *
+ * **拖拽换序**（阶段 4 补充契约）：整列可拖，可拖的块带 `[data-prompt-drag="<id>"]`；
  * 落点按目标块中线判前 / 后，交给对话页调 `reorderPrompt`；被拒就零写入。
  */
 import { ref } from 'vue'
-import { OPENING_PROMPT_ID } from '../core/schema'
+import { isPinnedPrompt, PRE_INJECT_PROMPT_ID } from '../core/schema'
 import type { ChainNode, PromptBlock } from '../core/types'
 import { t } from '../i18n'
 
@@ -32,9 +35,9 @@ const emit = defineEmits<{
   reorder: [source: string, target: string, placement: 'before' | 'after']
 }>()
 
-/** 「开场」固定第一：它不能被拖，别的块也不能插到它前面 */
+/** 固定块（开场 / 前置注入）不能被拖：它们不是拖源，别的块也落不到它们前面 */
 function draggableOf(id: string): boolean {
-  return id !== OPENING_PROMPT_ID
+  return !isPinnedPrompt(id)
 }
 
 /** 正在拖的块 id（`dragstart` 记下，`drop` / `dragend` 清掉） */
@@ -145,7 +148,7 @@ function onDragEnd(): void {
       >
         <span class="name ellipsis" data-prompt-name>{{ prompt.title }}</span>
         <button
-          v-if="node"
+          v-if="node && prompt.id !== PRE_INJECT_PROMPT_ID"
           type="button"
           class="chip"
           data-prompt-read
@@ -157,7 +160,7 @@ function onDragEnd(): void {
           {{ t('editor.eyeRead') }}
         </button>
         <button
-          v-if="prompt.id !== OPENING_PROMPT_ID"
+          v-if="!isPinnedPrompt(prompt.id)"
           type="button"
           class="icon"
           data-delete-prompt

@@ -53,11 +53,11 @@ async function openEditor(page, options) {
 test.describe('右栏：名字 + 读眼睛 + ×，没有输入框', () => {
   test('没选节点时：每块只有名字 + 至多一个 ×；没有输入框、也没有读眼睛', async ({ page }) => {
     await openEditor(page)
-    // 夹具卡有两块提示词；加上每张卡必带的「开场」= 3 块
+    // 夹具卡有两块提示词；加上每张卡必带的「开场」与「前置注入」= 4 块
     const blocks = page.locator('[data-col="right"] [data-prompt-block]')
-    await expect(blocks).toHaveCount(3)
+    await expect(blocks).toHaveCount(4)
 
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 4; index += 1) {
       const block = blocks.nth(index)
       await expect(block.locator('[data-prompt-name]')).toHaveCount(1)
       expect(await block.locator('[data-delete-prompt]').count()).toBeLessThanOrEqual(1)
@@ -81,9 +81,13 @@ test.describe('右栏：名字 + 读眼睛 + ×，没有输入框', () => {
     await openEditor(page)
     await page.locator('[data-node-id="output"]').click()
 
-    // 与提示词块一一对应；左栏（状态树）里没有它
+    // 与提示词块一一对应，**除了前置注入**（它永远注入，没有读开关）；左栏（状态树）里没有它
     const reads = page.locator('[data-prompt-read]')
     await expect(reads).toHaveCount(3)
+    expect(
+      await reads.evaluateAll((eyes) => eyes.map((eye) => eye.getAttribute('data-prompt-id'))),
+      '读眼睛的名单：开场 + 两块玩家块，前置注入不该有',
+    ).toEqual(['opening', 'pr1', 'pr2'])
     await expect(page.locator('[data-col="left"] [data-prompt-read]')).toHaveCount(0)
 
     const pr1 = page.locator('[data-prompt-read][data-prompt-id="pr1"]')
@@ -215,19 +219,24 @@ test.describe('时间元素：类型行就是模式选择，六格初值可编�
 })
 
 test.describe('开场：每张卡都有、排第一、删不掉', () => {
-  test('新卡自带开场（只有它一块），右栏排第一且没有 ×', async ({ page }) => {
+  test('新卡自带开场与前置注入（两块），排在右栏最前且都没有 ×', async ({ page }) => {
     await boot(page, { storage: { [KEYS.presets]: [MOCK_PRESET] } })
     await page.locator('[data-new-card]').click()
     const cardId = await page.locator('[data-card-id]').first().getAttribute('data-card-id')
 
     const cards = await readStorage(page, KEYS.cards)
-    expect(cards[0].prompts.map((prompt) => prompt.id)).toEqual(['opening'])
+    expect(cards[0].prompts.map((prompt) => prompt.id)).toEqual(['opening', 'pre-inject'])
     expect(cards[0].prompts[0].title, '开场的标题来自文案表，不该是空串').not.toBe('')
 
     await page.goto(`${APP_PATH}${route.edit(cardId)}`)
-    await expect(page.locator('[data-prompt-block]')).toHaveCount(1)
+    await expect(page.locator('[data-prompt-block]')).toHaveCount(2)
     await expect(page.locator('[data-prompt-block]').nth(0)).toHaveAttribute('data-prompt-block', 'opening')
+    await expect(page.locator('[data-prompt-block]').nth(1)).toHaveAttribute(
+      'data-prompt-block',
+      'pre-inject',
+    )
     await expect(page.locator('[data-prompt-block="opening"] [data-delete-prompt]')).toHaveCount(0)
+    await expect(page.locator('[data-prompt-block="pre-inject"] [data-delete-prompt]')).toHaveCount(0)
   })
 
   test('旧卡（没有开场）打开编辑器 ⇒ 中文 E_VALIDATION，且**不补**开场、不改盘', async ({ page }) => {

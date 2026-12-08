@@ -14,6 +14,7 @@ import {
   MOCK_PRESET,
   nodeModelsFor,
   OPENING_PROMPT,
+  withPreInjection,
 } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
@@ -127,7 +128,9 @@ describe('设置：streaming 默认关（BUG B）', () => {
 describe('存储：往返', () => {
   it('卡 / 存档 / 预设 / 设置写进去再读回来逐字段相同', async () => {
     const { storage } = await emptyStorage()
-    const card = makeCard()
+    // 种**现在**形状的卡（含 pre-inject）：往返要比的是「存什么读回什么」，
+    // 不是「旧卡读入时补一块」—— 那条另在 `pre-inject.test.js` 里判
+    const card = withPreInjection(makeCard())
     const save = makeSave(card)
     storage.saveCards([card])
     storage.saveSaves([save])

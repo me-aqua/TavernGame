@@ -13,7 +13,7 @@
  * 判据只用 `data-*` 钩子；确认文案与界面措辞不在这里钉（只钉「是中文」）。
  */
 import { expect, test } from '@playwright/test'
-import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveDraft, KEYS, MOCK_PRESET, boot, readStorage, route, withPreInjection } from './support/app.js'
 import { holdCard, nestedCard } from '../tests/support/array-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -265,7 +265,9 @@ test.describe('数组 → 数字 / 下拉（增补 §四.2）', () => {
 
 test.describe('数组 → 数组（增补 §3.3）', () => {
   test('选 array 不弹确认、保存后一个字节不变', async ({ page }) => {
-    const card = holdCard({ id: 'c-conv-noop' })
+    // 按**现在**的卡形状种（含前置注入）：这一条量「选同一个类型再保存 = 零改动」，
+    // 缺预置块的老卡会在保存时被落上这一块，看起来就像类型选择改了东西
+    const card = withPreInjection(holdCard({ id: 'c-conv-noop' }))
     await openEditor(page, card)
     const before = JSON.stringify((await readStorage(page, KEYS.cards))[0])
 

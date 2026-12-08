@@ -1,13 +1,16 @@
 /**
- * 旧数据迁移（阶段 3 → 阶段 4）：给数组 item 补隐藏 id，**不改任何用户可见的值**。
+ * 旧数据迁移（阶段 3 → 阶段 4，以及 2026-12-08 的「前置注入」）：给数组 item 补隐藏 id、
+ * 给缺 `pre-inject` 这一块的卡补一块空正文（插在开场之后），**不改任何用户可见的值**。
  *
  * 只做「缺什么补什么」：已有合法 id 原样保留；缺 id 的 item 按**本数组当前最大编号 + 1** 顺序补。
  * 嵌套数组各自独立编号。迁移是幂等的（跑两次结果一样），而且**只在内存里**做 ——
- * 盘上的旧数据要等下一次保存才带上 id。
+ * 盘上的旧数据要等下一次保存才带上 id / 那一块提示词。
  *
  * 入口都在 `core/storage.ts` 的读函数里（loadCardById / loadCardEntries / loadCards /
  * loadSaveById / loadSaveEntries / loadSaves），所以编辑器 / 游玩 / 首页拿到的都是迁移后的数据。
  */
+import { preInjectBlock } from '../cards'
+import { OPENING_PROMPT_ID, PRE_INJECT_PROMPT_ID } from './schema'
 import { childrenOf, isRecord } from './state-codes'
 import { isItemId, itemIdsOf, withItemIds } from './state-ref-type'
 import type { Card, Save, StateElement, Tree } from './types'
@@ -61,9 +64,24 @@ function normalizeTree(state: StateElement[], tree: Tree, prefer?: Tree): Tree {
   return out
 }
 
+/**
+ * 缺「前置注入」这一块 ⇒ 在开场之后补一块空正文（已在 ⇒ 一个字都不动，所以是幂等的）。
+ * 卡上没有开场、或 `prompts` 不是一块块对象 ⇒ 原样跳过，交给校验器报
+ * （坏卡不该在这里炸成 TypeError，那会让一条坏数据拖垮整页）。
+ */
+function addPreInject(card: Card): void {
+  if (!Array.isArray(card.prompts)) return
+  const blocks: unknown[] = card.prompts
+  if (!blocks.every((prompt) => isRecord(prompt))) return
+  if (card.prompts.some((prompt) => prompt.id === PRE_INJECT_PROMPT_ID)) return
+  const at = card.prompts.findIndex((prompt) => prompt.id === OPENING_PROMPT_ID)
+  card.prompts.splice(at + 1, 0, preInjectBlock())
+}
+
 /** 卡的初始值表补 id（每个根一张表）；卡里没有 initial / 形状坏了就原样跳过，交给校验器报 */
 export function migrateCard(card: Card): Card {
   const next = structuredClone(card) as Card
+  addPreInject(next)
   if (!Array.isArray(next.state)) return next
   for (const element of next.state) {
     if (element.code.includes('.') || !isRecord(element.initial)) continue

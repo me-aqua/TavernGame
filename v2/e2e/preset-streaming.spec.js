@@ -168,6 +168,63 @@ test.describe('游戏页：流式按节点解析到的预设走', () => {
     expect(save.tree['0'].day, '非流式节点的工具调用没生效').toBe(2)
     expect(save.tree['1'], '非流式节点的写入没生效').toBe(JSON_TEXT)
   })
+
+  // 评审 P2-3：流式 + **非 output** 节点 + 工具调用 —— 这条组合以前没有任何判据
+  test('真 provider：check 那一跳流式且 SSE 里带 tool_calls ⇒ 状态写入照旧生效', async ({ page }) => {
+    const requests = []
+    await page.route('**/chat/completions', async (intercepted) => {
+      const body = intercepted.request().postDataJSON()
+      requests.push(body)
+      if (body.stream === true) {
+        // 流式通道里带一个 write_state 调用（真实模型在流式下调工具就是这个形状）
+        await intercepted.fulfill({
+          status: 200,
+          headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+          body: openAiSse(['CHECK_DONE'], { name: 'write_state', args: { path: '1', value: JSON_TEXT } }),
+        })
+        return
+      }
+      await intercepted.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: jsonReplyWithTools(body),
+      })
+    })
+
+    const card = makeCard()
+    await boot(page, {
+      storage: {
+        [KEYS.cards]: [card],
+        // 只有 check（normal 节点、有写权限）指向流式预设；output 走非流式
+        [KEYS.saves]: [
+          makeSave(card, {
+            nodeModels: {
+              time: REAL_PLAIN.id,
+              check: REAL_STREAM.id,
+              extra: REAL_PLAIN.id,
+              output: REAL_PLAIN.id,
+            },
+          }),
+        ],
+        [KEYS.presets]: [REAL_PLAIN, REAL_STREAM],
+      },
+    })
+    await openStory(page, CARD_ID, 's1')
+    await playTurn(page, 'act one', 1)
+
+    expect(requests, '四个节点各一次调用').toHaveLength(4)
+    expect(
+      requests.map((body) => body.stream),
+      '节点顺序 time / check / extra / output：只有 check 的预设开了流式',
+    ).toEqual([false, true, false, false])
+
+    // 核心：流式那一跳的 tool_calls 被收下并执行
+    const save = (await readStorage(page, KEYS.saves))[0]
+    expect(save.tree['1'], '流式非 output 节点的 write_state 没生效').toBe(JSON_TEXT)
+    // 阳性对照：同一回合里非流式节点的工具照旧生效（不是整回合没跑）
+    expect(save.tree['0'].day, '非流式 time 节点的 advance_time 没生效').toBe(2)
+    await expect(page.locator('[data-line="narration"]')).toHaveText(JSON_TEXT)
+  })
 })
 
 test.describe('旧全局设置只对「缺 streaming 字段」的旧预设生效', () => {

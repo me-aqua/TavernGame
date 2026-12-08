@@ -28,12 +28,13 @@
  * 所以读盘一失败，列表与 `[data-new-card]` / `[data-new-save]` 一律不渲染。
  *
  * 🔴 **单卡导入 / 导出只碰 `tg2.cards` 里的一张卡**：导出的是**整张卡**（不是存档），
- * 导入先过 `validateCard`，再换成新的 `c-<uuid>` 追加到列表末尾 —— 同一份文件导两次就是两张
+ * 导入先 `migrateCard`（老卡缺的「前置注入」在这里补上，与编辑器读盘同一条路）再 `validateCard`，
+ * 然后换成新的 `c-<uuid>` 追加到列表末尾 —— 同一份文件导两次就是两张
  * 独立的卡，绝不覆盖已有 id；坏 JSON / 坏卡就地报一行错（`[data-import-error]`），一个字节都不写盘，
  * 也不动存档与 `tg2.nodeModels`。
  *
  * 🔴 **「恢复内置样例」把同一份资产再种一张**（`[data-restore-sample]`，夹在新建与导入之间）：
- * 深拷贝打包进来的 `sample-card.json` ⇒ 换新的 `c-<uuid>` ⇒ `validateCard`（失败就只报
+ * 深拷贝打包进来的 `sample-card.json` ⇒ `migrateCard` ⇒ 换新的 `c-<uuid>` ⇒ `validateCard`（失败就只报
  * `[data-import-error]`，一个字节都不写）⇒ 追加到列表末尾 ⇒ 落盘 ⇒ 选中。每点一次多一张独立的卡，
  * 不覆盖任何已有卡，也不动存档与 `tg2.nodeModels`。
  */
@@ -42,6 +43,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
 import { asAppError, storage } from '../app-context'
 import { cloneCard, freshCard } from '../cards'
+import { migrateCard } from '../core/item-migration'
 import { validateCard } from '../core/schema'
 import { initialTreeOf } from '../core/statetree'
 import sample from '../data/sample-card.json'
@@ -151,7 +153,8 @@ function createCard(): void {
 function restoreSample(): void {
   importError.value = null
   try {
-    const card = cloneCard(sample as Card)
+    // 资产是随包发布的那一张，但老资产可能缺「前置注入」那一块：先迁移再校验
+    const card = migrateCard(cloneCard(sample as Card))
     card.id = newId('c')
     validateCard(card)
     cardEntries.value = [...cardEntries.value, { raw: card, card }]
@@ -200,8 +203,8 @@ async function importCardFromFile(): Promise<void> {
       importError.value = t('home.importNotCard')
       return
     }
-    const card = parsed as Card
-    // 先按现有校验器判这一张卡：坏卡不许落盘
+    const card = migrateCard(parsed as Card)
+    // 迁移之后再校验：老卡缺「前置注入」那一块，读入时就在内存里补上（与编辑器同一条路）
     validateCard(card)
     // 运行时 id 一律新建：同一份文件导两次 = 两张独立的卡，不覆盖任何已有 id
     const next: Card = { ...card, id: newId('c') }

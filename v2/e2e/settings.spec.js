@@ -11,7 +11,7 @@
  * 界面上看着都正常 —— 只有读盘 + 逐字段断言能钉住。
  */
 import { expect, test } from '@playwright/test'
-import { boot, KEYS, readStorage, route } from './support/app.js'
+import { boot, KEYS, readRaw, readStorage, route } from './support/app.js'
 
 /** 期望的两条默认预设（顺序 = 界面顺序 = `tg2.presets` 顺序） */
 const DEFAULTS = [
@@ -97,17 +97,34 @@ async function streamingOn(page, presetId) {
   return checkbox.isChecked()
 }
 
-/** 复选框有可读 label：`aria-label`，或者包着它的 `<label>` 里有字 */
-async function hasReadableLabel(page, presetId) {
+/**
+ * 复选框的**可见文案**：`aria-label` 有就用它，否则取包着它的 `<label>` 的文本（去空白）。
+ * 评审 P3-2：只判「非空」的话，写成「思考强度」或任意一个字也过 —— 所以下面断言精确文案。
+ */
+async function streamingLabelOf(page, presetId) {
   const selector = `[data-preset="${presetId}"] ${PRESET_STREAMING}`
   return page.evaluate(`(() => {
     const input = document.querySelector(${JSON.stringify(selector)})
-    if (input === null) return false
+    if (input === null) return ''
     const aria = input.getAttribute('aria-label')
-    if (aria !== null && aria.trim() !== '') return true
+    if (aria !== null && aria.trim() !== '') return aria.trim()
     const label = input.closest('label')
-    return label !== null && (label.textContent ?? '').trim() !== ''
+    return label === null ? '' : (label.textContent ?? '').trim()
   })()`)
+}
+
+/** 复选框那一行的**精确文案**（文案表 `settings.streaming` 的当前值） */
+const STREAMING_LABEL = '流式输出'
+
+/** 一条**旧预设**：没有 `streaming` 这一格（定形：缺字段 ⇒ 不迁移、回退旧全局设置） */
+const LEGACY_PRESET = {
+  id: 'p-legacy',
+  name: 'legacy',
+  provider: 'openai-compatible',
+  baseUrl: BASE_URL,
+  model: 'legacy-model',
+  apiKey: '',
+  reasoning: 'off',
 }
 
 test.describe('流式：每条预设自己的开关', () => {
@@ -120,7 +137,9 @@ test.describe('流式：每条预设自己的开关', () => {
       const preset = page.locator(`[data-preset="${expected.id}"]`)
       expect(await preset.locator(PRESET_STREAMING).count(), `第 ${index + 1} 条预设没有流式复选框`).toBe(1)
       expect(await streamingOn(page, expected.id), `第 ${index + 1} 条默认应当是关`).toBe(false)
-      expect(await hasReadableLabel(page, expected.id), `第 ${index + 1} 条的复选框没有可读 label`).toBe(true)
+      expect(await streamingLabelOf(page, expected.id), `第 ${index + 1} 条复选框的可见文案不对`).toBe(
+        STREAMING_LABEL,
+      )
 
       // 位置：同一个 `.row` 里、思考强度 select 的右边（不是塞进别的行 / 别的列）
       const reasoning = await preset.locator('[data-preset-reasoning]').boundingBox()
@@ -149,6 +168,8 @@ test.describe('流式：每条预设自己的开关', () => {
     const second = DEFAULTS[1].id
     const firstBox = page.locator(`[data-preset="${first}"] ${PRESET_STREAMING}`)
     const secondBox = page.locator(`[data-preset="${second}"] ${PRESET_STREAMING}`)
+    // P3-1：负控量**原始字节**（点前 / 点后逐字相同），不是「settings 里有没有 streaming 这个属性」
+    const settingsBefore = await readRaw(page, KEYS.settings)
 
     await expect(firstBox, '第一条预设没有流式复选框').toHaveCount(1)
     await expect(secondBox, '第二条预设没有流式复选框').toHaveCount(1)
@@ -159,11 +180,8 @@ test.describe('流式：每条预设自己的开关', () => {
     let stored = await readStorage(page, KEYS.presets)
     expect(stored[0].streaming, '开了没落盘').toBe(true)
     expect(stored[1].streaming, '第二条不许跟着变').toBe(false)
-    // 全局那一格已经不写：设置页的开关改了落的是预设表，不是 `Settings.streaming`
-    expect(
-      Object.prototype.hasOwnProperty.call((await readStorage(page, KEYS.settings)) ?? {}, 'streaming'),
-      '预设开关不许顺手写全局设置',
-    ).toBe(false)
+    // 全局那一格已经不写：设置页的开关改了落的是预设表，`tg2.settings` 一个字节都不许动
+    expect(await readRaw(page, KEYS.settings), '预设开关改写了 tg2.settings').toBe(settingsBefore)
 
     await page.reload()
     await expect(firstBox, '刷新后第一条的开关没从盘上读回来').toBeChecked()
@@ -191,6 +209,25 @@ test.describe('流式：每条预设自己的开关', () => {
       page.locator(`[data-preset="${stored[2].id}"] ${PRESET_STREAMING}`),
       '新建预设的复选框默认应当是关',
     ).not.toBeChecked()
+  })
+
+  // 评审 P3-3：把 `checked` 的判据从 `=== true` 改成 `!== false`，前两条（默认 / 新建）仍会绿，
+  // 只有「旧预设缺字段」这一条能翻面 —— 所以它必须单独在。
+  test('旧预设缺 streaming ⇒ 复选框不勾，且这块字段不会被顺手迁移出来', async ({ page }) => {
+    await boot(page, { hash: route.settings, storage: { [KEYS.presets]: [LEGACY_PRESET] } })
+    await expect(page.locator('[data-page="settings"]')).toBeVisible()
+
+    const box = page.locator(`[data-preset="${LEGACY_PRESET.id}"] ${PRESET_STREAMING}`)
+    await expect(box, '旧预设也要有这一格复选框').toHaveCount(1)
+    await expect(box, '旧预设缺 streaming，复选框应当是关').not.toBeChecked()
+    expect(await streamingLabelOf(page, LEGACY_PRESET.id), '旧预设那一条的文案也要对').toBe(STREAMING_LABEL)
+
+    // 不迁移：读页面不会给旧预设补上 `streaming` 这一格
+    const [stored] = await readStorage(page, KEYS.presets)
+    expect(
+      Object.prototype.hasOwnProperty.call(stored, 'streaming'),
+      '旧预设被顺手迁移出了 streaming 字段（定形说不迁移）',
+    ).toBe(false)
   })
 })
 

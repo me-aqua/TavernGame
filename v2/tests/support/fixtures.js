@@ -39,6 +39,32 @@ export const MOCK_PRESET_B = { ...MOCK_PRESET, id: 'p-mock-b', name: 'mock-b' }
 export const OPENING_PROMPT = { id: 'opening', title: 'opening', body: '' }
 
 /**
+ * 每张卡都带的第二块固定提示词「前置注入」（`PRE_INJECT_PROMPT_ID`）：
+ * 位置固定在「开场」之后，正文非空时作为 **system 消息** 放在对话最前面。
+ *
+ * ⚠️ 刻意**不**塞进 `makeCard()`：`makeCard()` 是**旧卡**的形状（这份夹具在本次改动之前就长这样），
+ *    而「旧卡缺这一块 ⇒ 读入时补在开场后」正是要判的那一条。要「已经有这一块」的卡就用
+ *    `withPreInjection()` —— 两个方向都得有得选。
+ */
+export const PRE_INJECT_PROMPT = { id: 'pre-inject', title: 'pre-inject', body: '' }
+
+/**
+ * 给一张卡带上「前置注入」（插在「开场」之后，正文按参数）。
+ * 已经带了的卡原样返回一份拷贝（不插第二块）—— 调用方可以反复套。
+ */
+export function withPreInjection(card, body = '') {
+  const prompts = card.prompts.map((prompt) => ({ ...prompt }))
+  if (!prompts.some((prompt) => prompt.id === PRE_INJECT_PROMPT.id)) {
+    const at = prompts.findIndex((prompt) => prompt.id === OPENING_PROMPT.id)
+    prompts.splice(at + 1, 0, { ...PRE_INJECT_PROMPT })
+  }
+  return {
+    ...card,
+    prompts: prompts.map((prompt) => (prompt.id === PRE_INJECT_PROMPT.id ? { ...prompt, body } : prompt)),
+  }
+}
+
+/**
  * 一条工作流节点（默认值 = 契约 §2.1 表里最简的那一列）。
  * 🔴 **没有 `presetId`**：模型绑定住在 `tg2.nodeModels`（§2.5），不在卡里。
  * 🔴 `readsUpstream` 是**节点 id 数组**（读哪些前面节点的输出），不是布尔。

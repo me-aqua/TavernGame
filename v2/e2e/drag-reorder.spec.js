@@ -42,6 +42,7 @@ import {
   readRaw,
   readStorage,
   route,
+  withPreInjection,
 } from './support/app.js'
 import { DRAG_CARD_ID, dragCard } from './support/drag-card.js'
 import { dragRow } from './support/drag-gestures.js'
@@ -171,7 +172,9 @@ const INITIAL_ROOT_WORLD = {
 
 /** 开卡编辑器（种夹具卡 + mock 预设，直接进 `#/edit/:cardId`）；返回种下去的那张卡 */
 async function openEditor(page) {
-  const card = dragCard()
+  // 按**现在**的卡形状种（含预置块）：本文件好几条判据量「保存下来的就是种下去的那张」，
+  // 种一张缺预置块的老卡会被读路径补一块，看起来就像「拖拽动了别的格子」
+  const card = withPreInjection(dragCard())
   await boot(page, {
     storage: { [KEYS.cards]: [card], [KEYS.presets]: [MOCK_PRESET] },
     hash: route.edit(CARD_ID),
@@ -186,7 +189,8 @@ async function openEditor(page) {
  * 存档的 `tree` 由 `makeSave` 按根 `initial` 摊平（与「新建存档」同一个口径），`cardSnapshot` 是卡的深拷贝。
  */
 async function openSaveEditor(page) {
-  const card = dragCard()
+  // 同 `openEditor`：快照也要按现在的卡形状种，否则保存写回的那份快照会与种下去的不同
+  const card = withPreInjection(dragCard())
   const save = makeSave(card, { id: SAVE_ID, name: 'drag save' })
   await boot(page, {
     storage: { [KEYS.cards]: [card], [KEYS.saves]: [save], [KEYS.presets]: [MOCK_PRESET] },
@@ -423,12 +427,14 @@ test.describe('左栏状态树 · 被拒的拖拽不许写', () => {
 })
 
 test.describe('右栏公共提示词 · 拖拽换序', () => {
-  test('`开场` 固定第一、不是拖源；其余块带钩子 + draggable', async ({ page }) => {
+  test('`开场` / `前置注入` 固定在最前、都不是拖源；玩家自己加的块带钩子 + draggable', async ({ page }) => {
     await openEditor(page)
-    await expectPromptIds(page, ['opening', 'pr1', 'pr2'], '开场必须排第一')
+    await expectPromptIds(page, ['opening', 'pre-inject', 'pr1', 'pr2'], '两块固定的必须排最前')
 
-    await expect(page.locator(`${block('opening')}[data-prompt-drag]`), '开场不可拖').toHaveCount(0)
-    await expect(page.locator(`${block('opening')}[draggable="true"]`), '开场不可拖').toHaveCount(0)
+    for (const id of ['opening', 'pre-inject']) {
+      await expect(page.locator(`${block(id)}[data-prompt-drag]`), `${id} 不可拖`).toHaveCount(0)
+      await expect(page.locator(`${block(id)}[draggable="true"]`), `${id} 不可拖`).toHaveCount(0)
+    }
 
     for (const id of ['pr1', 'pr2']) {
       await expect(
@@ -438,20 +444,24 @@ test.describe('右栏公共提示词 · 拖拽换序', () => {
     }
   })
 
-  test('换序：pr2 拖到 pr1 前面，id 不变、开场仍在第一；保存后刷新保持', async ({ page }) => {
+  test('换序：pr2 拖到 pr1 前面，id 不变、两块固定的仍在最前；保存后刷新保持', async ({ page }) => {
     await openEditor(page)
     await dragRow(page, block('pr2'), block('pr1'), 'before')
-    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], 'pr2 应该排到 pr1 前面，开场不动')
+    await expectPromptIds(
+      page,
+      ['opening', 'pre-inject', 'pr2', 'pr1'],
+      'pr2 应该排到 pr1 前面，两块固定的不动',
+    )
 
     await saveCard(page)
     const saved = await cardOf(page)
     expect(
       saved.prompts.map((item) => item.id),
       '提示词 id 换序后不变',
-    ).toEqual(['opening', 'pr2', 'pr1'])
+    ).toEqual(['opening', 'pre-inject', 'pr2', 'pr1'])
 
     await reloadEditor(page)
-    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '刷新后顺序仍保持')
+    await expectPromptIds(page, ['opening', 'pre-inject', 'pr2', 'pr1'], '刷新后顺序仍保持')
   })
 
   test('别的块插不到 `开场` 前面：零写入；随后合法换序照常生效（阳性对照）', async ({ page }) => {
@@ -472,7 +482,7 @@ test.describe('右栏公共提示词 · 拖拽换序', () => {
     expect(await readStorage(page, KEYS.cards), '草稿里不能留半截换序').toEqual([card])
 
     await dragRow(page, block('pr2'), block('pr1'), 'before')
-    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '阳性对照：换序必须真的生效')
+    await expectPromptIds(page, ['opening', 'pre-inject', 'pr2', 'pr1'], '阳性对照：换序必须真的生效')
   })
 })
 
@@ -507,14 +517,20 @@ test.describe('存档编辑器 · 状态树锁死、提示词仍可拖', () => {
 
     // 阳性对照：同一页的拖拽管线是活的（右栏提示词可拖）—— 状态行的「没动」不是「JS 没跑」
     await dragRow(page, block('pr2'), block('pr1'), 'before')
-    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '阳性对照：同一页的提示词拖拽必须生效')
+    await expectPromptIds(
+      page,
+      ['opening', 'pre-inject', 'pr2', 'pr1'],
+      '阳性对照：同一页的提示词拖拽必须生效',
+    )
   })
 
   test('提示词块仍可拖：换序只进这一份 cardSnapshot，刷新保持', async ({ page }) => {
     await openSaveEditor(page)
     const rawCards = await readRaw(page, KEYS.cards)
 
-    await expect(page.locator(`${block('opening')}[data-prompt-drag]`), '开场不可拖').toHaveCount(0)
+    for (const id of ['opening', 'pre-inject']) {
+      await expect(page.locator(`${block(id)}[data-prompt-drag]`), `${id} 不可拖`).toHaveCount(0)
+    }
     for (const id of ['pr1', 'pr2']) {
       await expect(
         page.locator(`${block(id)}[data-prompt-drag="${id}"][draggable="true"]`),
@@ -522,16 +538,16 @@ test.describe('存档编辑器 · 状态树锁死、提示词仍可拖', () => {
       ).toHaveCount(1)
     }
 
-    await expectPromptIds(page, ['opening', 'pr1', 'pr2'], '开场必须排第一')
+    await expectPromptIds(page, ['opening', 'pre-inject', 'pr1', 'pr2'], '两块固定的排在前面')
     await dragRow(page, block('pr2'), block('pr1'), 'before')
-    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], 'pr2 应该排到 pr1 前面')
+    await expectPromptIds(page, ['opening', 'pre-inject', 'pr2', 'pr1'], 'pr2 应该排到 pr1 前面')
 
     await saveCard(page)
     const [saved] = await readStorage(page, KEYS.saves)
     expect(
       saved.cardSnapshot.prompts.map((item) => item.id),
       '换序写进这一份快照',
-    ).toEqual(['opening', 'pr2', 'pr1'])
+    ).toEqual(['opening', 'pre-inject', 'pr2', 'pr1'])
     expect(
       saved.cardSnapshot.state.map((item) => item.code),
       '提示词换序不该动状态树',
@@ -539,7 +555,7 @@ test.describe('存档编辑器 · 状态树锁死、提示词仍可拖', () => {
     expect(await readRaw(page, KEYS.cards), '存档编辑器不写 tg2.cards').toBe(rawCards)
 
     await reloadEditor(page)
-    await expectPromptIds(page, ['opening', 'pr2', 'pr1'], '刷新后顺序仍保持')
+    await expectPromptIds(page, ['opening', 'pre-inject', 'pr2', 'pr1'], '刷新后顺序仍保持')
   })
 })
 

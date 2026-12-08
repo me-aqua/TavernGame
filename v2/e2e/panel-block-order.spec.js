@@ -37,6 +37,7 @@ import {
   readStorage,
   route,
   saveCard,
+  withPreInjection,
 } from './support/app.js'
 import { dragRow } from './support/drag-gestures.js'
 import { panel, panelCard } from '../tests/support/panels-fixtures.js'
@@ -63,20 +64,24 @@ const gameRow = (key) => `${PLAY_PANEL} [data-panel-row="${key}"]`
 
 /** 一张测试卡：左表一块面板（`items` / `blockOrder` 由用例给） */
 function e2eCard({ items = ['1.1'], blockOrder } = {}) {
-  return panelCard({
-    id: CARD_ID,
-    name: '块序卡',
-    panels: {
-      left: [
-        panel('panel-1', {
-          name: '世界',
-          items,
-          ...(blockOrder === undefined ? {} : { blockOrder }),
-        }),
-      ],
-      right: [],
-    },
-  })
+  // 按**现在**的卡形状种（含前置注入）：本文件几条判据量「存档写回时卡快照一个字不动」，
+  // 缺预置块的老卡会在读入时被补一块，看起来就像存档把卡快照改了
+  return withPreInjection(
+    panelCard({
+      id: CARD_ID,
+      name: '块序卡',
+      panels: {
+        left: [
+          panel('panel-1', {
+            name: '世界',
+            items,
+            ...(blockOrder === undefined ? {} : { blockOrder }),
+          }),
+        ],
+        right: [],
+      },
+    }),
+  )
 }
 
 /** 进编辑器、选中面板；返回种进去的那份存档（判「存档没被动过」用） */

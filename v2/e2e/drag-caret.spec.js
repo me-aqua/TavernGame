@@ -227,7 +227,9 @@ test.describe('落点插入线 · 右栏提示词', () => {
 
     await dropDrag(page, block('pr1'), 'before')
     await expectNoCaret(page, '落下之后不能留着插入线')
-    await expect.poll(() => promptIds(page), '阳性对照：这一拖真的换了序').toEqual(['opening', 'pr2', 'pr1'])
+    await expect
+      .poll(() => promptIds(page), '阳性对照：这一拖真的换了序')
+      .toEqual(['opening', 'pre-inject', 'pr2', 'pr1'])
   })
 
   test('`dragend` 收尾也要收线（没有落下，块顺序不变）', async ({ page }) => {

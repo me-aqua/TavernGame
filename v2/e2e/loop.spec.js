@@ -78,10 +78,16 @@ test('建卡 → 编内容 → 存档 → 三回合 → 刷新还在', async ({ 
   expect(cards[0].chain[2].readsUpstream, '新卡的输出节点默认读判定节点').toEqual(['check'])
   expect(cards[0].state[1].initial['1']).toBe('VAL_PLACE_A1')
   expect(cards[0].state[2].initial['2']).toBe('VAL_MOOD_B2')
-  // 每张卡自带「开场」，且**排第一**（`cards.ts` 的 `freshCard`）
-  expect(cards[0].prompts.map((prompt) => prompt.id)).toEqual(['opening', 'pr1', 'pr2'])
-  expect(cards[0].prompts.map((prompt) => prompt.body)).toEqual(['', 'BODY_ONE', 'BODY_TWO'])
-  expect(cards[0].prompts.map((prompt) => prompt.title)).toEqual(['开场', 'tone', 'style'])
+  // 每张卡自带「开场」与「前置注入」，且**排在最前**（`cards.ts` 的 `freshCard`）
+  expect(cards[0].prompts.map((prompt) => prompt.id)).toEqual(['opening', 'pre-inject', 'pr1', 'pr2'])
+  expect(cards[0].prompts.map((prompt) => prompt.body)).toEqual(['', '', 'BODY_ONE', 'BODY_TWO'])
+  expect(cards[0].prompts.map((prompt) => prompt.title).slice(2), '玩家自己起的两块名字').toEqual([
+    'tone',
+    'style',
+  ])
+  for (const title of cards[0].prompts.slice(0, 2).map((prompt) => prompt.title)) {
+    expect(title, '两块固定的标题来自文案表，不该是空串').not.toBe('')
+  }
   const injected = cards[0].chain.find((node) => node.id === 'check')
   expect(injected.writable).toContain('1')
   expect(cards[0].chain).toHaveLength(3)

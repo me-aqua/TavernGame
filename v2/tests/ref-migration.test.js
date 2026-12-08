@@ -22,7 +22,7 @@ import {
   nestedItems,
   withInitialValue,
 } from './support/array-fixtures.js'
-import { fakeBackend, makeCard } from './support/fixtures.js'
+import { fakeBackend, makeCard, withPreInjection } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
 const loadStorage = () => loadModule('core/storage.ts', () => import('../src/core/storage.ts'))
@@ -139,7 +139,9 @@ describe('旧卡迁移 · loadCards / loadCardById / loadCardEntries', () => {
   })
 
   it('全部 item 都已带 id 的卡：加载后逐字节等于盘上（不重排、不改名、不重编号）', async () => {
-    const card = holdCard()
+    // 种**现在**形状的卡（含 pre-inject）：这一条量的是「id 都齐了 ⇒ 一个字都不改」，
+    // 旧卡缺 pre-inject 的补块判在 `pre-inject.test.js`，别混进来
+    const card = withPreInjection(holdCard())
     const storage = await storageWith({ [KEYS.cards]: JSON.stringify([card]) })
     expect(storage.loadCards()).toEqual([card])
   })
@@ -209,7 +211,9 @@ describe('旧卡迁移 · loadCards / loadCardById / loadCardEntries', () => {
   })
 
   it('不碰卡里别的格子：chain / prompts / 非数组值逐字保留', async () => {
-    const card = oldCard()
+    // 除了「item 缺 id」之外，这张卡按**现在**的形状种（含 pre-inject）：
+    // 这一条量的是「迁移只碰数组 item 的 id」，别让补提示词块混进 prompts 那半个断言
+    const card = withPreInjection(oldCard())
     const storage = await storageWith({ [KEYS.cards]: JSON.stringify([card]) })
     const [loaded] = storage.loadCards()
     expect(loaded.chain).toEqual(card.chain)
@@ -300,7 +304,9 @@ describe('旧存档迁移 · loadSaves / loadSaveById / loadSaveEntries', () => 
 
 describe('迁移不越界 · 别的卡 / 别的数据不受影响', () => {
   it('一张旧卡 + 一张新卡同盘：新的那张逐字节不变，旧的那张补 id（互不影响）', async () => {
-    const fresh = makeCard()
+    // 「新卡」按现在的形状种（含 pre-inject）：这张的判据是**别的卡一个字都不许动**，
+    // 它自己缺块的话，读回来会被补一块，看起来就像「迁移动了无辜的卡」
+    const fresh = withPreInjection(makeCard())
     const storage = await storageWith({ [KEYS.cards]: JSON.stringify([oldCard(), fresh]) })
     const loaded = storage.loadCards()
     expect(loaded[1], '已带 id 的卡逐字节不变').toEqual(fresh)

@@ -15,24 +15,28 @@ import {
   MOCK_PRESET,
   MOCK_PRESET_B,
   OPENING_PROMPT,
+  PRE_INJECT_PROMPT,
   freshCard,
   makeCard,
   makeNode,
   makeSave,
   nodeModelsFor,
   turnEvents,
+  withPreInjection,
 } from '../../tests/support/fixtures.js'
 
 export {
   MOCK_PRESET,
   MOCK_PRESET_B,
   OPENING_PROMPT,
+  PRE_INJECT_PROMPT,
   freshCard,
   makeCard,
   makeNode,
   makeSave,
   nodeModelsFor,
   turnEvents,
+  withPreInjection,
 }
 
 /** 线上/本地产物都挂在这个路径下（`v2/vite.config.mjs` 的 base） */
@@ -381,8 +385,11 @@ export function slowMock(delayMs = 40) {
 /**
  * OpenAI 风格的 SSE 正文（只发正文增量）—— 给 `page.route` 顶替服务商用。
  * 与真实服务商同一形状：`data: {...chunk}` 若干帧 + `data: [DONE]`。
+ *
+ * `call` 可选：给了就在正文之后补一帧 `tool_calls`（流式通道里的工具调用），
+ * 收尾帧的 `finish_reason` 跟着变成 `tool_calls` —— 「流式 + 工具调用」的用例靠它。
  */
-export function openAiSse(chunks) {
+export function openAiSse(chunks, call = null) {
   const frames = chunks.map((text) =>
     JSON.stringify({
       id: 'chatcmpl-1',
@@ -392,13 +399,39 @@ export function openAiSse(chunks) {
       choices: [{ index: 0, delta: { content: text }, finish_reason: null }],
     }),
   )
+  if (call !== null) {
+    frames.push(
+      JSON.stringify({
+        id: 'chatcmpl-1',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'fake-model',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: call.name, arguments: JSON.stringify(call.args) },
+                },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      }),
+    )
+  }
   frames.push(
     JSON.stringify({
       id: 'chatcmpl-1',
       object: 'chat.completion.chunk',
       created: 1,
       model: 'fake-model',
-      choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+      choices: [{ index: 0, delta: {}, finish_reason: call === null ? 'stop' : 'tool_calls' }],
     }),
   )
   return frames.map((frame) => `data: ${frame}\n\n`).join('') + 'data: [DONE]\n\n'

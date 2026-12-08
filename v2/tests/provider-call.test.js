@@ -19,118 +19,21 @@
  *    所以 `fetch` 被一层只改 origin 的转发器接到本地 server（`redirectFetch`）——
  *    除 host 以外的请求（方法 / 头 / body）原样过去。
  */
-import { createServer } from 'node:http'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeCard, makeSave, nodeModelsFor } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
+// 本地假服务商只有一份（`provider-pre-inject.test.js` 用的是同一条）：这里不再抄第二份
+import {
+  JSON_TEXT,
+  JSON_USAGE,
+  STREAM_TEXT,
+  STREAM_USAGE,
+  startProviderServer,
+} from './support/provider-server.js'
 
 const DEEPSEEK_HOST = 'api.deepseek.com'
-const JSON_TEXT = 'OUT_JSON'
-const STREAM_TEXT = 'ALPHABETA'
-const JSON_USAGE = { inputTokens: 11, outputTokens: 7, totalTokens: 18 }
-const STREAM_USAGE = { inputTokens: 5, outputTokens: 3, totalTokens: 8 }
 /** DeepSeek 的 `reasoning_effort` 只认这三档（顺序 = 强弱） */
 const DEEPSEEK_EFFORTS = ['low', 'high', 'max']
-
-/** 一帧 SSE（`usage` 挂在收尾帧上，OpenAI 形状里这是允许的） */
-function sseFrame(delta, finishReason = null, usage) {
-  return `data: ${JSON.stringify({
-    id: 'chatcmpl-1',
-    object: 'chat.completion.chunk',
-    created: 1,
-    model: 'fake-model',
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-    ...(usage ? { usage } : {}),
-  })}\n\n`
-}
-
-/** 流式回复：两段正文 + 收尾帧（带 usage） */
-function sseBody() {
-  return (
-    sseFrame({ content: 'ALPHA' }) +
-    sseFrame({ content: 'BETA' }) +
-    sseFrame({}, 'stop', { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 }) +
-    'data: [DONE]\n\n'
-  )
-}
-
-/**
- * 非流式回复：正文 + 一个工具调用（工具名按请求体里**实际给了哪些工具**选，
- * 这样同一条 server 既能喂 callProvider 的定向用例，也能喂 runTurn 的四节点回合）。
- */
-function jsonBody(body) {
-  const names = (body.tools ?? []).map((tool) => tool.function?.name)
-  const call = names.includes('advance_time')
-    ? { name: 'advance_time', arguments: JSON.stringify({ amount: 1, unit: 'day' }) }
-    : names.includes('write_state')
-      ? { name: 'write_state', arguments: JSON.stringify({ path: '1', value: JSON_TEXT }) }
-      : null
-  return JSON.stringify({
-    id: 'chatcmpl-1',
-    object: 'chat.completion',
-    created: 1,
-    model: 'fake-model',
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: 'assistant',
-          content: JSON_TEXT,
-          ...(call
-            ? {
-                tool_calls: [
-                  {
-                    id: 'call_1',
-                    type: 'function',
-                    function: { name: call.name, arguments: call.arguments },
-                  },
-                ],
-              }
-            : {}),
-        },
-        finish_reason: 'stop',
-      },
-    ],
-    usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
-  })
-}
-
-/**
- * 本地 mock 服务商：记下每个请求的 body，`stream:true` 回 SSE、其余回 JSON。
- * 返回的 `requests` 是断言用的读数（按请求顺序）。
- */
-async function startProviderServer() {
-  const requests = []
-  const server = createServer((request, response) => {
-    let raw = ''
-    request.setEncoding('utf8')
-    request.on('data', (chunk) => {
-      raw += chunk
-    })
-    request.on('end', () => {
-      const body = JSON.parse(raw)
-      requests.push({ url: request.url, headers: request.headers, body })
-      if (body.stream === true) {
-        response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-        response.end(sseBody())
-        return
-      }
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(jsonBody(body))
-    })
-  })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const port = server.address().port
-  return {
-    requests,
-    port,
-    localBaseUrl: `http://127.0.0.1:${port}/v1`,
-    close: async () => {
-      server.closeAllConnections()
-      await new Promise((resolve) => server.close(resolve))
-    },
-  }
-}
 
 /** 真 DeepSeek 主机名 → 本地 server 的转发器（只改 origin；其余原样） */
 let redirectPort = 0

@@ -33,6 +33,7 @@ import {
   nodeModelsFor,
   readRaw,
   readStorage,
+  withPreInjection,
 } from './support/app.js'
 
 const CARD_ID = 'c1'
@@ -64,7 +65,9 @@ async function rawSnapshot(page) {
 
 /** 一份合法的卡文件：id 是「别的机器上那张卡」的 id，名字与正文都带记号 */
 function cardFile() {
-  const base = makeCard({ id: 'c-from-file', name: 'IMPORTED_CARD' })
+  // 导出 → 导入之间走的就是「现在的卡」：种/存的那一份也按现在的形状（含前置注入），
+  // 否则导入时读路径补一块，`imported.prompts === fileCard.prompts` 这条会量到迁移而不是导入
+  const base = withPreInjection(makeCard({ id: 'c-from-file', name: 'IMPORTED_CARD' }))
   return {
     ...base,
     state: base.state.map((element) =>
@@ -139,8 +142,8 @@ test('位置：导入紧跟「恢复内置样例」；导出夹在「改名」�
 test('导出：单张卡对象（不是数组），名字 / 内容 / schemaVersion / id 都在，文件名用净化后的卡名 + .json', async ({
   page,
 }) => {
-  const card = makeCard({ name: 'Export / Probe: One' })
-  const other = makeCard({ id: 'c2', name: 'other card' })
+  const card = withPreInjection(makeCard({ name: 'Export / Probe: One' }))
+  const other = withPreInjection(makeCard({ id: 'c2', name: 'other card' }))
   // 应用写进 a.download 的**原名**（浏览器会再净化一次，那一层不算应用的功劳）——
   // init script 必须在导航前装上
   await page.addInitScript(`
@@ -202,7 +205,9 @@ test('导出：单张卡对象（不是数组），名字 / 内容 / schemaVersi
 })
 
 test('导入成功：追加一张新卡（新 runtime id），名字 / 内容保留，原卡不动，落盘并被选中', async ({ page }) => {
-  const existing = makeCard()
+  // 已有的卡按现在的形状种：这条量「导入只追加、原卡一个字不动」，
+  // 缺前置注入的老卡会在导入写回时被补一块，看起来就像被改写了
+  const existing = withPreInjection(makeCard())
   const fileCard = cardFile()
   await boot(page, { storage: seed(existing) })
   const before = await rawSnapshot(page)

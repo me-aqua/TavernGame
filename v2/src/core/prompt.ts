@@ -1,7 +1,8 @@
 /**
  * 提示词拼装（CONTRACT §5）。一个节点拼一次，六段按固定顺序进来，每段自带标记：
  *
- *   1. `<公共提示词·{title}>` + 正文（`prompts[].id ∈ node.reads` 的那些，`body` 逐字，**一块一个标记**）
+ *   1. `<公共提示词·{title}>` + 正文（`prompts[].id ∈ node.reads` 的那些，`body` 逐字，**一块一个标记**）；
+ *      唯一的例外是「前置注入」`pre-inject`：它永远不进这一段，正文由 provider 当 system 消息发出去。
  *   2. `<世界状态树>` + 读到的每个状态元素一行 `- <code>「<name>」：<JSON>`（`state[].code ∈ node.reads`）；
  *      JSON 的键是**中文名**：自身值 `"自身"`、子字段是元素 `name`（没有 `"0"` / `"1"` 这种 code 键）；
  *      数组 = item 列表、**字典 = 条目列表**（每条带 `id` + 键值中文名 + 模板字段中文名）；
@@ -35,7 +36,7 @@ import type {
   TraceToolCall,
   Tree,
 } from './types'
-import { OPENING_PROMPT_ID } from './schema'
+import { OPENING_PROMPT_ID, PRE_INJECT_PROMPT_ID } from './schema'
 import {
   arrayRootOf,
   childrenOf,
@@ -729,8 +730,11 @@ function toolCallLineOf(call: TraceToolCall): string {
 export function buildPrompt({ card, save, node, action, outputs, toolCalls = {} }: BuildPromptArgs): string {
   const blocks: string[] = []
 
-  // 公共提示词：一块一个标记；正文为空的那一块没有东西可读，标记也不留
+  // 公共提示词：一块一个标记；正文为空的那一块没有东西可读，标记也不留。
+  // 「前置注入」不算公共提示词（它在 `reads` 里也没有开关）：正文由 provider 当 system 消息发在最前面，
+  // 拼进 user 文本就会发两遍 —— 所以这里**无条件跳过**（点了 `reads` 也一样）。
   for (const prompt of card.prompts) {
+    if (prompt.id === PRE_INJECT_PROMPT_ID) continue
     if (node.reads.includes(prompt.id) && prompt.body !== '') {
       blocks.push(`<${t('prompt.publicBlock', { title: prompt.title })}>\n${prompt.body}`)
     }

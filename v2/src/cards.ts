@@ -5,7 +5,7 @@
  * 抄两份迟早会分叉（一份改了初值默认，另一份没改）。
  */
 import type { Card, PromptBlock, StateElement } from './core/types'
-import { OPENING_PROMPT_ID } from './core/schema'
+import { OPENING_PROMPT_ID, PRE_INJECT_PROMPT_ID } from './core/schema'
 import { NO_HOLIDAYS } from './core/holidays'
 import { defaultTimeOf } from './core/statetree'
 import { t } from './i18n'
@@ -13,6 +13,14 @@ import { t } from './i18n'
 // 造一块「开场」：标题是数据，所以「建卡」这一处写进卡一次
 function openingBlock(): PromptBlock {
   return { id: OPENING_PROMPT_ID, title: t('card.openingTitle'), body: '' }
+}
+
+/**
+ * 造一块「前置注入」（排在开场之后，正文从空开始 —— 玩家自己写）。
+ * 老卡 / 旧存档快照缺这一块时，`core/item-migration` 也用这一份补（标题只在这里定）。
+ */
+export function preInjectBlock(): PromptBlock {
+  return { id: PRE_INJECT_PROMPT_ID, title: t('card.preInjectTitle'), body: '' }
 }
 
 /** 新建卡的默认三节点：id 与 name 都固定（CONTRACT §2.1 的表） */
@@ -52,7 +60,7 @@ const DEFAULT_CHAIN: Card['chain'] = [
   },
 ]
 
-// 新建一张卡：只有一个时间元素（年-分钟模式、三组节日都不勾）、一块「开场」提示词、契约 §2.1 那三个固定节点
+// 新建一张卡：只有一个时间元素（年-分钟模式、三组节日都不勾）、「开场」与「前置注入」两块提示词、契约 §2.1 那三个固定节点
 export function freshCard(id: string, name: string): Card {
   return {
     schemaVersion: 1,
@@ -76,7 +84,7 @@ export function freshCard(id: string, name: string): Card {
       writable: [...node.writable],
       readsUpstream: [...node.readsUpstream],
     })),
-    prompts: [openingBlock()],
+    prompts: [openingBlock(), preInjectBlock()],
     panels: { left: [], right: [] },
   }
 }

@@ -37,6 +37,7 @@ import {
   nodeModelsFor,
   readRaw,
   readStorage,
+  withPreInjection,
 } from './support/app.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -51,8 +52,10 @@ const RUNTIME_ID = /^c-[0-9a-f-]{36}$/
  * 两张卡是为了钉「追加在末尾、已有顺序不动」；存档 / 模型映射专门用来量「恢复没碰它们」。
  */
 function seed() {
-  const first = makeCard()
-  const second = makeCard({ id: 'c2', name: 'other card' })
+  // 已有的两张按**现在**的卡形状种（含前置注入）：恢复按钮写回的是「读进来的那张表」，
+  // 缺预置块的老卡会被补一块，看起来就像恢复改写了它们
+  const first = withPreInjection(makeCard())
+  const second = withPreInjection(makeCard({ id: 'c2', name: 'other card' }))
   return {
     [KEYS.cards]: [first, second],
     [KEYS.saves]: [makeSave(first)],
