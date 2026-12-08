@@ -1,5 +1,5 @@
 /**
- * 「别再等了」的 deadline（60 秒硬上限）。
+ * 「别再等了」的 deadline（120 秒硬上限）。
  *
  * 为什么单独一个模块、而且**静态** import：这颗定时器必须在**发起请求的那一刻**就存在，
  * 不能挂在「按需加载的 provider 块」后面 —— 否则「超时」这件事要等 chunk 下载完才开始计时，
@@ -10,14 +10,14 @@
  */
 
 /** 一次 provider 调用的硬上限（毫秒） */
-export const PROVIDER_TIMEOUT_MS = 60_000
+export const PROVIDER_TIMEOUT_MS = 120_000
 
 export interface Deadline {
   /** 到点会 abort；调用方把它与玩家自己的 signal 合流后交给网络层 */
   signal: AbortSignal
   /** 这次 abort 是不是 deadline 干的（合流之后分不出来，所以要留一个读数） */
   expired(): boolean
-  /** 摘掉定时器（正常收尾也要摘，否则一颗 60 秒的定时器会拖着页面） */
+  /** 摘掉定时器（正常收尾也要摘，否则一颗 120 秒的定时器会拖着页面） */
   clear(): void
 }
 

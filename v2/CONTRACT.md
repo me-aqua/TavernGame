@@ -365,8 +365,8 @@ export { elementOfPath }   // 转出 `statetree` 那一份（老的调用方从�
 - **`messages` 的形状**（前置注入，2026-12-08）：`callProvider({ ..., preInjection })` 收到卡上 `pre-inject` 那一块的正文；**非空（`trim()` 后）** ⇒ `messages = [{ role:'system', content: <正文> }, { role:'user', content: <提示词> }]`；**空串 / 纯空白 / 没给** ⇒ 只有 `[{ role:'user', content: <提示词> }]`（不发空 system 消息，老调用方不传它照旧）。引擎整回合只从卡上取一次正文，**只有当前节点 `reads` 含 `pre-inject` 时**才把它交给 provider（节点关掉 ⇒ 传空串，只发 user）；打开的节点**每次重试**都用同一段（重试只改 user 提示词末尾的失败块，§4.6）；正文逐字发出去，不做 trim。除了这一条前置注入，不发别的 system 消息。**AI SDK 7 默认拒绝 `messages` 里的 system 消息**（`AI_InvalidPromptError`）⇒ `generateText` / `streamText` 都显式传 `allowSystemInMessages: true`，请求体第一格才是 `{ role:'system' }`；不走 `instructions`（那条只是 SDK 自己的另一条拼装路径，`messages` 的字面形状就钉不住了）。
 - **思考档位**：`preset.reasoning` 必须进请求。DeepSeek（host = `api.deepseek.com`）：off ⇒ `thinking: {type:'disabled'}` 且删掉 `reasoning_effort`；low / medium / high ⇒ `thinking:{type:'enabled'}` + `reasoning_effort: low|medium|high`。其他 OpenAI-compatible：`reasoning_effort: none|low|medium|high`。找不到字段 / 档位时如实记 `trace.thinking=''`，不补、不猜。
 - `apiKey` 为空 ⇒ **不发请求**，直接 `E_PROVIDER`（消息说明「没填 Key」+ 下一步指向设置页）。
-- 4xx / 5xx / 断网 / DNS 失败 / 60 秒超时 ⇒ `E_PROVIDER`；玩家中止仍归 `E_ABORTED`；上游报文原样塞进 `detail.upstream`，界面**不许**只显示英文原文。
-- 60 秒 deadline 在 import provider **之前**由 `deadline.ts` 起（玩家 signal 与 deadline 合流；到点先置 `expired` 再 abort）。
+- 4xx / 5xx / 断网 / DNS 失败 / 120 秒超时 ⇒ `E_PROVIDER`；玩家中止仍归 `E_ABORTED`；上游报文原样塞进 `detail.upstream`，界面**不许**只显示英文原文。
+- 120 秒 deadline 在 import provider **之前**由 `deadline.ts` 起（玩家 signal 与 deadline 合流；到点先置 `expired` 再 abort）。
 - **思考增量**：流式 `streamText({ includeRawChunks: true })` 从 `fullStream` 的 `raw` 分片取 `choices[0].delta.reasoning_content`（或 `reasoning`），并累加 `reasoning-delta`；非流式 `generateText` 取 `reasoningText`。两者都拼进 `ProviderReply.reasoning` → 该节点 `trace.thinking`；没有就是空串（不补、不猜）；mock 一律空串。**off 档不得把思考重新打开**（DeepSeek 必须同时删 `reasoning_effort`）。
 - `usage` 全 0 / 缺 ⇒ `null`；`tps` 量不出 ⇒ `null`（不拿 0 冒充）。
 
