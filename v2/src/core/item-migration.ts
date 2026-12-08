@@ -66,8 +66,8 @@ function normalizeTree(state: StateElement[], tree: Tree, prefer?: Tree): Tree {
 
 /**
  * 缺「前置注入」这一块 ⇒ 在开场之后补一块空正文（已在 ⇒ 一个字都不动，所以是幂等的）。
- * 卡上没有开场、或 `prompts` 不是一块块对象 ⇒ 原样跳过，交给校验器报
- * （坏卡不该在这里炸成 TypeError，那会让一条坏数据拖垮整页）。
+ * **卡上没有开场 ⇒ 一个字都不动**（这块只跟在开场后面；缺开场本身就是坏卡，交给校验器报，`§6.1`）。
+ * `prompts` 不是一块块对象 ⇒ 同样原样跳过 —— 坏卡不该在这里炸成 TypeError，那会让一条坏数据拖垮整页。
  */
 function addPreInject(card: Card): void {
   if (!Array.isArray(card.prompts)) return
@@ -75,6 +75,7 @@ function addPreInject(card: Card): void {
   if (!blocks.every((prompt) => isRecord(prompt))) return
   if (card.prompts.some((prompt) => prompt.id === PRE_INJECT_PROMPT_ID)) return
   const at = card.prompts.findIndex((prompt) => prompt.id === OPENING_PROMPT_ID)
+  if (at === -1) return
   card.prompts.splice(at + 1, 0, preInjectBlock())
 }
 

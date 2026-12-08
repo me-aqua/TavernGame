@@ -35,6 +35,7 @@ const loadSchema = () => loadModule('core/schema.ts', () => import('../src/core/
 const loadMigration = () =>
   loadModule('core/item-migration.ts', () => import('../src/core/item-migration.ts'))
 const loadPrompt = () => loadModule('core/prompt.ts', () => import('../src/core/prompt.ts'))
+const loadReorder = () => loadModule('core/reorder.ts', () => import('../src/core/reorder.ts'))
 
 /** 那一块注入：恰好一块，缺了 / 多了都当场说清 */
 function injectionOf(prompts) {
@@ -152,5 +153,54 @@ describe('buildPrompt：注入块不算普通公共提示词', () => {
 
     const prompt = await promptOf(card, node)
     expect(prompt, '点了 reads 就把它拼进 user 文本 ⇒ 同一段内容会发两遍').not.toContain(INJECT_BODY)
+  })
+})
+
+/**
+ * 右栏换序（`core/reorder.ts`）：两块固定块位置不许被「落到开场后面」这类合法落点挤开。
+ * 起点卡：`[opening, pre-inject, pr1, pr2]`。
+ */
+describe('reorderPrompt：落到「开场后面」= 落到两块固定块之后', () => {
+  it('pr1 拖到开场后面 ⇒ [opening, pre-inject, pr1, pr2]（不许停在两块中间）', async () => {
+    const { reorderPrompt } = await loadReorder()
+    const card = withPreInjection(makeCard())
+
+    const next = reorderPrompt(card, 'pr1', 'opening', 'after')
+    expect(
+      idsOf(next.prompts),
+      '「落到开场后面」把普通块塞进了开场与注入块中间 —— 注入块必须还钉在第二位',
+    ).toEqual(['opening', PRE_INJECT, 'pr1', 'pr2'])
+    // 别的块一个都不许丢、内容也不许被改写
+    expect(next.prompts.map((prompt) => prompt.body)).toEqual(card.prompts.map((prompt) => prompt.body))
+  })
+
+  it('插到注入块前面仍然被拒（核心 false + 抛 E_VALIDATION）；注入块自己也不是拖源', async () => {
+    const { canReorderPrompt, reorderPrompt } = await loadReorder()
+    const card = withPreInjection(makeCard())
+
+    expect(
+      canReorderPrompt(card, 'pr1', PRE_INJECT, 'before'),
+      '注入块前面不该有合法落点（canReorderPrompt 必须给 false）',
+    ).toBe(false)
+    expect(() => reorderPrompt(card, 'pr1', PRE_INJECT, 'before')).toThrowError(
+      expect.objectContaining({ code: 'E_VALIDATION' }),
+    )
+    // 反向：注入块自己当拖源也不许
+    expect(() => reorderPrompt(card, PRE_INJECT, 'pr1', 'after')).toThrowError(
+      expect.objectContaining({ code: 'E_VALIDATION' }),
+    )
+  })
+
+  it('阳性对照：pr1 拖到注入块后面是合法落点，顺序也就是它（这条证明换序管线还活着）', async () => {
+    const { canReorderPrompt, reorderPrompt } = await loadReorder()
+    const card = withPreInjection(makeCard())
+
+    expect(canReorderPrompt(card, 'pr1', PRE_INJECT, 'after')).toBe(true)
+    expect(idsOf(reorderPrompt(card, 'pr1', PRE_INJECT, 'after').prompts)).toEqual([
+      'opening',
+      PRE_INJECT,
+      'pr1',
+      'pr2',
+    ])
   })
 })

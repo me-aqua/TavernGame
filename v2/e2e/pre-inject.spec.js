@@ -22,6 +22,7 @@ import {
   makeCard,
   makeSave,
   MOCK_PRESET,
+  openAiSse,
   openStory,
   playTurn,
   PRE_INJECT_PROMPT,
@@ -243,6 +244,51 @@ test.describe('游戏页：注入正文走 system 前置', () => {
     // user 那一格确实是拼好的提示词（不是空串）：输出节点这一跳带着它自己的节点提示词
     expect(requests[3].messages[1].content, 'user 那一格不是拼好的提示词').toContain('NODE_OUT')
     await expect(page.locator('[data-line="narration"]')).toHaveText(OUTPUT_TEXT)
+  })
+
+  // 评审 P2-3：上面那条是**非流式**（generateText）。流式那条路（streamText）AI SDK 默认拒绝
+  // `messages` 里的 system 消息 —— 少了 `allowSystemInMessages` 请求根本发不出去，必须单独有一条判据。
+  test('真 provider + 流式预设：每个节点的请求仍是 [system 正文, user]，正文照样逐段出来', async ({
+    page,
+  }) => {
+    const requests = []
+    await page.route('**/chat/completions', async (intercepted) => {
+      requests.push(intercepted.request().postDataJSON())
+      await intercepted.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+        body: openAiSse(['ALPHA', 'BETA']),
+      })
+    })
+
+    const card = withPreInjection(makeCard(), PRELUDE)
+    await boot(page, {
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        // 四条预设都开流式 ⇒ 每一跳都走 streamText
+        [KEYS.presets]: [{ ...realPreset(), streaming: true }],
+      },
+    })
+    await openStory(page, CARD_ID, 's1')
+    await playTurn(page, 'act one', 1)
+
+    expect(requests, '四个节点各一次调用').toHaveLength(4)
+    for (const [index, body] of requests.entries()) {
+      expect(body.stream, `第 ${index + 1} 跳没走流式`).toBe(true)
+      expect(body.messages, `第 ${index + 1} 跳必须是「system + user」两条`).toHaveLength(2)
+      expect(body.messages[0], `第 ${index + 1} 跳的 messages[0] 必须是 system 前置`).toEqual({
+        role: 'system',
+        content: PRELUDE,
+      })
+      expect(body.messages[1].role, `第 ${index + 1} 跳的 messages[1] 必须是 user`).toBe('user')
+      expect(
+        body.messages[1].content,
+        `第 ${index + 1} 跳把注入正文混进了 user 文本（那样会发两遍）`,
+      ).not.toContain(PRELUDE)
+    }
+    // 流式正文拼起来就是叙事（证明这一回合真的跑完了、不是被 AI SDK 拒了之后吞掉）
+    await expect(page.locator('[data-line="narration"]')).toHaveText('ALPHABETA')
   })
 
   test('真 provider：注入正文是空（旧卡补出来的空块）⇒ 只发 user 一条', async ({ page }) => {

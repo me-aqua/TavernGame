@@ -27,7 +27,7 @@ import {
   withPreInjection,
 } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
-import { JSON_TEXT, jsonReply, startProviderServer } from './support/provider-server.js'
+import { JSON_TEXT, jsonReply, startProviderServer, STREAM_TEXT } from './support/provider-server.js'
 
 /** 注入正文的记号（只该出现在 system 那一格） */
 const PRELUDE = 'PRELUDE_BODY_MARK'
@@ -206,6 +206,98 @@ describe('引擎：每个节点、每次重试都带同一段 system 前置', ()
         (event) => event.type === 'trace' && event.detail.nodeId === 'time',
       ).detail
       expect(timeTrace.prompt, 'trace 里的提示词（= user 那一格）不许含前置正文').not.toContain(PRELUDE)
+    },
+    SERVER_TEST_TIMEOUT,
+  )
+})
+
+/**
+ * 流式（`streamText`）那条路（评审 P2-3：前面所有前置注入判据都是 `streaming:false`）。
+ *
+ * AI SDK 7 **默认拒绝** `messages` 里的 system 消息：`streamText` 少了
+ * `allowSystemInMessages: true` 会抛 `AI_InvalidPromptError`，请求一个字都发不出去。
+ * 所以这两条判据量的正是「流式通道里 system 前置照旧发得出去」：
+ *   · `callProvider` 直连：请求体 `stream:true` 且 messages 仍是 `[system, user]`；
+ *   · 引擎两节点：每个节点都走流式、每个请求都带着同一段 system 前置。
+ * 负控：把 `provider.ts` 里 `streamText` 的 `allowSystemInMessages` 去掉 ⇒ 这两条必红。
+ */
+describe('流式（streamText）也带 system 前置', () => {
+  let server
+  afterEach(async () => {
+    if (server) await server.close()
+    server = null
+  })
+
+  it('callProvider streaming:true ⇒ 请求体 stream:true、messages 仍是 [system, user]、正文逐段回来', async () => {
+    server = await startProviderServer()
+    const { callProvider } = await loadProvider()
+    const chunks = []
+    const reply = await callProvider({
+      preset: makePreset(server.localBaseUrl),
+      prompt: PROMPT_ONE,
+      tools: [],
+      timeMode: 'year-minute',
+      preInjection: PRELUDE,
+      streaming: true,
+      onChunk: (text) => chunks.push(text),
+      deadline: deadlineOf(),
+    })
+
+    expect(server.requests, '一次调用一条请求').toHaveLength(1)
+    expect(server.requests[0].body.stream, '走了 streamText 却不是流式请求').toBe(true)
+    expect(
+      server.requests[0].body.messages,
+      '流式那条路的 messages 不是 [system 正文, user 提示词]（system 被丢 / 被拒）',
+    ).toEqual([
+      { role: 'system', content: PRELUDE },
+      { role: 'user', content: PROMPT_ONE },
+    ])
+    expect(chunks, '流式增量没回来').toEqual(['ALPHA', 'BETA'])
+    expect(reply.text).toBe(STREAM_TEXT)
+  })
+
+  it(
+    '引擎两节点 + 流式预设 ⇒ 每个节点的请求都 stream:true 且带同一段 system 前置',
+    async () => {
+      server = await startProviderServer()
+      const base = makeCard()
+      const card = withPreInjection(
+        {
+          ...base,
+          state: [base.state[0]],
+          chain: [
+            makeNode('time', 'time'),
+            makeNode('output', 'output', { readsUpstream: ['time'], historyTurns: 0, prompt: 'NODE_OUT' }),
+          ],
+        },
+        PRELUDE,
+      )
+      const preset = { ...makePreset(server.localBaseUrl), streaming: true }
+      const { runTurn } = await loadEngine()
+
+      const result = await runTurn({
+        card,
+        save: makeSave(card),
+        presets: [preset],
+        nodePresets: nodeModelsFor(card, preset.id),
+        action: 'act one',
+      })
+
+      expect(server.requests, '两个节点各一次调用').toHaveLength(2)
+      for (const [index, request] of server.requests.entries()) {
+        expect(request.body.stream, `第 ${index + 1} 跳没走流式`).toBe(true)
+        expect(request.body.messages, `第 ${index + 1} 跳的 messages 不是 [system, user]`).toEqual([
+          { role: 'system', content: PRELUDE },
+          { role: 'user', content: request.body.messages[1].content },
+        ])
+        expect(request.body.messages[1].content, `第 ${index + 1} 跳的 user 里混进了前置正文`).not.toContain(
+          PRELUDE,
+        )
+      }
+      expect(
+        result.events.filter((event) => event.type === 'narration').map((event) => event.text),
+        '流式回合的叙事不是流出来的正文',
+      ).toEqual([STREAM_TEXT])
     },
     SERVER_TEST_TIMEOUT,
   )

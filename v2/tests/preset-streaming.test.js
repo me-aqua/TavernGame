@@ -17,16 +17,15 @@
  *     否则「streamText 的工具收集」回归时，全套判据仍可绿而写入静默消失；
  *   · **重试 + 流式**：`retryCount:1`、第一次工具失败 ⇒ 两次请求都 `stream:true`、同一个预设。
  */
-import { createServer } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { t } from '../src/i18n.ts'
 import { collect, makeCard, makeSave, MOCK_PRESET, nodeModelsFor } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
+// 本地假服务商只有一份（`support/provider-server.js`）：SSE / JSON / 工具调用帧都从那里来
+import { JSON_TEXT, STREAM_TEXT, sseToolReply, startProviderServer } from './support/provider-server.js'
 
 const loadEngine = () => loadModule('core/engine.ts', () => import('../src/core/engine.ts'))
 
-const JSON_TEXT = 'OUT_JSON'
-const STREAM_TEXT = 'ALPHABETA'
 /** 重试时引擎追加在 user 提示词末尾的失败块标记（从文案表取，不抄字面量） */
 const RETRY_BLOCK = t('prompt.retryBlock')
 
@@ -131,125 +130,6 @@ describe('引擎（mock）：预设的 streaming 决定 output 节点吐不吐 c
 })
 
 // ---------- 真 provider 那条路：每个节点发出去的请求体 ----------
-
-/** 一帧 SSE（`usage` 挂在收尾帧上，OpenAI 形状里这是允许的） */
-function sseFrame(delta, finishReason = null, usage) {
-  return `data: ${JSON.stringify({
-    id: 'chatcmpl-1',
-    object: 'chat.completion.chunk',
-    created: 1,
-    model: 'fake-model',
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-    ...(usage ? { usage } : {}),
-  })}\n\n`
-}
-
-/** 流式回复：两段正文 + 收尾帧 */
-function sseBody() {
-  return (
-    sseFrame({ content: 'ALPHA' }) +
-    sseFrame({ content: 'BETA' }) +
-    sseFrame({}, 'stop', { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 }) +
-    'data: [DONE]\n\n'
-  )
-}
-
-/**
- * 流式回复里**带一个工具调用**（OpenAI 的 `delta.tool_calls` 分片）：
- * 一段正文 + 一帧 `tool_calls` + `finish_reason: 'tool_calls'` + 收尾。
- * 这就是「模型在流式通道里调工具」的真实形状 —— `provider.ts` 的 `tool-call` 分支靠它。
- */
-function sseToolBody(call) {
-  return (
-    sseFrame({ content: 'CHECK_DONE' }) +
-    sseFrame({
-      tool_calls: [
-        {
-          index: 0,
-          id: 'call_1',
-          type: 'function',
-          function: { name: call.name, arguments: JSON.stringify(call.args) },
-        },
-      ],
-    }) +
-    sseFrame({}, 'tool_calls', { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 }) +
-    'data: [DONE]\n\n'
-  )
-}
-
-/** 非流式回复：正文 + 按请求体里**实际给了哪些工具**选一个工具调用（模拟真模型会调工具） */
-function jsonBody(body) {
-  const names = (body.tools ?? []).map((tool) => tool.function?.name)
-  const call = names.includes('advance_time')
-    ? { name: 'advance_time', arguments: JSON.stringify({ amount: 1, unit: 'day' }) }
-    : names.includes('write_state')
-      ? { name: 'write_state', arguments: JSON.stringify({ path: '1', value: JSON_TEXT }) }
-      : null
-  return JSON.stringify({
-    id: 'chatcmpl-1',
-    object: 'chat.completion',
-    created: 1,
-    model: 'fake-model',
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: 'assistant',
-          content: JSON_TEXT,
-          ...(call
-            ? {
-                tool_calls: [
-                  {
-                    id: 'call_1',
-                    type: 'function',
-                    function: { name: call.name, arguments: call.arguments },
-                  },
-                ],
-              }
-            : {}),
-        },
-        finish_reason: 'stop',
-      },
-    ],
-    usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
-  })
-}
-
-/**
- * 本地 mock 服务商：记下每个请求的 body，`stream:true` 回 SSE、其余回 JSON。
- * 要「第几次尝试回不同的东西 / 带工具调用」的用例从这里脚本化（`sse` / `json`）。
- */
-async function startProviderServer({ sse = sseBody, json = jsonBody } = {}) {
-  const requests = []
-  const server = createServer((request, response) => {
-    let raw = ''
-    request.setEncoding('utf8')
-    request.on('data', (chunk) => {
-      raw += chunk
-    })
-    request.on('end', () => {
-      const body = JSON.parse(raw)
-      const index = requests.length
-      requests.push({ url: request.url, body })
-      if (body.stream === true) {
-        response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-        response.end(sse(body, index))
-        return
-      }
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(json(body, index))
-    })
-  })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  return {
-    requests,
-    localBaseUrl: `http://127.0.0.1:${server.address().port}/v1`,
-    close: async () => {
-      server.closeAllConnections()
-      await new Promise((resolve) => server.close(resolve))
-    },
-  }
-}
 
 /** 一个走真 provider 的预设；`streaming` 省略 = 旧预设（缺字段） */
 function providerPreset(id, baseUrl, streaming) {
@@ -376,7 +256,7 @@ describe('引擎（真 provider）：每个节点的请求体 stream 跟着该�
   it('非 output 节点（check）走流式、SSE 带 tool_calls ⇒ 状态写入照旧生效', async () => {
     // 服务商：流式那一跳回「正文 + 一个 write_state 调用」，非流式那几跳照旧回正文 + 工具
     server = await startProviderServer({
-      sse: () => sseToolBody({ name: 'write_state', args: { path: '1', value: JSON_TEXT } }),
+      sse: () => sseToolReply({ name: 'write_state', args: { path: '1', value: JSON_TEXT } }, 'CHECK_DONE'),
     })
     const plain = providerPreset('p-plain', server.localBaseUrl, false)
     const streamed = providerPreset('p-stream', server.localBaseUrl, true)
@@ -420,7 +300,7 @@ describe('引擎（真 provider）：每个节点的请求体 stream 跟着该�
       sse: (body) => {
         const userText = (body.messages ?? []).map((message) => message.content).join('\n')
         const retrying = userText.includes(RETRY_BLOCK)
-        return sseToolBody({
+        return sseToolReply({
           name: 'write_state',
           args: { path: '1', value: retrying ? 'FIXED' : 42 },
         })

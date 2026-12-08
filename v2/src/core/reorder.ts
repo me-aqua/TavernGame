@@ -7,7 +7,7 @@
  * 字典只有**模板字段** `<D>.1..n` 互相换序：键元素 `<D>.0` 钉在第一位（不能拖、也不能把字段插到它前面）。
  *
  * 右栏提示词只换 `prompts` 数组顺序：`opening` 钉在第一位、`pre-inject` 钉在第二位
- * （两块都不能当拖源，别的块也插不到它们前面），id 与正文一字不动。
+ * （两块都不能当拖源，别的块也插不到它们前面；「落到开场后面」= 落到两块之后），id 与正文一字不动。
  *
  * 两个函数都返回新卡、不改入参；被拒 ⇒ 中文 `E_VALIDATION`，一个字节都不写。
  */
@@ -205,6 +205,8 @@ export function reorderStateWithMapping(
 /**
  * 右栏：把 `sourceId` 这块提示词拖到 `targetId` 的前 / 后。
  * `opening` / `pre-inject` 这两块位置固定（不能拖、也不能被别的块插到前面）；id 与正文一字不动。
+ * **落到开场后面 = 落到两块固定块之后**（不是开场与 `pre-inject` 中间）：`pre-inject` 钉在开场后面，
+ * 它前面没有普通块的位子。
  */
 export function reorderPrompt(card: Card, sourceId: string, targetId: string, placement: Placement): Card {
   if (sourceId === targetId) throw invalid(t('error.reorderSelf', { code: sourceId }))
@@ -221,8 +223,16 @@ export function reorderPrompt(card: Card, sourceId: string, targetId: string, pl
   }
 
   const rest = card.prompts.filter((prompt) => prompt.id !== sourceId)
-  const at = rest.findIndex((prompt) => prompt.id === targetId)
-  const insertAt = placement === 'before' ? at : at + 1
+  const targetAt = rest.findIndex((prompt) => prompt.id === targetId)
+  /** 两块固定块里靠后那一块的下标（正常卡 = `pre-inject` 的位置）：落到开场后面时排在它之后 */
+  const pinnedAt = Math.max(
+    rest.findIndex((prompt) => prompt.id === OPENING_PROMPT_ID),
+    rest.findIndex((prompt) => prompt.id === PRE_INJECT_PROMPT_ID),
+  )
+  const insertAt =
+    targetId === OPENING_PROMPT_ID && placement === 'after'
+      ? pinnedAt + 1
+      : targetAt + (placement === 'before' ? 0 : 1)
   const prompts = [...rest.slice(0, insertAt), source, ...rest.slice(insertAt)]
   return { ...card, prompts }
 }

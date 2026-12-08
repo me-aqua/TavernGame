@@ -1,14 +1,16 @@
 /**
  * 本地假服务商（真 HTTP）：把每一份**发出去的**请求体记下来，按 `stream` 决定回 JSON 还是 SSE。
  *
- * 为什么住这里而不是各测试文件自己写一份：`provider-call.test.js`（流式 / 思考档位）与
- * `provider-pre-inject.test.js`（前置注入的 messages 形状）量的都是「实现真正发出去的那一份请求」，
- * 两份 server 一旦分叉，同一个请求体就会在两条判据里被解释成两种形状。
+ * 为什么住这里而不是各测试文件自己写一份：`provider-call.test.js`（流式 / 思考档位）、
+ * `provider-pre-inject.test.js`（前置注入的 messages 形状）与 `preset-streaming.test.js`
+ * （流式按预设 / 流式 + 工具调用）量的都是「实现真正发出去的那一份请求」——
+ * 几份 server 一旦分叉，同一个请求体就会在几条判据里被解释成几种形状。
  *
  * 三种约定：
  *   · 全程不联外网：`listen(0, '127.0.0.1')`，`baseUrl` 用返回的 `localBaseUrl`；
  *   · `requests[]` 按请求顺序记 `{ url, headers, body }` —— 断言读它，别读自己拼的期望值；
- *   · 回什么由调用方决定：`json(body, index)` 缺省走 `jsonBody`（正文 + 按实际给了哪些工具补一个调用）。
+ *   · 回什么由调用方决定：`json(body, index)` / `sse(body, index)` 缺省分别走
+ *     `jsonBody`（正文 + 按实际给了哪些工具补一个调用）与 `sseReply`（两段正文）。
  */
 import { createServer } from 'node:http'
 
@@ -34,11 +36,34 @@ function sseFrame(delta, finishReason = null, usage) {
 }
 
 /** 流式回复：两段正文 + 收尾帧（带 usage） */
-function sseBody() {
+export function sseReply() {
   return (
     sseFrame({ content: 'ALPHA' }) +
     sseFrame({ content: 'BETA' }) +
     sseFrame({}, 'stop', { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 }) +
+    'data: [DONE]\n\n'
+  )
+}
+
+/**
+ * 流式回复里**带一个工具调用**（OpenAI 的 `delta.tool_calls` 分片）：
+ * 一段正文 + 一帧 `tool_calls` + `finish_reason: 'tool_calls'` + 收尾。
+ * 这就是「模型在流式通道里调工具」的真实形状 —— `provider.ts` 的 `tool-call` 分支靠它。
+ */
+export function sseToolReply(call, text = 'TOOL_TEXT') {
+  return (
+    sseFrame({ content: text }) +
+    sseFrame({
+      tool_calls: [
+        {
+          index: 0,
+          id: 'call_1',
+          type: 'function',
+          function: { name: call.name, arguments: JSON.stringify(call.args) },
+        },
+      ],
+    }) +
+    sseFrame({}, 'tool_calls', { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 }) +
     'data: [DONE]\n\n'
   )
 }
@@ -99,8 +124,10 @@ export function jsonBody(body) {
  * @param {(body: object, index: number) => string} options.json
  *   非流式请求回什么（缺省 `jsonBody`）：`index` 是这一条在 `requests` 里的位置，
  *   需要「第几次尝试回不同的东西」的用例（重试 / 失败后成功）从这里脚本化。
+ * @param {(body: object, index: number) => string} options.sse
+ *   流式请求回什么（缺省 `sseReply`）：`sseToolReply(call)` 造「带工具调用」的那一种。
  */
-export async function startProviderServer({ json = jsonBody } = {}) {
+export async function startProviderServer({ json = jsonBody, sse = sseReply } = {}) {
   const requests = []
   const server = createServer((request, response) => {
     let raw = ''
@@ -114,7 +141,7 @@ export async function startProviderServer({ json = jsonBody } = {}) {
       requests.push({ url: request.url, headers: request.headers, body })
       if (body.stream === true) {
         response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-        response.end(sseBody())
+        response.end(sse(body, index))
         return
       }
       response.writeHead(200, { 'content-type': 'application/json' })

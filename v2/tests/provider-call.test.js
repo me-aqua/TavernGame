@@ -22,7 +22,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeCard, makeSave, nodeModelsFor } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
-// 本地假服务商只有一份（`provider-pre-inject.test.js` 用的是同一条）：这里不再抄第二份
+// 本地假服务商只有一份（`provider-pre-inject.test.js` 与 `preset-streaming.test.js` 用的也是同一条）：
+// 这里不再抄第二份
 import {
   JSON_TEXT,
   JSON_USAGE,
