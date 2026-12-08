@@ -6,6 +6,8 @@
  *   · **默认两条 DeepSeek 预设只在新装时写一次**（`tg2.presets` 这个键没有的时候）。
  *     用户删光了就是空的，不许每次打开又长回来；
  *   · **Key 只住本机**：它只进 `tg2.presets`，不写日志、不进卡、不随卡与存档走。
+ *   · **流式复选框显示生效值**：预设没写 `streaming` 时按旧全局设置（`Settings.streaming`）显示 ——
+ *     点一下写的是该预设自己的显式布尔，从此这一条不再回退。
  */
 import { onMounted, ref } from 'vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
@@ -20,11 +22,16 @@ import { setTheme, theme } from '../theme'
 
 const presets = ref<Preset[]>([])
 const error = ref<AppError | null>(null)
+/** 旧全局流式设置：只给「预设缺 streaming 这一格」的旧预设作回退值，用来把复选框显示成**生效值** */
+const legacyStreaming = ref(false)
 
 onMounted(() => {
   try {
+    const settings = storage().loadSettings()
     presets.value = storage().loadPresets()
-    setTheme(storage().loadSettings().theme)
+    setTheme(settings.theme)
+    // 复选框显示生效值：预设没写 streaming 时按这一格显示（引擎也是这么回退的）
+    legacyStreaming.value = settings.streaming ?? false
   } catch (cause) {
     error.value = asAppError(cause)
   }
@@ -120,7 +127,13 @@ function goBack(): void {
 
     <div class="page-body settings-body">
       <div class="settings-col panel">
-        <ModelPresetList :presets="presets" @add="add" @patch="patch" @remove="remove" />
+        <ModelPresetList
+          :presets="presets"
+          :legacy-streaming="legacyStreaming"
+          @add="add"
+          @patch="patch"
+          @remove="remove"
+        />
       </div>
     </div>
   </div>

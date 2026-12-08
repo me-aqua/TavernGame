@@ -6,11 +6,16 @@
  * 不写日志、不进卡；`[data-preset-key]` 用 password 输入框，屏幕上不回显明文。
  * `[data-preset-streaming]` 是**这一条预设自己**的流式开关（勾上 = `preset.streaming:true`），
  * 在【思考强度】右边同一行；改它只动这一条预设，不碰全局设置。
+ *
+ * 勾选状态显示的是**生效值**，不是「字段写过没有」：预设缺 `streaming` 这一格（旧预设）时，
+ * 引擎回退旧的全局设置（`Settings.streaming`，`runTurn({ streaming })` 那条路）—— 所以复选框也跟着
+ * 按 `legacyStreaming` 显示；否则会出现「实际在流式、框却是空的，玩家得点两下才关得掉」。
+ * 点一下永远写**这一条预设自己的显式布尔**（`change` 只发 `streaming: <checked>`），从此这一条不再回退。
  */
 import type { Preset, Reasoning } from '../core/types'
 import { t } from '../i18n'
 
-defineProps<{ presets: Preset[] }>()
+defineProps<{ presets: Preset[]; legacyStreaming?: boolean }>()
 
 defineEmits<{
   add: []
@@ -96,7 +101,7 @@ const REASONINGS: Reasoning[] = ['off', 'low', 'medium', 'high']
             <input
               type="checkbox"
               data-preset-streaming
-              :checked="preset.streaming === true"
+              :checked="preset.streaming ?? legacyStreaming ?? false"
               @change="$emit('patch', preset.id, { streaming: ($event.target as HTMLInputElement).checked })"
             />
             <span class="field-label">{{ t('settings.streaming') }}</span>

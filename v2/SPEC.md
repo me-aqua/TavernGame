@@ -144,7 +144,7 @@ runTurn({ card, save, presets, nodePresets, action, onEvent }) → { save, event
 ### 设置
 
 - 主题：浅色 / 深色；持久化。
-- 模型预设：名称 / Base URL / 模型 / Key / 思考强度 / **流式**（每条预设自己的开关，默认关）；增删改；默认两条 DeepSeek（V4 Pro / Flash）；Key 不写日志。
+- 模型预设：名称 / Base URL / 模型 / Key / 思考强度 / **流式**（每条预设自己的开关，默认关；**旧预设没写这一格时复选框按旧全局回退值显示生效状态**，点一下即写下该预设的显式布尔）；增删改；默认两条 DeepSeek（V4 Pro / Flash）；Key 不写日志。
 
 ## 6. UI 与响应式
 

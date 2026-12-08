@@ -160,7 +160,7 @@ v2/
 // editorColumns / playerColumns 单位 px（中栏 / 中间栏 = 余量）；sampleSeeded 是示例卡已种过的一次性标记
 ```
 
-默认 `{ schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 }, streaming: false }`；`playerColumns` 在玩家第一次拖游戏页分隔条时写入，缺省 = 左 300 / 右 300（`DEFAULT_PLAYER_COLUMNS`，不在 `DEFAULT_SETTINGS` 里 —— 旧设置读回来不多出这一格）。**`streaming` 是旧全局流式设置**：设置页**没有**它的入口（流式按 `Preset.streaming` 逐条决定，§2.3）；存储形状不变、缺省 `false`（旧设置读回来也按 false），只在预设缺 `streaming` 这一格时作回退。
+默认 `{ schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 }, streaming: false }`；`playerColumns` 在玩家第一次拖游戏页分隔条时写入，缺省 = 左 300 / 右 300（`DEFAULT_PLAYER_COLUMNS`，不在 `DEFAULT_SETTINGS` 里 —— 旧设置读回来不多出这一格）。**`streaming` 是旧全局流式设置**：设置页**没有**它的入口（流式按 `Preset.streaming` 逐条决定，§2.3）；存储形状不变、缺省 `false`（旧设置读回来也按 false），只在预设缺 `streaming` 这一格时作回退。设置页那一行复选框显示的是**生效值**（`preset.streaming ?? Settings.streaming ?? false`）：旧预设没写这一格时按回退值显示，点一下写的是该预设自己的显式布尔。
 
 ### 2.5 NodeModels（本机映射，不是卡的一部分）
 
@@ -587,7 +587,7 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 - 主题选项按钮 `button[data-theme="light"]` / `button[data-theme="dark"]`（带 `aria-pressed`）：点击切换，写 `tg2.settings.theme`，刷新保留；`document.documentElement` 上也要有 `data-theme`（**所以选按钮必须带 `button`**，否则撞 `<html>`）；开着 = 深底浅字（`--active-bg` / `--active-ink`）+ 字重 600、边框 `--active-ink` 悬停压到 `--accent`，关着 = `--panel` / `--ink`；判据 `v2/e2e/settings-options.spec.js`。
 - 流式开关**在每条预设自己那一行**（见下一条），设置页没有全局的 `[data-setting-streaming]`。
 - 预设列表 `[data-preset-list]`，每条 `[data-preset="<id>"]`：`[data-preset-name]` / `[data-preset-baseurl]` / `[data-preset-model]` / `[data-preset-key]` / `[data-preset-reasoning]` / `[data-preset-streaming]` / `[data-delete-preset]`；`[data-add-preset]` 新增；改动即时落盘 `tg2.presets`。
-- `[data-preset-streaming]`：`input[type=checkbox]`，在**第三行、`[data-preset-reasoning]` 紧右边**，带可读 label（`label` 里包着它 + 文案 `settings.streaming`）；`:checked` = `preset.streaming === true`（缺字段 / `false` 都不勾）；`change` 只写**这一条**预设的 `streaming`（布尔），不写 `tg2.settings`；默认不勾；判据 `v2/e2e/settings.spec.js`。
+- `[data-preset-streaming]`：`input[type=checkbox]`，在**第三行、`[data-preset-reasoning]` 紧右边**，带可读 label（`label` 里包着它 + 文案 `settings.streaming`）；`:checked` = **生效值** `preset.streaming ?? legacyStreaming ?? false`（`legacyStreaming` = 设置页读到的旧全局 `Settings.streaming`；预设显式 `false` 仍然不勾）；`change` 只写**这一条**预设的 `streaming`（布尔，显式 `true` / `false`），不写 `tg2.settings`；默认不勾；判据 `v2/e2e/settings.spec.js`。
 - 默认两条**本地**预设，只在新装（`tg2.presets` 这个键不存在）时由 `main.ts` 写一次，顺序固定（两条都 `streaming: false`）：
 
 | #   | id                  | name              | model             | baseUrl                       | apiKey | reasoning | streaming |

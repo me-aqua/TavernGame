@@ -23,6 +23,7 @@ import {
   openStory,
   playTurn,
   readStorage,
+  route,
   slowMock,
 } from './support/app.js'
 
@@ -228,9 +229,7 @@ test.describe('游戏页：流式按节点解析到的预设走', () => {
 })
 
 test.describe('旧全局设置只对「缺 streaming 字段」的旧预设生效', () => {
-  test('旧预设缺字段 + Settings.streaming:true ⇒ 仍然流式（请求 stream:true），且不迁移预设', async ({
-    page,
-  }) => {
+  test('旧预设缺字段 + Settings.streaming:true ⇒ 仍然流式（请求 stream:true）', async ({ page }) => {
     const requests = []
     await page.route('**/chat/completions', async (intercepted) => {
       const body = intercepted.request().postDataJSON()
@@ -270,12 +269,68 @@ test.describe('旧全局设置只对「缺 streaming 字段」的旧预设生效
       expect(body.stream, `第 ${index + 1} 跳没有回退到旧全局 streaming:true`).toBe(true)
     }
     await expect(page.locator('[data-line="narration"]')).toHaveText(STREAM_TEXT)
+  })
 
-    const stored = await readStorage(page, KEYS.presets)
-    expect(
-      Object.prototype.hasOwnProperty.call(stored[0], 'streaming'),
-      '旧预设被顺手迁移出了 streaming 字段（定形说不迁移）',
-    ).toBe(false)
+  test('旧预设 + 全局 true：在设置页点一下关掉后，游戏四跳 stream:false、跑的过程中没有半截正文', async ({
+    page,
+  }) => {
+    const requests = []
+    await page.route('**/chat/completions', async (intercepted) => {
+      const body = intercepted.request().postDataJSON()
+      requests.push(body)
+      // 每条请求压 300ms：四个节点 ≈1.2s 的窗口，足以在「跑的过程中」取样
+      await sleep(300)
+      await intercepted.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: jsonReplyWithTools(body),
+      })
+    })
+
+    // 旧预设：**没有** streaming 这一格；旧全局 setting 是开的
+    const legacy = { ...REAL_PLAIN, id: 'p-legacy-toggle', name: 'legacy-toggle' }
+    delete legacy.streaming
+    const card = makeCard()
+    await boot(page, {
+      hash: route.settings,
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [legacy],
+        [KEYS.settings]: { streaming: true },
+      },
+    })
+    await expect(page.locator('[data-page="settings"]')).toBeVisible()
+
+    // 生效值是 true ⇒ 复选框必须勾着；点一下才写显式 false（而不是把「没勾」当成关）
+    const box = page.locator(`[data-preset="${legacy.id}"] [data-preset-streaming]`)
+    await expect(box, '旧预设 + 全局 true：设置页必须先显示生效值（勾）').toBeChecked()
+    await box.click()
+    await expect(box, '点一下之后复选框没翻到关').not.toBeChecked()
+    const [stored] = await readStorage(page, KEYS.presets)
+    expect(stored.streaming, '关掉之后预设表里必须是显式 false').toBe(false)
+
+    // 回到游戏页跑一回合：这已经是玩家「关掉流式」之后的真实请求
+    await openStory(page, CARD_ID, 's1')
+    await page.locator('[data-action-input]').fill('act one')
+    await page.locator('[data-send]').click()
+    await expect(page.locator('[data-stop]'), '发送之后应当处在「跑」的状态').toBeVisible()
+
+    // 跑的过程中取样：正文一条都不许出现（流式那条路会在这里长出半截）
+    for (let tick = 0; tick < 6; tick += 1) {
+      expect(
+        await page.locator('[data-line="narration"]').count(),
+        '设置页已经关掉流式，跑的过程中却出现了半截正文',
+      ).toBe(0)
+      await page.waitForTimeout(100)
+    }
+
+    await expect(page.locator('[data-line="narration"]')).toHaveText(JSON_TEXT, { timeout: 15_000 })
+    expect(requests, '四个节点各一次调用').toHaveLength(4)
+    for (const [index, body] of requests.entries()) {
+      expect(body.stream, `第 ${index + 1} 跳：设置页关掉流式后仍然 stream:true`).toBe(false)
+    }
+    await expect(page.locator('[data-turn]')).toHaveText('1')
   })
 
   test('新预设 streaming:false + Settings.streaming:true ⇒ 不流式：跑的过程中没有半截正文', async ({

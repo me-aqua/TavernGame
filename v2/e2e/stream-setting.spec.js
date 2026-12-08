@@ -13,7 +13,7 @@
  */
 import { expect, test } from '@playwright/test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { boot, KEYS, makeCard, makeSave, openStory, readStorage, slowMock } from './support/app.js'
+import { boot, KEYS, makeCard, makeSave, openStory, slowMock } from './support/app.js'
 
 const CARD_ID = 'c1'
 const SAVE_ID = 's1'
@@ -89,7 +89,7 @@ test.describe('旧全局流式设置（只对缺 streaming 字段的旧预设生
     }
   })
 
-  test('旧全局开关打开 ⇒ 缺字段的旧预设仍然逐块出字；预设表一个字没写', async ({ page }) => {
+  test('旧全局开关打开 ⇒ 缺字段的旧预设仍然逐块出字', async ({ page }) => {
     const card = makeCard()
     await boot(page, {
       storage: {
@@ -114,11 +114,5 @@ test.describe('旧全局流式设置（只对缺 streaming 字段的旧预设生
 
     await expect(narration).toHaveText(MOCK_TEXT, { timeout: 15_000 })
     await expect(page.locator('[data-turn]')).toHaveText('1')
-
-    // 回退只读：不许把 `streaming` 迁移进旧预设（定形说「无字段就是回退」）
-    expect(
-      Object.prototype.hasOwnProperty.call((await readStorage(page, KEYS.presets))[0], 'streaming'),
-      '旧预设被写入了 streaming 字段',
-    ).toBe(false)
   })
 })

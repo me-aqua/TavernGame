@@ -116,7 +116,7 @@ async function streamingLabelOf(page, presetId) {
 /** 复选框那一行的**精确文案**（文案表 `settings.streaming` 的当前值） */
 const STREAMING_LABEL = '流式输出'
 
-/** 一条**旧预设**：没有 `streaming` 这一格（定形：缺字段 ⇒ 不迁移、回退旧全局设置） */
+/** 一条**旧预设**：没有 `streaming` 这一格 —— 显示值与流式都回退旧全局设置，点一下才写成显式布尔 */
 const LEGACY_PRESET = {
   id: 'p-legacy',
   name: 'legacy',
@@ -211,23 +211,64 @@ test.describe('流式：每条预设自己的开关', () => {
     ).not.toBeChecked()
   })
 
-  // 评审 P3-3：把 `checked` 的判据从 `=== true` 改成 `!== false`，前两条（默认 / 新建）仍会绿，
-  // 只有「旧预设缺字段」这一条能翻面 —— 所以它必须单独在。
-  test('旧预设缺 streaming ⇒ 复选框不勾，且这块字段不会被顺手迁移出来', async ({ page }) => {
-    await boot(page, { hash: route.settings, storage: { [KEYS.presets]: [LEGACY_PRESET] } })
+  // 旧预设的显示值 = **回退值**（`Settings.streaming`）。两个方向各一条：
+  // 全局 false ⇒ 不勾（这一条），全局 true ⇒ 勾（下一条）。只判一边会漏掉「显示值永远是 false」的错解。
+  test('旧预设缺 streaming + 全局 streaming:false ⇒ 复选框不勾', async ({ page }) => {
+    await boot(page, {
+      hash: route.settings,
+      storage: { [KEYS.presets]: [LEGACY_PRESET], [KEYS.settings]: { streaming: false } },
+    })
     await expect(page.locator('[data-page="settings"]')).toBeVisible()
 
     const box = page.locator(`[data-preset="${LEGACY_PRESET.id}"] ${PRESET_STREAMING}`)
     await expect(box, '旧预设也要有这一格复选框').toHaveCount(1)
-    await expect(box, '旧预设缺 streaming，复选框应当是关').not.toBeChecked()
+    await expect(box, '旧预设缺 streaming、全局也是 false，复选框应当是关').not.toBeChecked()
     expect(await streamingLabelOf(page, LEGACY_PRESET.id), '旧预设那一条的文案也要对').toBe(STREAMING_LABEL)
+  })
 
-    // 不迁移：读页面不会给旧预设补上 `streaming` 这一格
-    const [stored] = await readStorage(page, KEYS.presets)
-    expect(
-      Object.prototype.hasOwnProperty.call(stored, 'streaming'),
-      '旧预设被顺手迁移出了 streaming 字段（定形说不迁移）',
-    ).toBe(false)
+  test('旧预设缺 streaming + 全局 streaming:true ⇒ 复选框显示生效值（勾）；点一下落盘 false、刷新不勾、再点回 true', async ({
+    page,
+  }) => {
+    await boot(page, {
+      hash: route.settings,
+      storage: { [KEYS.presets]: [LEGACY_PRESET], [KEYS.settings]: { streaming: true } },
+    })
+    await expect(page.locator('[data-page="settings"]')).toBeVisible()
+
+    const box = page.locator(`[data-preset="${LEGACY_PRESET.id}"] ${PRESET_STREAMING}`)
+    await expect(box, '旧预设的回退值是 true，复选框必须显示生效值（勾）').toBeChecked()
+    const settingsBefore = await readRaw(page, KEYS.settings)
+
+    await box.click()
+    await expect(box, '点一下之后复选框没翻到关').not.toBeChecked()
+    let stored = (await readStorage(page, KEYS.presets))[0]
+    expect(stored.streaming, '关掉没有落盘成显式 false').toBe(false)
+    expect(await readRaw(page, KEYS.settings), '预设开关改写了 tg2.settings').toBe(settingsBefore)
+
+    await page.reload()
+    await expect(box, '刷新后没有按盘上的显式 false 显示').not.toBeChecked()
+    stored = (await readStorage(page, KEYS.presets))[0]
+    expect(stored.streaming).toBe(false)
+
+    await box.click()
+    await expect(box, '再点一下没有开回来').toBeChecked()
+    stored = (await readStorage(page, KEYS.presets))[0]
+    expect(stored.streaming, '重新打开没有落盘成 true').toBe(true)
+    expect(await readRaw(page, KEYS.settings), '预设开关改写了 tg2.settings').toBe(settingsBefore)
+  })
+
+  test('显式 streaming:false + 全局 streaming:true ⇒ 复选框仍不勾（显式值压过回退）', async ({ page }) => {
+    const explicitOff = { ...LEGACY_PRESET, id: 'p-explicit-off', name: 'explicit-off', streaming: false }
+    await boot(page, {
+      hash: route.settings,
+      storage: { [KEYS.presets]: [explicitOff], [KEYS.settings]: { streaming: true } },
+    })
+    await expect(page.locator('[data-page="settings"]')).toBeVisible()
+
+    await expect(
+      page.locator(`[data-preset="${explicitOff.id}"] ${PRESET_STREAMING}`),
+      '预设显式写了 false，全局 true 不许把它显示成开',
+    ).not.toBeChecked()
   })
 })
 
