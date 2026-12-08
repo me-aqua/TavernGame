@@ -1,13 +1,13 @@
 /**
  * provider 的两条「收尾」判据（CONTRACT §4.4 / §4.5，第 1 轮评审第 3 条）：
  *
- *   ① **服务商挂住不回** ⇒ 120 秒后必须自己收尾成 `E_PROVIDER`（中文提示说清 120 秒 + 下一步），
+ *   ① **服务商挂住不回** ⇒ 240 秒后必须自己收尾成 `E_PROVIDER`（中文提示说清 240 秒 + 下一步），
  *      不许永远挂着；也不许拖成 `E_UNKNOWN`。
  *   ② **玩家点「停止」** ⇒ 仍然是 `E_ABORTED`（不是超时，也不是 provider 错）。
  *
- * 🔴 这两条都不许真等 120 秒：用**假时钟**把时间推过去。
+ * 🔴 这两条都不许真等 240 秒：用**假时钟**把时间推过去。
  *    ⇒ 推论（写给实现）：超时那一段必须能被假时钟推进（`setTimeout` 那一类），
- *      否则「120 秒后收尾」这件事在测试里要么等两分钟、要么根本测不到。
+ *      否则「240 秒后收尾」这件事在测试里要么等四分钟、要么根本测不到。
  * ⚠️ 这里把 `fetch` 打桩成「永不返回、但听 signal 的话」：不联外网，也不依赖服务商。
  *
  * 🔴 两个顺序都是判据的一部分（第 2 轮评审指出的坑）：
@@ -51,8 +51,8 @@ const REAL_PRESET = {
   model: 'fake-model',
 }
 
-describe('provider 超时（120 秒，假时钟）', () => {
-  it('服务商挂着不回 ⇒ 120 秒后 E_PROVIDER，中文提示说清 120 秒 + 中文下一步', async () => {
+describe('provider 超时（240 秒，假时钟）', () => {
+  it('服务商挂着不回 ⇒ 240 秒后 E_PROVIDER，中文提示说清 240 秒 + 中文下一步', async () => {
     // ① 先打桩再加载：provider 那侧只要有一次在模块求值时就抓住了 `fetch`，
     //    晚打桩就抓不到（实测：光「先加载再打桩」时 fetch 一次都没被调用）。
     const fetchSpy = hangingFetch()
@@ -75,7 +75,7 @@ describe('provider 超时（120 秒，假时钟）', () => {
       )
 
       // ④ 用**真实**的一小段时间让请求真的发出去（node:timers 不受假时钟管），
-      //    然后推 120 秒假时钟 —— 不许真等 120 秒。
+      //    然后推 240 秒假时钟 —— 不许真等 240 秒。
       //    预算按「最慢的一次冷启动」给（全量跑时 54 个文件抢核，动态 import 真 I/O 可能几百毫秒）：
       //    循环在 fetch 真被调用那一刻就退出，所以给大预算不拖慢常速；红了要说明的是「根本没发出去」。
       const REAL_WAIT_BUDGET_MS = 5_000
@@ -88,21 +88,21 @@ describe('provider 超时（120 秒，假时钟）', () => {
         `${REAL_WAIT_BUDGET_MS}ms 真实预算内请求没发出去，否则这条测的不是超时`,
       ).toHaveBeenCalled()
 
-      await vi.advanceTimersByTimeAsync(120_000)
+      await vi.advanceTimersByTimeAsync(240_000)
 
       // ⑤ 再给一次真实的机会：超时若走真时钟，这里会落进 pending 而不是报断言失败
       const outcome = await Promise.race([settled, sleep(2_000).then(() => 'pending')])
       expect(
         outcome,
-        '推了 120 秒假时钟还是挂着 —— 超时要么没实现，要么没走假时钟推得动的那种定时器',
+        '推了 240 秒假时钟还是挂着 —— 超时要么没实现，要么没走假时钟推得动的那种定时器',
       ).not.toBe('pending')
       expect(outcome).not.toBe('resolved')
       expect(outcome.code).toBe('E_PROVIDER')
       expect(outcome.message).toMatch(CJK)
       expect(
         outcome.message,
-        '超时提示要把秒数说给玩家听：120 秒（与 PROVIDER_TIMEOUT_MS 同一份口径，见 CONTRACT §4.4）',
-      ).toBe(t('error.provider.timeout', { seconds: 120 }))
+        '超时提示要把秒数说给玩家听：240 秒（与 PROVIDER_TIMEOUT_MS 同一份口径，见 CONTRACT §4.4）',
+      ).toBe(t('error.provider.timeout', { seconds: 240 }))
       expect(outcome.nextStep).toMatch(CJK)
     } finally {
       vi.useRealTimers()

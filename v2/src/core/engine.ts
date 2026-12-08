@@ -656,7 +656,7 @@ export async function runTurn({
         })
       } else {
         // 真 provider 才按需把 AI SDK 那一块拉进来：首屏不必为可能用不到的网络层付体积。
-        // 🔴 120 秒那颗定时器要在 import **之前**起：它必须在「这次调用开始」时就存在，
+        // 🔴 240 秒那颗定时器要在 import **之前**起：它必须在「这次调用开始」时就存在，
         //    而不是等 chunk 下载完 —— 否则一个慢网络就能把「超时」变成永远等不到。
         const deadline = startDeadline(PROVIDER_TIMEOUT_MS)
         try {

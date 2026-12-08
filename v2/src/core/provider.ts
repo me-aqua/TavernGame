@@ -6,7 +6,7 @@
  * 不进卡、不进日志、不进错误正文（错误正文只有中文，上游原文进 `detail.upstream`）。
  *
  * ⚠️ 这个模块是**按需加载**的（引擎里 `await import('./provider')`）：用不到真 provider 的玩家
- * 不必为 AI SDK 付首屏体积。120 秒 deadline 因此**不在这里起** —— 它在 `core/deadline.ts` 里，
+ * 不必为 AI SDK 付首屏体积。240 秒 deadline 因此**不在这里起** —— 它在 `core/deadline.ts` 里，
  * 由引擎在 import 之前就起好再传进来（详见那个文件的注释）。
  */
 import { createOpenAI } from '@ai-sdk/openai'
@@ -128,7 +128,7 @@ export interface CallProviderArgs {
   onChunk?: (text: string) => void
   /** 玩家点「停止」 */
   signal?: AbortSignal
-  /** 引擎起好的 120 秒 deadline（它先 abort 的话，这一条要报成超时而不是「停止」） */
+  /** 引擎起好的 240 秒 deadline（它先 abort 的话，这一条要报成超时而不是「停止」） */
   deadline: Deadline
 }
 
@@ -174,7 +174,7 @@ export async function callProvider({
       streaming,
     }),
   })
-  // 两个独立的「别再等了」合流：玩家点停止（`signal`，可以没有）与引擎给的 120 秒 deadline
+  // 两个独立的「别再等了」合流：玩家点停止（`signal`，可以没有）与引擎给的 240 秒 deadline
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
   const model = openai.chat(preset.model)
   // 「前置注入」非空（去空白后）⇒ 它当 system 消息排在最前面，正文逐字发出去；
