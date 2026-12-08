@@ -6,7 +6,7 @@
 旧站（源码在仓库根 `src/` 的那一版）已于 2026-12-04 退役，历史留在 Git 历史与标签 `old-site-final` 上。
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)（当前 `package.json` 是 `1.1.1`）。
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)（当前 `package.json` 是 `1.1.2`）。
 
 <!--
 写法说明：
@@ -20,7 +20,7 @@
     移除 Removed    —— 删掉了东西
 -->
 
-## [未发布]
+## [1.1.2] - 2026-12-08
 
 ### 修复
 
@@ -162,3 +162,4 @@
 - 对话页：流式与停止、失败回合的调试槽、中间行动可改并回退重发、调试开关（逐节点 trace / token / 耗时）。
 - 存档编辑器：改这一份存档的卡快照，结构锁死，节点模型映射按存档存。
 - 设置：浅 / 深主题、模型预设（Base URL / 模型 / Key / 思考强度，Key 只住本机）。
+
