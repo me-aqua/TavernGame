@@ -53,6 +53,7 @@ export const PRE_INJECT_PROMPT = { id: 'pre-inject', title: 'pre-inject', body: 
  * （当前形状：新卡 / 迁移后的旧卡默认都是开的）。已经带了的卡原样保留，不插第二块；
  * 已经读过它的节点不重复加。调用方可以反复套。
  *
+ * 当前形状带卡级升级标记 `preInjectMigrated: true`（见 `legacy110Card()` 的反面）。
  * ⚠️ 要种「块在、但玩家把这个节点关掉」的卡，套完之后自己从 `node.reads` 里摘掉 `pre-inject`。
  */
 export function withPreInjection(card, body = '') {
@@ -69,6 +70,7 @@ export function withPreInjection(card, body = '') {
         ? { ...node, reads: [...node.reads] }
         : { ...node, reads: [...node.reads, PRE_INJECT_PROMPT.id] },
     ),
+    preInjectMigrated: true,
   }
 }
 
@@ -161,6 +163,7 @@ export function makeCard(over = {}) {
  * 契约 §2.1 的「新建卡」形状 —— id / 类型 / 编码 / 默认开关都对得上界面建出来的卡。
  * ⚠️ 只有 `name` 不同：那是**展示文案**（`cards.ts` 走 `t()` 给中文），夹具里用 ASCII 记号，
  *    判据不该跟着文案漂（e2e 里真建卡那一条另有断言钉文案）。
+ * 当前形状：提示词 `[opening, pre-inject]`、三个节点都读 `pre-inject`、卡级标记 `preInjectMigrated: true`。
  */
 export function freshCard(over = {}) {
   return {
@@ -168,7 +171,35 @@ export function freshCard(over = {}) {
     id: 'c-fresh',
     name: 'card fresh',
     state: [timeElement()],
-    prompts: [{ ...OPENING_PROMPT }],
+    prompts: [{ ...OPENING_PROMPT }, { ...PRE_INJECT_PROMPT }],
+    chain: [
+      makeNode('time', 'time', { reads: [PRE_INJECT_PROMPT.id], writable: ['0'] }),
+      makeNode('check', 'normal', { reads: [PRE_INJECT_PROMPT.id] }),
+      makeNode('output', 'output', {
+        reads: [PRE_INJECT_PROMPT.id],
+        readsUpstream: ['check'],
+        historyTurns: 3,
+      }),
+    ],
+    preInjectMigrated: true,
+    ...over,
+  }
+}
+
+/**
+ * **1.1.0 形状**的卡（升级标记那一票的对照物）：
+ * `pre-inject` 块已经在、每个节点的 `reads` 都不含它、**没有** `preInjectMigrated` 标记。
+ *
+ * 1.1.0 没有「注入开关」，所以「块在、reads 空」是当时的默认，不是玩家关掉的。
+ * 🔴 刻意保持旧形状：迁移判据要用它证明「升级时补开一次」，别把它更新成当前形状。
+ */
+export function legacy110Card(over = {}) {
+  return {
+    schemaVersion: 1,
+    id: 'c-legacy-110',
+    name: 'card legacy 110',
+    state: [timeElement()],
+    prompts: [{ ...OPENING_PROMPT }, { ...PRE_INJECT_PROMPT }],
     chain: [
       makeNode('time', 'time', { writable: ['0'] }),
       makeNode('check', 'normal'),

@@ -11,9 +11,11 @@ import {
   MOCK_PRESET,
   MOCK_PRESET_B,
   OPENING_PROMPT,
+  PRE_INJECT_PROMPT,
   collect,
   fakeBackend,
   freshCard,
+  legacy110Card,
   makeCard,
   makeSave,
   nodeModelsFor,
@@ -28,6 +30,7 @@ describe('夹具自检：产品校验器必须认它们', () => {
     const { validateCard } = await loadSchema()
     expect(() => validateCard(makeCard())).not.toThrow()
     expect(() => validateCard(freshCard())).not.toThrow()
+    expect(() => validateCard(legacy110Card()), '1.1.0 形状也是合法卡（只是没升级标记）').not.toThrow()
   })
 
   it('makeSave 过得了 validateSave（与它自己那张卡配对）', async () => {
@@ -63,7 +66,7 @@ describe('夹具自检：链的形状是契约 §2.1 那一份', () => {
     }
   })
 
-  it('freshCard 就是契约的默认值（三节点 + 只有一个时间元素 + 自带开场）', () => {
+  it('freshCard 就是契约的默认值（三节点 + 时间元素 + 开场 / 前置注入 + 默认开）', () => {
     const card = freshCard()
     expect(card.chain.map((node) => node.id)).toEqual(['time', 'check', 'output'])
     expect(card.chain.map((node) => node.type)).toEqual(['time', 'normal', 'output'])
@@ -75,9 +78,22 @@ describe('夹具自检：链的形状是契约 §2.1 那一份', () => {
       initial: { year: 2024, month: 1, day: 1, hour: 8, minute: 5 },
       holidays: { international: false, china: false, traditional: false },
     })
-    expect(card.prompts.map((prompt) => prompt.id)).toEqual([OPENING_PROMPT.id])
+    expect(card.prompts.map((prompt) => prompt.id)).toEqual([OPENING_PROMPT.id, PRE_INJECT_PROMPT.id])
     expect(card.chain[2].historyTurns).toBe(3)
     expect(card.chain[2].readsUpstream).toEqual(['check'])
+    expect(card.preInjectMigrated, '当前形状要带升级标记').toBe(true)
+    for (const node of card.chain) {
+      expect(node.reads, `${node.id} 应默认读前置注入`).toContain(PRE_INJECT_PROMPT.id)
+    }
+  })
+
+  it('legacy110Card 刻意保留 1.1.0 形状（块在、reads 没有它、没有升级标记）', () => {
+    const card = legacy110Card()
+    expect(card.prompts.map((prompt) => prompt.id)).toContain(PRE_INJECT_PROMPT.id)
+    expect('preInjectMigrated' in card, '1.1.0 卡不许有升级标记').toBe(false)
+    for (const node of card.chain) {
+      expect(node.reads, `${node.id} 在 1.1.0 里不读前置注入`).not.toContain(PRE_INJECT_PROMPT.id)
+    }
   })
 
   it('makeCard / freshCard 里的引用都能解析（reads 指向存在的提示词或元素；写权限在状态里）', () => {

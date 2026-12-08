@@ -24,7 +24,11 @@
 
 ### 修改
 
-- **前置注入改为每个节点自己开关**：开关就是 `chain[].reads` 里有没有 `pre-inject`（不新增字段）。新建卡三个默认节点都带这个读（默认开），内置样例卡「晨风镇」的四个节点也都带上；旧卡 / 旧存档快照缺这一块时，`migrateCard` 补块的那一次**同时把 `pre-inject` 加进每个节点的 `reads`**（保留一直注入；已有这一块但节点没读 = 玩家关掉，迁移不再打开，幂等）。引擎整回合只取一次正文，**只有当前节点开关打开时**才作为 system 消息发给 provider（关掉 ⇒ 只发 user；重试与流式同一条件）。编辑器右栏的注入块上，原来的「没有读眼睛」换成一颗 `[data-prompt-inject]`【注入】开关（`data-on` 跟当前节点走，点击只改当前节点），其他公共块仍是【读】；注入块照旧没有 ×、不可拖。契约 §2.1 / §4.5 / §5 / §8.2，判据 `v2/tests/pre-inject-toggle.test.js` + `v2/tests/provider-pre-inject.test.js` + `v2/e2e/pre-inject.spec.js`。
+- **前置注入改为每个节点自己开关**：开关就是 `chain[].reads` 里有没有 `pre-inject`（不新增节点字段；卡上只多一个可选的 `preInjectMigrated` 升级标记）。新建卡三个默认节点都带这个读（默认开）并带标记 `true`，内置样例卡「晨风镇」的四个节点也都带上、标记 `true`；标记是 `true` 的卡迁移不再碰 `reads`（玩家关掉的开关保持关，幂等）。引擎整回合只取一次正文，**只有当前节点开关打开时**才作为 system 消息发给 provider（关掉 ⇒ 只发 user；重试与流式同一条件）。编辑器右栏的注入块上，原来的「没有读眼睛」换成一颗 `[data-prompt-inject]`【注入】开关（`data-on` 跟当前节点走，点击只改当前节点），其他公共块仍是【读】；注入块照旧没有 ×、不可拖。契约 §2.1 / §4.5 / §5 / §8.2，判据 `v2/tests/pre-inject-toggle.test.js` + `v2/tests/provider-pre-inject.test.js` + `v2/e2e/pre-inject.spec.js`。
+
+### 修复
+
+- **前置注入 · 1.1.0 的卡 / 存档升级后保持默认开**：1.1.0 的卡与存档快照已经有 `pre-inject` 块、但节点 `reads` 是空的，也没有新标记 —— 如果只按「缺块才补 reads」迁移，升级后所有 1.1.0 卡会**静默变成注入关**。现在 `migrateCard` 以 `preInjectMigrated` 做**一次性**升级：标记不是 `true` ⇒ 保证块存在（缺才补在开场后）、把 `pre-inject` 加进每个节点的 `reads`、再设标记 `true`；标记是 `true` ⇒ 不再碰 `reads`。卡上没有开场 / 形状坏 ⇒ 什么都不动。`migrateSave` 对 `cardSnapshot` 走同一条；单卡导入 / 恢复样例也先迁移再校验。仍只读不写盘，下一次卡表整表写回才把升级值落盘。
 
 ## [1.1.0] - 2026-12-08
 

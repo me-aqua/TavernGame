@@ -67,6 +67,8 @@ const DEFAULT_CHAIN: Card['chain'] = [
 export function freshCard(id: string, name: string): Card {
   return {
     schemaVersion: 1,
+    // 新卡已经按「默认开」建好（三个节点都读 pre-inject），迁移不再升级它
+    preInjectMigrated: true,
     id,
     name,
     state: [

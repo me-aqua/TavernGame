@@ -190,6 +190,12 @@ export interface PanelTables {
 
 export interface Card {
   schemaVersion: 1
+  /**
+   * 可选升级标记：`true` = 这张卡已经做过「前置注入默认开」的一次性迁移
+   * （用户之后关掉的开关不会再被迁移加回）。旧卡 / 手写卡缺失 ⇒ 视作未迁移，
+   * `migrateCard` 升级一次；新建卡与内置样例卡显式 `true`。
+   */
+  preInjectMigrated?: boolean
   id: string
   name: string
   state: StateElement[]
