@@ -96,7 +96,10 @@ export interface RunTurnArgs {
   /** 这张卡那一片映射（`tg2.nodeModels[cardId]`），可以缺省 */
   nodePresets?: Record<string, string>
   action: string
-  /** true = 正文流式上屏；缺省 false = 整段回来才上屏（`PlayPage` 按本机设置传） */
+  /**
+   * 回退用的流式开关：节点解析到的预设**缺** `streaming` 这一格（旧预设 / 旧存档）时才用它，
+   * 缺省 false = 整段回来才上屏（`PlayPage` 按旧全局设置传）。
+   */
   streaming?: boolean
   onEvent?: (event: StreamEvent) => void
   signal?: AbortSignal
@@ -614,10 +617,14 @@ export async function runTurn({
   }> {
     const attempts: TraceAttempt[] = []
     const retryCount = node.retryCount ?? 0
-    // 非流式不把 onChunk 交出去：mock 与真 provider 都改走「整段返回」那条路，
-    // 中途不会再有半截正文上屏（mock 没有 onChunk 时也是同步整段返回）
+    // 流式按**这个节点解析到的预设**决定：预设写了布尔就看它，缺这一格（旧预设）才回退调用方参数。
+    // 请求体与 chunk 用的是同一个生效值，所以「预设关了、旧全局开着」不会漏出半截正文。
+    const nodeStreaming = typeof preset.streaming === 'boolean' ? preset.streaming : streaming
+    // 只有 output 节点把 onChunk 交出去：非 output 节点即使流式请求，也不上屏（正文只进 trace）
     const onChunk =
-      node.type === 'output' && streaming ? (text: string) => onEvent?.({ type: 'chunk', text }) : undefined
+      node.type === 'output' && nodeStreaming
+        ? (text: string) => onEvent?.({ type: 'chunk', text })
+        : undefined
     let prompt = basePrompt
     let durationMs = 0
 
@@ -651,7 +658,7 @@ export async function runTurn({
             // `advance_time.unit` 的枚举再按这张卡的时间模式收窄（模型看不到模式外的单位）
             tools: toolsForNode(card, node),
             timeMode,
-            streaming,
+            streaming: nodeStreaming,
             onChunk,
             signal,
             deadline,

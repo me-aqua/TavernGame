@@ -30,6 +30,7 @@
 
 ### 修改
 
+- **流式改为每条模型预设自己的开关**：新增 `Preset.streaming` —— 设置页每条预设第三行、【思考强度】右边一个 `[data-preset-streaming]` 复选框；显式 `true` / `false` 时**该节点只看自己解析到的预设**：`output` 节点才逐段回调 `chunk`，**每一跳**发出去的请求体 `stream` 也跟着该节点的预设走；新装默认两条与设置页新建的预设都显式 `false`（默认 `generateText` / `stream:false`）。**缺这一格 = 旧预设** ⇒ 回退旧全局 `Settings.streaming`（缺省 false），不迁移、不补写；设置页的全局 `[data-setting-streaming]` 开关已移除，`Settings.streaming` 的存储形状不变、只留作回退。
 - **存档迁 IndexedDB（根治约 5M 字符上限）**：卡片 / 预设 / 设置 / 模型映射仍住 localStorage，**存档改住浏览器 IndexedDB**（数据库 `tavern-game`、object store `saves`，一份存档一条记录）—— 一回合只写这一份，不再整份数组重写，100 回合以上照常玩。首次打开自动迁移：库空且 `tg2.saves` 有数组 ⇒ 逐条导入（顺序不变）、**写成功之后**才删旧键；写失败 / 旧键坏 JSON ⇒ 旧键一个字节都不删并报中文错误；库非空 ⇒ 以库为准，旧键只有证明是安全副本（是数组、每条都有字符串 id、每个 id 库里都有，且本地 `updatedAt` 不比库里的新）时才删，判不了就逐字留着。首页 / 编辑器 / 游戏页每个写盘点都 `await` 写盘（写失败照旧整回合失败、界面不前进）；写不进后端（配额 / 事务失败）报「本地存档空间不足」/「存档写入失败」，不再落到「出了个没预料到的问题」。
 
 ### 修复
@@ -39,7 +40,6 @@
 - **显示面板结构体父名**：扁平容器里的结构体单记录现在显示父元素名（`ownName`），例如「天气 晴朗 气温 18」；`showNames` 关闭时仍只显示值，字典记录 / 数组记录不变。
 - **显示面板换行**：扁平容器整行放不下时，记录列**换行成多行**（`.flat.columns { flex-wrap: wrap }`），不再整块退成一条一行；只有宽度窄于 `recordWidth`（最宽的一条记录都放不下）才切 `stacked`。新增 `recordWidth` 读数与对应判据。
 - **思考档位**：`preset.reasoning` 现在真的进请求 —— DeepSeek 用 `thinking:{type:'disabled'}` 关思考、`reasoning_effort` 控强度；其他 OpenAI-compatible 用 `reasoning_effort`。切到「关闭」不再被模型默认思考覆盖。
-- **流式输出默认关**：`Settings.streaming` 缺省 `false`（`generateText` / `stream:false`），设置页加 `[data-setting-streaming]` 开关；打开后才走 `streamText` 与逐段 chunk。旧设置读回按 false。
 - **节点重试读数与上限**：调试卡片脚注新增 `[data-trace-retry]`（实际 `attempts.length - 1`，显示「重试 N 次」）；`retryCount` 上限从 5 提到 10（schema / 输入框 / 文案 / 契约同步）。
 
 ## [1.0.0] - 2026-12-04

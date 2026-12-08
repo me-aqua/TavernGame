@@ -2,8 +2,10 @@
 /**
  * 设置页的模型预设表（SPEC §5「设置」）。
  *
- * 一条预设 = 名称 / Base URL / 模型 / Key / 思考强度。Key 只住本机（`tg2.presets`），
+ * 一条预设 = 名称 / Base URL / 模型 / Key / 思考强度 / 流式开关。Key 只住本机（`tg2.presets`），
  * 不写日志、不进卡；`[data-preset-key]` 用 password 输入框，屏幕上不回显明文。
+ * `[data-preset-streaming]` 是**这一条预设自己**的流式开关（勾上 = `preset.streaming:true`），
+ * 在【思考强度】右边同一行；改它只动这一条预设，不碰全局设置。
  */
 import type { Preset, Reasoning } from '../core/types'
 import { t } from '../i18n'
@@ -90,6 +92,15 @@ const REASONINGS: Reasoning[] = ['off', 'low', 'medium', 'high']
               </option>
             </select>
           </label>
+          <label class="field-row stream-row">
+            <input
+              type="checkbox"
+              data-preset-streaming
+              :checked="preset.streaming === true"
+              @change="$emit('patch', preset.id, { streaming: ($event.target as HTMLInputElement).checked })"
+            />
+            <span class="field-label">{{ t('settings.streaming') }}</span>
+          </label>
         </div>
       </div>
     </div>
@@ -130,5 +141,14 @@ const REASONINGS: Reasoning[] = ['off', 'low', 'medium', 'high']
 
 .grow {
   flex: 1 1 auto;
+}
+
+/* 流式开关：勾选框保持 24×24 的点按目标，不跟着 `.field-row > input` 拉满整行 */
+.stream-row > input {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 </style>

@@ -15,8 +15,20 @@ import { boot, KEYS, readStorage, route } from './support/app.js'
 
 /** 期望的两条默认预设（顺序 = 界面顺序 = `tg2.presets` 顺序） */
 const DEFAULTS = [
-  { id: 'p-deepseek-flash', name: 'deepseek-flash', model: 'deepseek-flash', reasoning: 'medium' },
-  { id: 'p-deepseek-v4-pro', name: 'deepseek-v4-pro', model: 'deepseek-v4-pro', reasoning: 'off' },
+  {
+    id: 'p-deepseek-flash',
+    name: 'deepseek-flash',
+    model: 'deepseek-flash',
+    reasoning: 'medium',
+    streaming: false,
+  },
+  {
+    id: 'p-deepseek-v4-pro',
+    name: 'deepseek-v4-pro',
+    model: 'deepseek-v4-pro',
+    reasoning: 'off',
+    streaming: false,
+  },
 ]
 const BASE_URL = 'https://api.deepseek.com/v1'
 
@@ -54,6 +66,7 @@ test.describe('新装默认预设', () => {
       expect(preset.baseUrl).toBe(BASE_URL)
       expect(preset.reasoning).toBe(DEFAULTS[index].reasoning)
       expect(preset.apiKey, '盘上也不许有预置 Key').toBe('')
+      expect(preset.streaming, '新装的默认预设要显式 streaming:false').toBe(DEFAULTS[index].streaming)
     }
   })
 
@@ -68,42 +81,116 @@ test.describe('新装默认预设', () => {
 })
 
 /**
- * 读流式开关的开关态：契约只说「复选框或按钮」，三种显式状态都认
- * （checkbox 的 `checked` / 按钮的 `aria-pressed` / `data-on`）。
- * 一个都不给 ⇒ 状态对玩家不可见，刷新后的持久化也就没法判 —— 直接红。
+ * 流式改成**每条模型预设自己的开关**（2026-12-08 定形）：
+ *   · 每条预设第三行、`[data-preset-reasoning]` select 右边一个 `[data-preset-streaming]` 复选框，
+ *     带可读 label；新装默认两条都是 `streaming:false`；
+ *   · 点它只落盘 `tg2.presets` 里**那一条**，另一条不动；刷新后仍在；再点回 false 也落盘；
+ *   · 旧的全局 `[data-setting-streaming]` 已经从设置页移除（`Settings.streaming` 只留给旧预设回退）。
  */
-async function streamingOn(page) {
+const PRESET_STREAMING = '[data-preset-streaming]'
+
+/** 复选框开 / 关：这一格必须是 `input[type=checkbox]`，状态只认 `checked` */
+async function streamingOn(page, presetId) {
+  const checkbox = page.locator(`[data-preset="${presetId}"] ${PRESET_STREAMING}`)
+  await expect(checkbox).toHaveCount(1)
+  await expect(checkbox).toHaveAttribute('type', 'checkbox')
+  return checkbox.isChecked()
+}
+
+/** 复选框有可读 label：`aria-label`，或者包着它的 `<label>` 里有字 */
+async function hasReadableLabel(page, presetId) {
+  const selector = `[data-preset="${presetId}"] ${PRESET_STREAMING}`
   return page.evaluate(`(() => {
-    const element = document.querySelector('[data-setting-streaming]')
-    if (!element) throw new Error('missing [data-setting-streaming]')
-    if (element instanceof HTMLInputElement && element.type === 'checkbox') return element.checked
-    const pressed = element.getAttribute('aria-pressed')
-    if (pressed !== null) return pressed === 'true'
-    const on = element.getAttribute('data-on')
-    if (on !== null) return on === 'true'
-    throw new Error('[data-setting-streaming] exposes no on/off state')
+    const input = document.querySelector(${JSON.stringify(selector)})
+    if (input === null) return false
+    const aria = input.getAttribute('aria-label')
+    if (aria !== null && aria.trim() !== '') return true
+    const label = input.closest('label')
+    return label !== null && (label.textContent ?? '').trim() !== ''
   })()`)
 }
 
-test.describe('流式开关（BUG B：默认关）', () => {
-  test('默认关；点一下落盘 true、刷新后仍开；再点回 false', async ({ page }) => {
+test.describe('流式：每条预设自己的开关', () => {
+  test('每条预设一个复选框（默认关、可读 label、在思考强度右边）；全局开关已移除', async ({ page }) => {
     await openSettings(page)
 
-    await expect(page.locator('[data-setting-streaming]'), '设置页没有流式开关').toHaveCount(1)
-    expect(await streamingOn(page), '新装 / 旧设置的默认值必须是关').toBe(false)
-    expect((await readStorage(page, KEYS.settings)).streaming ?? false).toBe(false)
+    await expect(page.locator('[data-setting-streaming]'), '全局流式开关应当已移除').toHaveCount(0)
 
-    await page.locator('[data-setting-streaming]').click()
-    expect(await streamingOn(page), '点一下之后开关没翻面').toBe(true)
-    expect((await readStorage(page, KEYS.settings)).streaming, '开了没落盘').toBe(true)
+    for (const [index, expected] of DEFAULTS.entries()) {
+      const preset = page.locator(`[data-preset="${expected.id}"]`)
+      expect(await preset.locator(PRESET_STREAMING).count(), `第 ${index + 1} 条预设没有流式复选框`).toBe(1)
+      expect(await streamingOn(page, expected.id), `第 ${index + 1} 条默认应当是关`).toBe(false)
+      expect(await hasReadableLabel(page, expected.id), `第 ${index + 1} 条的复选框没有可读 label`).toBe(true)
+
+      // 位置：同一个 `.row` 里、思考强度 select 的右边（不是塞进别的行 / 别的列）
+      const reasoning = await preset.locator('[data-preset-reasoning]').boundingBox()
+      const box = await preset.locator(PRESET_STREAMING).boundingBox()
+      expect(reasoning, '推理 select 不可见，量不到位置').not.toBeNull()
+      expect(box, '流式复选框不可见，量不到位置').not.toBeNull()
+      const centerOf = (r) => r.y + r.height / 2
+      expect(
+        Math.abs(centerOf(box) - centerOf(reasoning)),
+        `第 ${index + 1} 条的流式复选框不在思考强度那一行`,
+      ).toBeLessThan(18)
+      expect(box.x, `第 ${index + 1} 条的流式复选框没有在思考强度 select 右边`).toBeGreaterThanOrEqual(
+        reasoning.x + reasoning.width,
+      )
+    }
+
+    const stored = await readStorage(page, KEYS.presets)
+    for (const [index, preset] of stored.entries()) {
+      expect(preset.streaming, `第 ${index + 1} 条盘上的默认值应当是 false`).toBe(false)
+    }
+  })
+
+  test('点第一条：只写那一条 streaming=true，第二条不动；刷新还在；再点回 false', async ({ page }) => {
+    await openSettings(page)
+    const first = DEFAULTS[0].id
+    const second = DEFAULTS[1].id
+    const firstBox = page.locator(`[data-preset="${first}"] ${PRESET_STREAMING}`)
+    const secondBox = page.locator(`[data-preset="${second}"] ${PRESET_STREAMING}`)
+
+    await expect(firstBox, '第一条预设没有流式复选框').toHaveCount(1)
+    await expect(secondBox, '第二条预设没有流式复选框').toHaveCount(1)
+    await firstBox.click()
+    expect(await streamingOn(page, first), '点一下之后第一条的开关没翻面').toBe(true)
+    expect(await streamingOn(page, second), '点第一条把第二条也改了').toBe(false)
+
+    let stored = await readStorage(page, KEYS.presets)
+    expect(stored[0].streaming, '开了没落盘').toBe(true)
+    expect(stored[1].streaming, '第二条不许跟着变').toBe(false)
+    // 全局那一格已经不写：设置页的开关改了落的是预设表，不是 `Settings.streaming`
+    expect(
+      Object.prototype.hasOwnProperty.call((await readStorage(page, KEYS.settings)) ?? {}, 'streaming'),
+      '预设开关不许顺手写全局设置',
+    ).toBe(false)
 
     await page.reload()
-    await expect(page.locator('[data-setting-streaming]')).toHaveCount(1)
-    expect(await streamingOn(page), '刷新后开关没从盘上读回来').toBe(true)
+    await expect(firstBox, '刷新后第一条的开关没从盘上读回来').toBeChecked()
+    await expect(secondBox, '刷新后第二条被第一条带成了开').not.toBeChecked()
+    stored = await readStorage(page, KEYS.presets)
+    expect(stored[0].streaming).toBe(true)
+    expect(stored[1].streaming).toBe(false)
 
-    await page.locator('[data-setting-streaming]').click()
-    expect(await streamingOn(page)).toBe(false)
-    expect((await readStorage(page, KEYS.settings)).streaming, '关掉没落盘').toBe(false)
+    await firstBox.click()
+    expect(await streamingOn(page, first), '再点一下没关掉').toBe(false)
+    stored = await readStorage(page, KEYS.presets)
+    expect(stored[0].streaming, '关掉没落盘').toBe(false)
+    expect(stored[1].streaming, '关第一条不许动第二条').toBe(false)
+  })
+
+  test('新建的预设 streaming:false，复选框默认不勾', async ({ page }) => {
+    await openSettings(page)
+    await page.locator('[data-add-preset]').click()
+    await expect(page.locator('[data-preset]')).toHaveCount(DEFAULTS.length + 1)
+
+    const stored = await readStorage(page, KEYS.presets)
+    expect(stored).toHaveLength(DEFAULTS.length + 1)
+    expect(stored[2].streaming, '新建设置页预设要显式 streaming:false').toBe(false)
+    await expect(
+      page.locator(`[data-preset="${stored[2].id}"] ${PRESET_STREAMING}`),
+      '新建预设的复选框默认应当是关',
+    ).not.toBeChecked()
   })
 })
 

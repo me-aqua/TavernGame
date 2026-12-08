@@ -20,15 +20,11 @@ import { setTheme, theme } from '../theme'
 
 const presets = ref<Preset[]>([])
 const error = ref<AppError | null>(null)
-/** 流式输出开关：住本机设置（旧设置里没有这一格 ⇒ 关 = 整段回来才显示） */
-const streaming = ref(false)
 
 onMounted(() => {
   try {
     presets.value = storage().loadPresets()
-    const settings = storage().loadSettings()
-    setTheme(settings.theme)
-    streaming.value = settings.streaming ?? false
+    setTheme(storage().loadSettings().theme)
   } catch (cause) {
     error.value = asAppError(cause)
   }
@@ -59,6 +55,7 @@ function add(): void {
         model: '',
         apiKey: '',
         reasoning: 'off',
+        streaming: false,
       },
     ])
   } catch (cause) {
@@ -79,15 +76,6 @@ function chooseTheme(next: 'light' | 'dark'): void {
     setTheme(next)
     const settings = storage().loadSettings()
     storage().saveSettings({ ...settings, theme: next })
-  } catch (cause) {
-    error.value = asAppError(cause)
-  }
-}
-
-/** 流式开关：点一下就落盘（整表合并写回，主题 / 栏宽 / 未知字段原样带着） */
-function saveStreaming(): void {
-  try {
-    storage().saveSettings({ ...storage().loadSettings(), streaming: streaming.value })
   } catch (cause) {
     error.value = asAppError(cause)
   }
@@ -132,10 +120,6 @@ function goBack(): void {
 
     <div class="page-body settings-body">
       <div class="settings-col panel">
-        <label class="setting-row">
-          <input type="checkbox" data-setting-streaming v-model="streaming" @change="saveStreaming" />
-          <span class="field-label">{{ t('settings.streaming') }}</span>
-        </label>
         <ModelPresetList :presets="presets" @add="add" @patch="patch" @remove="remove" />
       </div>
     </div>
@@ -159,15 +143,5 @@ function goBack(): void {
   flex-direction: column;
   overflow: hidden;
   max-width: 960px;
-}
-
-/* 通用设置行：一行一个开关，和预设表之间用一条分隔线 */
-.setting-row {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
 }
 </style>

@@ -293,6 +293,11 @@ export interface Preset {
   model: string
   apiKey: string
   reasoning: Reasoning
+  /**
+   * 这个预设自己的流式开关：`true` 才逐段上屏、请求体 `stream:true`。
+   * **缺这一格 = 旧预设** ⇒ 回退 `runTurn({ streaming })`（旧全局设置那条路），不迁移。
+   */
+  streaming?: boolean
   /** 只有 provider:'mock' 用；缺省 0 */
   mockChunkDelayMs?: number
 }
@@ -304,8 +309,8 @@ export interface Settings {
   /** 游戏页左右面板的栏宽（px，本机设置，不进卡 / 不进存档） */
   playerColumns?: { left: number; right: number }
   /**
-   * 模型回复是否流式上屏。**缺省 false**（旧设置里没有这一格 ⇒ 整段回来才显示）：
-   * true 走 `streamText` 逐段吐字，false 走 `generateText` 一次返回。
+   * **旧**全局流式设置，设置页已经没有它的入口（流式按 `Preset.streaming` 逐条决定）。
+   * 只在预设缺 `streaming` 这一格时作回退；缺省 false（旧设置里没有这一格 ⇒ 整段回来才显示）。
    */
   streaming?: boolean
 }

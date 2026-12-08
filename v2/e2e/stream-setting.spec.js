@@ -1,18 +1,19 @@
 /**
- * 流式开关的界面判据（BUG B）：**默认关**时发送不产生半截正文，打开之后才逐段出字。
+ * 旧全局流式设置的界面判据（兼容期，2026-12-08 定形）：
+ * 流式已经改成**每条预设自己的** `preset.streaming`；`Settings.streaming` 不再有 UI，
+ * 只留给**缺 `streaming` 字段的旧预设**回退。这一份钉的就是那条回退路：
  *
- * 两臂（缺一条都不算验过）：
- *   ① 默认设置（没有任何 `streaming` 设置）⇒ 发送后**跑的过程中** `[data-line="narration"]`
+ *   ① 默认设置（没有任何 `streaming` 设置）+ 旧预设 ⇒ 发送后**跑的过程中** `[data-line="narration"]`
  *      一条都不许出现；完成时整段正文一次出现，请求体是 `stream:false`。
  *      这一臂用 `page.route` 顶替服务商、**每条请求延迟 300ms** 再回一整段 JSON ——
  *      mock 在拿不到 `onChunk` 时是同步返回的（`core/mock.ts`），没有可观测窗口；
  *      延迟响应才让「跑的过程中没有正文」可判。仍然不联外网。
- *   ② 在设置页把 `[data-setting-streaming]` 打开 ⇒ mock 预设逐块出字（长度在增长），
- *      完成时正文逐字正确。这一臂走真实设置页，验的是「开关 → PlayPage 生效」整条路。
+ *   ② 种 `Settings.streaming:true` + 旧预设（无字段）⇒ mock 逐块出字（长度在增长），
+ *      完成时正文逐字正确 —— 旧全局开关的回退还活着，设置页已经没有它的入口。
  */
 import { expect, test } from '@playwright/test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { APP_PATH, boot, KEYS, makeCard, makeSave, openStory, route, slowMock } from './support/app.js'
+import { boot, KEYS, makeCard, makeSave, openStory, readStorage, slowMock } from './support/app.js'
 
 const CARD_ID = 'c1'
 const SAVE_ID = 's1'
@@ -42,7 +43,7 @@ function jsonReply(content) {
   })
 }
 
-test.describe('流式默认关', () => {
+test.describe('旧全局流式设置（只对缺 streaming 字段的旧预设生效）', () => {
   test('默认设置：跑的过程中没有半截正文；完成时整段一次出现；请求体 stream:false', async ({ page }) => {
     const card = makeCard()
     const bodies = []
@@ -74,7 +75,7 @@ test.describe('流式默认关', () => {
       await page.waitForTimeout(100)
     }
 
-    // 第一个请求已经发出：非流式路径必须显式 stream:false（HEAD 是 streamText，永远是 true）
+    // 第一个请求已经发出：非流式路径必须显式 stream:false（旧预设没有字段、设置也没有开）
     await expect.poll(() => bodies.length, { timeout: 5_000 }).toBeGreaterThan(0)
     expect(bodies[0].stream, '默认关时请求体必须是 stream:false').toBe(false)
 
@@ -88,30 +89,24 @@ test.describe('流式默认关', () => {
     }
   })
 
-  test('设置页打开开关 ⇒ mock 逐块出字（长度在增长），完成时正文正确', async ({ page }) => {
+  test('旧全局开关打开 ⇒ 缺字段的旧预设仍然逐块出字；预设表一个字没写', async ({ page }) => {
     const card = makeCard()
     await boot(page, {
       storage: {
         [KEYS.cards]: [card],
         [KEYS.saves]: [makeSave(card)],
         [KEYS.presets]: [slowMock(60)],
+        // 旧全局开关：设置页已经没有它的入口，只留作旧预设的回退
+        [KEYS.settings]: { streaming: true },
       },
     })
-
-    // 走真实设置页：点一下开关，落盘之后才进对话页
-    await page.goto(`${APP_PATH}${route.settings}`)
-    await expect(page.locator('[data-setting-streaming]')).toHaveCount(1)
-    await page.locator('[data-setting-streaming]').click()
-    expect(await page.evaluate(`JSON.parse(window.localStorage.getItem('tg2.settings')).streaming`)).toBe(
-      true,
-    )
 
     await openStory(page, CARD_ID, SAVE_ID)
     await page.locator('[data-action-input]').fill('act one')
     await page.locator('[data-send]').click()
 
     const narration = page.locator('[data-line="narration"]')
-    await expect(narration, '打开流式之后正文没有先出现半截').toHaveCount(1)
+    await expect(narration, '旧全局开关打开后正文没有先出现半截').toHaveCount(1)
     const lengthOf = async () => ((await narration.textContent()) ?? '').length
     const first = await lengthOf()
     expect(first, '第一段不该已经是整段文字').toBeLessThan(MOCK_TEXT.length)
@@ -119,5 +114,11 @@ test.describe('流式默认关', () => {
 
     await expect(narration).toHaveText(MOCK_TEXT, { timeout: 15_000 })
     await expect(page.locator('[data-turn]')).toHaveText('1')
+
+    // 回退只读：不许把 `streaming` 迁移进旧预设（定形说「无字段就是回退」）
+    expect(
+      Object.prototype.hasOwnProperty.call((await readStorage(page, KEYS.presets))[0], 'streaming'),
+      '旧预设被写入了 streaming 字段',
+    ).toBe(false)
   })
 })

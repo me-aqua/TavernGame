@@ -142,11 +142,12 @@ v2/
 ### 2.3 Preset
 
 ```js
-{ id, name, provider: 'openai-compatible' | 'mock', baseUrl, model, apiKey, reasoning, mockChunkDelayMs? } // 最后一项仅 mock，缺省 0
+{ id, name, provider: 'openai-compatible' | 'mock', baseUrl, model, apiKey, reasoning, streaming?, mockChunkDelayMs? } // mockChunkDelayMs 仅 mock，缺省 0
 ```
 
 - `baseUrl` 只写根（如 `https://api.deepseek.com/v1`）；请求发 `${baseUrl}/chat/completions`，末尾斜杠归一化。
 - `reasoning ∈ 'off' | 'low' | 'medium' | 'high'`；Key 不写日志、不外发、不进卡。
+- `streaming`（2026-12-08）：**这一条预设自己的流式开关**。显式 `true` / `false` ⇒ 解析到它的节点只看它（`output` 是否回调 `chunk`、请求体 `stream` 是什么都跟着走）；**缺这一格 = 旧预设** ⇒ 回退 `runTurn({ streaming })`（旧全局 `Settings.streaming` 那条路），不迁移、不补写。新装默认两条与设置页新建的预设都显式 `false`。
 
 ### 2.4 Settings
 
@@ -156,7 +157,7 @@ v2/
 // editorColumns / playerColumns 单位 px（中栏 / 中间栏 = 余量）；sampleSeeded 是示例卡已种过的一次性标记
 ```
 
-默认 `{ schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 } }`；`playerColumns` 在玩家第一次拖游戏页分隔条时写入，缺省 = 左 300 / 右 300（`DEFAULT_PLAYER_COLUMNS`，不在 `DEFAULT_SETTINGS` 里 —— 旧设置读回来不多出这一格）。**`streaming` 缺省 = `false`**（默认不流式；旧设置读回来也按 false）；设置页 `[data-setting-streaming]` 切换，写 `tg2.settings.streaming`，刷新保留。
+默认 `{ schemaVersion: 1, theme: 'light', editorColumns: { left: 280, right: 320 } }`；`playerColumns` 在玩家第一次拖游戏页分隔条时写入，缺省 = 左 300 / 右 300（`DEFAULT_PLAYER_COLUMNS`，不在 `DEFAULT_SETTINGS` 里 —— 旧设置读回来不多出这一格）。**`streaming` 是旧全局流式设置**：设置页**没有**它的入口（流式按 `Preset.streaming` 逐条决定，§2.3）；存储形状不变、缺省 `false`（旧设置读回来也按 false），只在预设缺 `streaming` 这一格时作回退。
 
 ### 2.5 NodeModels（本机映射，不是卡的一部分）
 
@@ -269,7 +270,7 @@ SaveStore = {
 ### 4.1 公共 API
 
 ```js
-export async function runTurn({ card, save, presets, nodePresets, action, onEvent, signal }) -> { save, events }
+export async function runTurn({ card, save, presets, nodePresets, action, streaming, onEvent, signal }) -> { save, events }
 export function resolveNodePreset({ presets, nodePresets, nodeId }) -> Preset
 export function applyWrite({ card, node, tree, path, value, id, delete, op, parent_ids }) -> Tree
 export { advanceTime }   // 语义见 src/core/timevalue.ts：advanceTime(value, amount, unit, { mode })
@@ -351,7 +352,7 @@ export { elementOfPath }   // 转出 `statetree` 那一份（老的调用方从�
 
 ### 4.4 流式与中止
 
-- **默认不流式**：`Settings.streaming` 缺省 `false`；`runTurn({ streaming })` 默认 false，`callProvider` 走 `generateText`，请求体 `stream:false`，**不回调 chunk**。开启（设置页 `[data-setting-streaming]`）才走 `streamText`，只有 `output` 节点边收边回调 `onEvent({ type: 'chunk', text })`，`text` 是**增量**；把该节点所有 chunk 拼起来 === 该节点最终 `narration` 事件的 `text`。
+- **默认不流式**：`Preset.streaming` 缺省关（新装 / 新建预设显式 `false`）；预设缺这一格（旧预设 / 旧存档）时回退 `runTurn({ streaming })`（缺省 false，即旧全局 `Settings.streaming`）。**每个节点按它自己解析到的预设**算出生效值 `nodeStreaming = typeof preset.streaming === 'boolean' ? preset.streaming : streaming`：`callProvider({ streaming: nodeStreaming })`，`false` 走 `generateText`、请求体 `stream:false`；`true` 走 `streamText`、请求体 `stream:true`。**只有 `output` 节点**边收边回调 `onEvent({ type: 'chunk', text })`（非 `output` 节点即使流式请求也不上屏），`text` 是**增量**；把该节点所有 chunk 拼起来 === 该节点最终 `narration` 事件的 `text`。
 - `signal`（`AbortSignal`，可选）：中止 ⇒ 已发出的 chunk 之后不再回调（非流式在请求返回后即结束），`runTurn` 以 `AppError.code = 'E_ABORTED'` reject；**本回合不写入任何持久事件、`save` 不变**。
 - 中止按「用户主动停止」处理，不是错误现场（§8.3）。
 
@@ -579,14 +580,15 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 ### 8.4 设置
 
 - 主题选项按钮 `button[data-theme="light"]` / `button[data-theme="dark"]`（带 `aria-pressed`）：点击切换，写 `tg2.settings.theme`，刷新保留；`document.documentElement` 上也要有 `data-theme`（**所以选按钮必须带 `button`**，否则撞 `<html>`）；开着 = 深底浅字（`--active-bg` / `--active-ink`）+ 字重 600、边框 `--active-ink` 悬停压到 `--accent`，关着 = `--panel` / `--ink`；判据 `v2/e2e/settings-options.spec.js`。
-- 流式开关：原生 checkbox `[data-setting-streaming]`，缺省不勾（`streaming:false`）；切换写 `tg2.settings.streaming`，刷新保留；不参与 `[aria-pressed]` 计数（设置页仍恰好两个主题按钮）。
-- 预设列表 `[data-preset-list]`，每条 `[data-preset="<id>"]`：`[data-preset-name]` / `[data-preset-baseurl]` / `[data-preset-model]` / `[data-preset-key]` / `[data-preset-reasoning]` / `[data-delete-preset]`；`[data-add-preset]` 新增；改动即时落盘 `tg2.presets`。
-- 默认两条**本地**预设，只在新装（`tg2.presets` 这个键不存在）时由 `main.ts` 写一次，顺序固定：
+- 流式开关**在每条预设自己那一行**（见下一条），设置页没有全局的 `[data-setting-streaming]`。
+- 预设列表 `[data-preset-list]`，每条 `[data-preset="<id>"]`：`[data-preset-name]` / `[data-preset-baseurl]` / `[data-preset-model]` / `[data-preset-key]` / `[data-preset-reasoning]` / `[data-preset-streaming]` / `[data-delete-preset]`；`[data-add-preset]` 新增；改动即时落盘 `tg2.presets`。
+- `[data-preset-streaming]`：`input[type=checkbox]`，在**第三行、`[data-preset-reasoning]` 紧右边**，带可读 label（`label` 里包着它 + 文案 `settings.streaming`）；`:checked` = `preset.streaming === true`（缺字段 / `false` 都不勾）；`change` 只写**这一条**预设的 `streaming`（布尔），不写 `tg2.settings`；默认不勾；判据 `v2/e2e/settings.spec.js`。
+- 默认两条**本地**预设，只在新装（`tg2.presets` 这个键不存在）时由 `main.ts` 写一次，顺序固定（两条都 `streaming: false`）：
 
-| #   | id                  | name              | model             | baseUrl                       | apiKey | reasoning |
-| --- | ------------------- | ----------------- | ----------------- | ----------------------------- | ------ | --------- |
-| 1   | `p-deepseek-flash`  | `deepseek-flash`  | `deepseek-flash`  | `https://api.deepseek.com/v1` | `''`   | `medium`  |
-| 2   | `p-deepseek-v4-pro` | `deepseek-v4-pro` | `deepseek-v4-pro` | `https://api.deepseek.com/v1` | `''`   | `off`     |
+| #   | id                  | name              | model             | baseUrl                       | apiKey | reasoning | streaming |
+| --- | ------------------- | ----------------- | ----------------- | ----------------------------- | ------ | --------- | --------- |
+| 1   | `p-deepseek-flash`  | `deepseek-flash`  | `deepseek-flash`  | `https://api.deepseek.com/v1` | `''`   | `medium`  | `false`   |
+| 2   | `p-deepseek-v4-pro` | `deepseek-v4-pro` | `deepseek-v4-pro` | `https://api.deepseek.com/v1` | `''`   | `off`     | `false`   |
 
 - `name === model`；Key 必须是空串（不许预置任何 Key）；`[data-preset-key]` 是 `password` 输入框。
 - 两条都可改可删、只住本机；**删光了就是 `[]`**（不是「没有键」）⇒ 不许每次打开又长回来；判据 `v2/e2e/settings.spec.js`。
@@ -630,64 +632,65 @@ export const CODES = ['E_PROVIDER', 'E_VALIDATION', 'E_CHAIN', 'E_UNKNOWN', 'E_A
 
 ### 9.4 判据清单
 
-| 验收 / 行为                                                                                                | 判据                                                                                                                                 |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 空态 / 删空后仍可用                                                                                        | `v2/e2e/empty.spec.js`                                                                                                               |
-| 首次打开种「晨风镇」/ 删了不复种                                                                           | `v2/e2e/sample.spec.js`                                                                                                              |
-| 新装默认两条预设（顺序 / name=model / Key 空）                                                             | `v2/e2e/settings.spec.js`                                                                                                            |
-| 建卡 → 编 2 元素 + 初值 + 2 提示词 → 存档 → 3 回合 → 刷新还在                                              | `v2/e2e/loop.spec.js`                                                                                                                |
-| 眼睛控制提示词拼装                                                                                         | `v2/e2e/eyes.spec.js` + `v2/tests/prompt.test.js`                                                                                    |
-| 改卡后旧存档仍能跑                                                                                         | `v2/e2e/snapshot.spec.js`                                                                                                            |
-| 四类比例 + 4K 不溢出 / 手机竖屏遮罩                                                                        | `v2/e2e/responsive.spec.js`                                                                                                          |
-| 三栏可拖 / 细条固定 / 双击恢复 / 刷新保留                                                                  | `v2/e2e/editor-columns.spec.js`                                                                                                      |
-| 编辑器面板标题 / 无教程提示 / S0–S3                                                                        | `v2/e2e/editor-panels.spec.js` + `v2/e2e/panel-chrome.spec.js`                                                                       |
-| 控件 / 行容器两档高度                                                                                      | `v2/e2e/controls.spec.js`                                                                                                            |
-| 读 / 写 chip 与选中态 token                                                                                | `v2/e2e/active-styles.spec.js` + `v2/e2e/list-styles.spec.js`                                                                        |
-| 首页列表 / 改名 / 删除确认 / 三态                                                                          | `v2/e2e/lists.spec.js` + `v2/e2e/list-styles.spec.js`                                                                                |
-| 存档编辑器（快照 / 结构锁死 / 节点改名）                                                                   | `v2/e2e/save-editor.spec.js` + `v2/e2e/node-name.spec.js`                                                                            |
-| 非法卡 / 非法存档逐项标记、按 id 只校验目标                                                                | `v2/tests/invalid-items.test.js` + `v2/e2e/invalid-items.spec.js` + `v2/e2e/invalid-snapshot.spec.js` + `v2/e2e/orphan-save.spec.js` |
-| 存档迁 IndexedDB：迁移 / 只写变化的记录 / 100 回合 / 写失败报中文                                          | `v2/tests/save-store.test.js` + `v2/tests/storage.test.js`                                                                           |
-| 旧格式卡 / 不迁移                                                                                          | `v2/tests/chain.test.js` + `v2/e2e/old-data.spec.js`                                                                                 |
-| 流式可停止 / 错误中文 / 思考                                                                               | `v2/e2e/stream-abort.spec.js` + `v2/e2e/errors.spec.js` + `v2/e2e/reasoning.spec.js`                                                 |
-| 调试内联：trace / turnStats 落盘、开关翻面、加载旧存档后仍能回看                                           | `v2/e2e/play.spec.js` + `v2/tests/engine.test.js`                                                                                    |
-| 模型不进卡 / 逐节点解析 / 缺预设即报错 / 删卡不删映射                                                      | `v2/tests/engine.test.js` + `v2/e2e/node-models.spec.js`                                                                             |
-| 错误码五条都有中文 + 下一步                                                                                | `v2/tests/errors.test.js`                                                                                                            |
-| 夹具自身合法性（正控：夹具坏了下面每条红都不可信）                                                         | `v2/tests/fixtures.selfcheck.test.js`                                                                                                |
-| 库址条六屏                                                                                                 | `v2/e2e/repo-url.spec.js`                                                                                                            |
-| 状态树 v5：形状 / 编号 / 深度 / 五类型 / 时间 / 扁平值 / 增删重排                                          | `v2/tests/state-shape.test.js` + `state-tree.test.js` + `state-time.test.js` + `state-fixtures.selfcheck.test.js`                    |
-| 初始值归根：根 initial 的形状 / 派生 / 增删换类型同步 / 校验                                               | `v2/tests/root-initial.test.js` + `v2/e2e/root-initial.spec.js`                                                                      |
-| 公历三模式：格子 / 单位 / 年份规则 / 显示 / 推进 / 换模式 / 校验                                           | `v2/tests/time-modes.test.js` + `v2/e2e/time-modes.spec.js`                                                                          |
-| 时间推进单位只由模式决定（无颗粒度字段）                                                                   | `v2/tests/time-units-by-mode.test.js` + `v2/e2e/advance-time-negative.spec.js`                                                       |
-| 时间编辑页：类型行 = 模式、节日勾选单行 / 自定义外观                                                       | `v2/e2e/time-editor.spec.js`                                                                                                         |
-| 根初始值子树：编号 / 名字 / 值 / 缩进 / 容器本体 `1.1` / `min~max`                                         | `v2/e2e/initial-subtree.spec.js`                                                                                                     |
-| 现代节日（国际 / 现代中国）+ 提示词里的 `节日：` 行                                                        | `v2/tests/holidays.test.js`                                                                                                          |
-| 中国传统节日（1900–2100 有界表 / 闰月不算 / 表外静默）                                                     | `v2/tests/traditional-holidays.test.js`                                                                                              |
-| 节日进提示词（勾选 ⇒ 一行；天数模式没有节日）                                                              | `v2/e2e/holidays.spec.js`                                                                                                            |
-| 状态段的提示词投影（父 JSON / 叶子 / 时间 / 不输出形状表）                                                 | `v2/tests/prompt-state.test.js`                                                                                                      |
-| 节点重试次数：校验 0..10 / 原子尝试 / 错误块 / trace.attempts / 编辑器落盘 / 调试卡「重试 N 次」           | `v2/tests/retry.test.js` + `v2/tests/retry-schema.test.js` + `v2/e2e/node-retry.spec.js` + `v2/e2e/trace-retry.spec.js`              |
-| 晨风镇 v5 资产 + 初始值展开                                                                                | `v2/tests/sample-card-v5.test.js`                                                                                                    |
-| 编辑器状态树（`.0` 不出行 / 三态 / 第 5 层 / 加孩子 / 保存与 5 类拦截）                                    | `v2/e2e/state-tree.spec.js`                                                                                                          |
-| 数组：容器 / 字段引用权限、整表 / 整列写、读投影、可写两行                                                 | `v2/tests/array-*.test.js` + `v2/e2e/array-field-eyes.spec.js`                                                                       |
-| 数组换类型：→ 文字 / 数字 / 下拉（首项铺进孩子 + 自己的 `.0` + 确认）· 不做 array⇄time · array→array no-op | `v2/tests/array-conversion.test.js` + `v2/e2e/array-conversion.spec.js`                                                              |
-| 数组 item 卡：删除按钮与第一字段同一行（无空白首行）· 整数格 `min~max`                                     | `v2/e2e/array-conversion.spec.js`                                                                                                    |
-| 数组字段换类型：逐 item 套 6 型矩阵（0 项 ⇒ 只改 schema）；有损失时确认层                                  | `v2/tests/array-field-scalar-conversion.test.js` + `v2/e2e/array-field-conversion.spec.js`                                           |
-| 非时间元素类型下拉六档（无 time / 无 object）· 键元素只列三档 · 时间行模式选择器                           | `v2/e2e/type-options.spec.js`                                                                                                        |
-| 撤销 / 重做：顶栏顺序 / 无历史禁用 / Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / 新改动清重做 / 保存不清洁 / 脏与提示 | `v2/e2e/undo-redo.spec.js`                                                                                                           |
-| 工作流节点：增删 / id 与默认字段 / 换序（输出固定最后）/ 失效上游自动清理 / 保存警告层                     | `v2/tests/chain-edit.test.js` + `v2/tests/save-warnings.test.js` + `v2/e2e/workflow-nodes.spec.js`                                   |
-| 显示面板数据：卡格式 / 上限 / id / 增删换序 / 跨表 / N·C·E 与祖先键链 / `remapPanels` / 样例卡种子         | `v2/tests/panels.test.js`                                                                                                            |
-| 显示面板渲染模型：标量 / 嵌套 / 扁平宽窄 / 祖先分组 / showNames / 空值 / 纯函数                            | `v2/tests/panel-render.test.js`                                                                                                      |
-| 显示面板扁平容器：选容器 / 选叶子 / 只勾键同形（多字段 / 单字段 / 键根只留记录头 / 嵌套容器不压平）        | `v2/tests/panel-flat-leaves.test.js` + `v2/e2e/panel-flat-leaves.spec.js`                                                            |
-| 扁平结构体父名：ownName / showNames / 宽度 / 字典数组对照 / 嵌套不变                                       | `v2/tests/panel-flat-struct-name.test.js` + `v2/e2e/panel-flat-struct-name.spec.js`                                                  |
-| 显示面板扁平容器换行：整行溢出仍 columns 多行 / 窄于 recordWidth 才 stacked                                | `v2/tests/panel-flat-wrap.test.js` + `v2/e2e/panel-flat-wrap.spec.js`                                                                |
-| 思考档位请求：DeepSeek off/低/中/高、非流式与流式、trace 空思考                                            | `v2/tests/provider-call.test.js`                                                                                                     |
-| 流式默认关：设置默认 false / 开关持久化 / 非流式请求 body / 开启后 chunk                                   | `v2/tests/storage.test.js` + `v2/e2e/settings.spec.js` + `v2/e2e/stream-setting.spec.js`                                             |
-| 编辑器面板：双列表 / 增删拖拽 / 表单与预览 / 面板勾选 / 状态联动 / 输入框聚焦统一                          | `v2/e2e/panels.spec.js`                                                                                                              |
-| 游戏页三栏：侧栏 / 拖宽与持久化 / 水填高度 / 扁平响应式 / 中栏回归                                         | `v2/e2e/panel-display.spec.js`                                                                                                       |
-| 显示面板筛选：形状 / 来源·字段·目标白名单 / 类型兼容 / 引用按身份 / 样例卡筛选                             | `v2/tests/panels-filter.test.js` + `v2/tests/panel-filter-render.test.js` + `v2/tests/sample-card-filter.test.js`                    |
-| 编辑器面板筛选区：来源 / 字段 / 目标下拉、两种模式切换清值、清空筛选、0 命中「无」                         | `v2/e2e/panel-filter.spec.js`                                                                                                        |
-| 游戏页筛选：样例面板只显示同场景角色、读 `save.tree` 翻面、0 命中 / 空容器「无」                           | `v2/e2e/panel-filter-play.spec.js`                                                                                                   |
-| 引用候选含当前目标：同一条 no-op / 只在筛选后真空时提示                                                    | `v2/e2e/ref-picker.spec.js` + `v2/e2e/ref-value.spec.js`                                                                             |
-| 组件故事 / 像素基线（另两层，不属本文行为判据）                                                            | `npm run v2:stories` / `npm run v2:visual`                                                                                           |
+| 验收 / 行为                                                                                                   | 判据                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 空态 / 删空后仍可用                                                                                           | `v2/e2e/empty.spec.js`                                                                                                               |
+| 首次打开种「晨风镇」/ 删了不复种                                                                              | `v2/e2e/sample.spec.js`                                                                                                              |
+| 新装默认两条预设（顺序 / name=model / Key 空 / streaming:false / 每条预设自己的流式开关）                     | `v2/e2e/settings.spec.js`                                                                                                            |
+| 建卡 → 编 2 元素 + 初值 + 2 提示词 → 存档 → 3 回合 → 刷新还在                                                 | `v2/e2e/loop.spec.js`                                                                                                                |
+| 眼睛控制提示词拼装                                                                                            | `v2/e2e/eyes.spec.js` + `v2/tests/prompt.test.js`                                                                                    |
+| 改卡后旧存档仍能跑                                                                                            | `v2/e2e/snapshot.spec.js`                                                                                                            |
+| 四类比例 + 4K 不溢出 / 手机竖屏遮罩                                                                           | `v2/e2e/responsive.spec.js`                                                                                                          |
+| 三栏可拖 / 细条固定 / 双击恢复 / 刷新保留                                                                     | `v2/e2e/editor-columns.spec.js`                                                                                                      |
+| 编辑器面板标题 / 无教程提示 / S0–S3                                                                           | `v2/e2e/editor-panels.spec.js` + `v2/e2e/panel-chrome.spec.js`                                                                       |
+| 控件 / 行容器两档高度                                                                                         | `v2/e2e/controls.spec.js`                                                                                                            |
+| 读 / 写 chip 与选中态 token                                                                                   | `v2/e2e/active-styles.spec.js` + `v2/e2e/list-styles.spec.js`                                                                        |
+| 首页列表 / 改名 / 删除确认 / 三态                                                                             | `v2/e2e/lists.spec.js` + `v2/e2e/list-styles.spec.js`                                                                                |
+| 存档编辑器（快照 / 结构锁死 / 节点改名）                                                                      | `v2/e2e/save-editor.spec.js` + `v2/e2e/node-name.spec.js`                                                                            |
+| 非法卡 / 非法存档逐项标记、按 id 只校验目标                                                                   | `v2/tests/invalid-items.test.js` + `v2/e2e/invalid-items.spec.js` + `v2/e2e/invalid-snapshot.spec.js` + `v2/e2e/orphan-save.spec.js` |
+| 存档迁 IndexedDB：迁移 / 只写变化的记录 / 100 回合 / 写失败报中文                                             | `v2/tests/save-store.test.js` + `v2/tests/storage.test.js`                                                                           |
+| 旧格式卡 / 不迁移                                                                                             | `v2/tests/chain.test.js` + `v2/e2e/old-data.spec.js`                                                                                 |
+| 流式可停止 / 错误中文 / 思考                                                                                  | `v2/e2e/stream-abort.spec.js` + `v2/e2e/errors.spec.js` + `v2/e2e/reasoning.spec.js`                                                 |
+| 调试内联：trace / turnStats 落盘、开关翻面、加载旧存档后仍能回看                                              | `v2/e2e/play.spec.js` + `v2/tests/engine.test.js`                                                                                    |
+| 模型不进卡 / 逐节点解析 / 缺预设即报错 / 删卡不删映射                                                         | `v2/tests/engine.test.js` + `v2/e2e/node-models.spec.js`                                                                             |
+| 错误码五条都有中文 + 下一步                                                                                   | `v2/tests/errors.test.js`                                                                                                            |
+| 夹具自身合法性（正控：夹具坏了下面每条红都不可信）                                                            | `v2/tests/fixtures.selfcheck.test.js`                                                                                                |
+| 库址条六屏                                                                                                    | `v2/e2e/repo-url.spec.js`                                                                                                            |
+| 状态树 v5：形状 / 编号 / 深度 / 五类型 / 时间 / 扁平值 / 增删重排                                             | `v2/tests/state-shape.test.js` + `state-tree.test.js` + `state-time.test.js` + `state-fixtures.selfcheck.test.js`                    |
+| 初始值归根：根 initial 的形状 / 派生 / 增删换类型同步 / 校验                                                  | `v2/tests/root-initial.test.js` + `v2/e2e/root-initial.spec.js`                                                                      |
+| 公历三模式：格子 / 单位 / 年份规则 / 显示 / 推进 / 换模式 / 校验                                              | `v2/tests/time-modes.test.js` + `v2/e2e/time-modes.spec.js`                                                                          |
+| 时间推进单位只由模式决定（无颗粒度字段）                                                                      | `v2/tests/time-units-by-mode.test.js` + `v2/e2e/advance-time-negative.spec.js`                                                       |
+| 时间编辑页：类型行 = 模式、节日勾选单行 / 自定义外观                                                          | `v2/e2e/time-editor.spec.js`                                                                                                         |
+| 根初始值子树：编号 / 名字 / 值 / 缩进 / 容器本体 `1.1` / `min~max`                                            | `v2/e2e/initial-subtree.spec.js`                                                                                                     |
+| 现代节日（国际 / 现代中国）+ 提示词里的 `节日：` 行                                                           | `v2/tests/holidays.test.js`                                                                                                          |
+| 中国传统节日（1900–2100 有界表 / 闰月不算 / 表外静默）                                                        | `v2/tests/traditional-holidays.test.js`                                                                                              |
+| 节日进提示词（勾选 ⇒ 一行；天数模式没有节日）                                                                 | `v2/e2e/holidays.spec.js`                                                                                                            |
+| 状态段的提示词投影（父 JSON / 叶子 / 时间 / 不输出形状表）                                                    | `v2/tests/prompt-state.test.js`                                                                                                      |
+| 节点重试次数：校验 0..10 / 原子尝试 / 错误块 / trace.attempts / 编辑器落盘 / 调试卡「重试 N 次」              | `v2/tests/retry.test.js` + `v2/tests/retry-schema.test.js` + `v2/e2e/node-retry.spec.js` + `v2/e2e/trace-retry.spec.js`              |
+| 晨风镇 v5 资产 + 初始值展开                                                                                   | `v2/tests/sample-card-v5.test.js`                                                                                                    |
+| 编辑器状态树（`.0` 不出行 / 三态 / 第 5 层 / 加孩子 / 保存与 5 类拦截）                                       | `v2/e2e/state-tree.spec.js`                                                                                                          |
+| 数组：容器 / 字段引用权限、整表 / 整列写、读投影、可写两行                                                    | `v2/tests/array-*.test.js` + `v2/e2e/array-field-eyes.spec.js`                                                                       |
+| 数组换类型：→ 文字 / 数字 / 下拉（首项铺进孩子 + 自己的 `.0` + 确认）· 不做 array⇄time · array→array no-op    | `v2/tests/array-conversion.test.js` + `v2/e2e/array-conversion.spec.js`                                                              |
+| 数组 item 卡：删除按钮与第一字段同一行（无空白首行）· 整数格 `min~max`                                        | `v2/e2e/array-conversion.spec.js`                                                                                                    |
+| 数组字段换类型：逐 item 套 6 型矩阵（0 项 ⇒ 只改 schema）；有损失时确认层                                     | `v2/tests/array-field-scalar-conversion.test.js` + `v2/e2e/array-field-conversion.spec.js`                                           |
+| 非时间元素类型下拉六档（无 time / 无 object）· 键元素只列三档 · 时间行模式选择器                              | `v2/e2e/type-options.spec.js`                                                                                                        |
+| 撤销 / 重做：顶栏顺序 / 无历史禁用 / Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / 新改动清重做 / 保存不清洁 / 脏与提示    | `v2/e2e/undo-redo.spec.js`                                                                                                           |
+| 工作流节点：增删 / id 与默认字段 / 换序（输出固定最后）/ 失效上游自动清理 / 保存警告层                        | `v2/tests/chain-edit.test.js` + `v2/tests/save-warnings.test.js` + `v2/e2e/workflow-nodes.spec.js`                                   |
+| 显示面板数据：卡格式 / 上限 / id / 增删换序 / 跨表 / N·C·E 与祖先键链 / `remapPanels` / 样例卡种子            | `v2/tests/panels.test.js`                                                                                                            |
+| 显示面板渲染模型：标量 / 嵌套 / 扁平宽窄 / 祖先分组 / showNames / 空值 / 纯函数                               | `v2/tests/panel-render.test.js`                                                                                                      |
+| 显示面板扁平容器：选容器 / 选叶子 / 只勾键同形（多字段 / 单字段 / 键根只留记录头 / 嵌套容器不压平）           | `v2/tests/panel-flat-leaves.test.js` + `v2/e2e/panel-flat-leaves.spec.js`                                                            |
+| 扁平结构体父名：ownName / showNames / 宽度 / 字典数组对照 / 嵌套不变                                          | `v2/tests/panel-flat-struct-name.test.js` + `v2/e2e/panel-flat-struct-name.spec.js`                                                  |
+| 显示面板扁平容器换行：整行溢出仍 columns 多行 / 窄于 recordWidth 才 stacked                                   | `v2/tests/panel-flat-wrap.test.js` + `v2/e2e/panel-flat-wrap.spec.js`                                                                |
+| 思考档位请求：DeepSeek off/低/中/高、非流式与流式、trace 空思考                                               | `v2/tests/provider-call.test.js`                                                                                                     |
+| 流式按预设：预设 `streaming` 决定 chunk 与每跳请求体 / 缺字段回退旧全局设置 / 旧全局 true 被新预设 false 压过 | `v2/tests/preset-streaming.test.js` + `v2/e2e/preset-streaming.spec.js` + `v2/e2e/stream-setting.spec.js`                            |
+| 设置存储：`streaming` 缺省 false / 持久化（无 UI，只作旧预设回退）                                            | `v2/tests/storage.test.js`                                                                                                           |
+| 编辑器面板：双列表 / 增删拖拽 / 表单与预览 / 面板勾选 / 状态联动 / 输入框聚焦统一                             | `v2/e2e/panels.spec.js`                                                                                                              |
+| 游戏页三栏：侧栏 / 拖宽与持久化 / 水填高度 / 扁平响应式 / 中栏回归                                            | `v2/e2e/panel-display.spec.js`                                                                                                       |
+| 显示面板筛选：形状 / 来源·字段·目标白名单 / 类型兼容 / 引用按身份 / 样例卡筛选                                | `v2/tests/panels-filter.test.js` + `v2/tests/panel-filter-render.test.js` + `v2/tests/sample-card-filter.test.js`                    |
+| 编辑器面板筛选区：来源 / 字段 / 目标下拉、两种模式切换清值、清空筛选、0 命中「无」                            | `v2/e2e/panel-filter.spec.js`                                                                                                        |
+| 游戏页筛选：样例面板只显示同场景角色、读 `save.tree` 翻面、0 命中 / 空容器「无」                              | `v2/e2e/panel-filter-play.spec.js`                                                                                                   |
+| 引用候选含当前目标：同一条 no-op / 只在筛选后真空时提示                                                       | `v2/e2e/ref-picker.spec.js` + `v2/e2e/ref-value.spec.js`                                                                             |
+| 组件故事 / 像素基线（另两层，不属本文行为判据）                                                               | `npm run v2:stories` / `npm run v2:visual`                                                                                           |
 
 ### 9.5 历史决定
 
