@@ -40,7 +40,7 @@ export const OPENING_PROMPT = { id: 'opening', title: 'opening', body: '' }
 
 /**
  * 每张卡都带的第二块固定提示词「前置注入」（`PRE_INJECT_PROMPT_ID`）：
- * 位置固定在「开场」之后，正文非空时作为 **system 消息** 放在对话最前面。
+ * 位置固定在「开场」之后，正文非空且当前节点 `reads` 含它时，作为 **system 消息** 放在对话最前面。
  *
  * ⚠️ 刻意**不**塞进 `makeCard()`：`makeCard()` 是**旧卡**的形状（这份夹具在本次改动之前就长这样），
  *    而「旧卡缺这一块 ⇒ 读入时补在开场后」正是要判的那一条。要「已经有这一块」的卡就用
@@ -49,8 +49,11 @@ export const OPENING_PROMPT = { id: 'opening', title: 'opening', body: '' }
 export const PRE_INJECT_PROMPT = { id: 'pre-inject', title: 'pre-inject', body: '' }
 
 /**
- * 给一张卡带上「前置注入」（插在「开场」之后，正文按参数）。
- * 已经带了的卡原样返回一份拷贝（不插第二块）—— 调用方可以反复套。
+ * 给一张卡带上「前置注入」（插在「开场」之后，正文按参数），**并把它开进每个节点的 reads**
+ * （当前形状：新卡 / 迁移后的旧卡默认都是开的）。已经带了的卡原样保留，不插第二块；
+ * 已经读过它的节点不重复加。调用方可以反复套。
+ *
+ * ⚠️ 要种「块在、但玩家把这个节点关掉」的卡，套完之后自己从 `node.reads` 里摘掉 `pre-inject`。
  */
 export function withPreInjection(card, body = '') {
   const prompts = card.prompts.map((prompt) => ({ ...prompt }))
@@ -61,6 +64,11 @@ export function withPreInjection(card, body = '') {
   return {
     ...card,
     prompts: prompts.map((prompt) => (prompt.id === PRE_INJECT_PROMPT.id ? { ...prompt, body } : prompt)),
+    chain: card.chain.map((node) =>
+      node.reads.includes(PRE_INJECT_PROMPT.id)
+        ? { ...node, reads: [...node.reads] }
+        : { ...node, reads: [...node.reads, PRE_INJECT_PROMPT.id] },
+    ),
   }
 }
 

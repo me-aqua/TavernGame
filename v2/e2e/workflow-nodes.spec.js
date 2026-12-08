@@ -30,6 +30,7 @@ import {
   readStorage,
   route,
   widthOf,
+  withPreInjection,
 } from './support/app.js'
 import { dragRow, dropDrag, endDrag, hoverDrag, startDrag } from './support/drag-gestures.js'
 
@@ -48,7 +49,7 @@ const dragSource = (id) =>
  */
 function flowCard() {
   const base = makeCard()
-  return {
+  return withPreInjection({
     ...base,
     chain: [
       makeNode('time', 'time', { reads: ['pr1'], writable: ['0'] }),
@@ -56,7 +57,7 @@ function flowCard() {
       makeNode('extra', 'normal', { reads: ['pr1'], writable: ['1'] }),
       makeNode('output', 'output', { reads: ['pr1'], readsUpstream: ['check', 'extra'] }),
     ],
-  }
+  })
 }
 
 /** 细条几何判据的基线：节点名恰好 5 个汉字（最长的合法名字宽度） */

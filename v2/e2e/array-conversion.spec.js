@@ -179,7 +179,7 @@ test.describe('数组 → 文字（增补 §四.2）', () => {
   test('3 项先弹确认；取消不动；确定后字段成孩子、第 1 项铺进去、own `.0` 默认空串、其余丢弃', async ({
     page,
   }) => {
-    const card = holdCard({ id: 'c-conv-text' })
+    const card = withPreInjection(holdCard({ id: 'c-conv-text' }))
     await openEditor(page, card)
 
     await page.locator(typeSelect).selectOption('text', { timeout: 3_000 })

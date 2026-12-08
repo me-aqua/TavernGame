@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 右栏 · 公共提示词：**块名 + 读眼睛 + 删除**。
+ * 右栏 · 公共提示词：**块名 + 开关（读 / 注入）+ 删除**。
  *
  * 名字点一下就选中（S3），改名与正文都在中栏的 `PromptForm` 里 —— 右栏不摆输入框。
  * 选中了工作流节点时，每块旁边多一只「读」眼睛（决定选中节点读不读这一块）；
@@ -9,7 +9,8 @@
  *
  * 两块固定提示词（`isPinnedPrompt`）：**开场**（故事第一段）与**前置注入**（对话最前面的 system 消息）。
  * 它们**没有 ×、不是拖源**，别的块也插不到它们前面（规则在 `core/reorder`）。
- * 前置注入另外**没有读眼睛** —— 它永远注入，没有「读不读」这一说；开场照旧有眼睛（同时进历史块）。
+ * 前置注入的开关是**每节点独立**的：它的块上渲染【注入】(`[data-prompt-inject]`) 而不是【读】，
+ * 点击同样发 `toggle-read`（只翻当前节点 `reads` 里的 `pre-inject`）；开场照旧有读眼睛（同时进历史块）。
  *
  * **拖拽换序**（阶段 4 补充契约）：整列可拖，可拖的块带 `[data-prompt-drag="<id>"]`；
  * 落点按目标块中线判前 / 后，交给对话页调 `reorderPrompt`；被拒就零写入。
@@ -147,6 +148,17 @@ function onDragEnd(): void {
         @dragend="onDragEnd"
       >
         <span class="name ellipsis" data-prompt-name>{{ prompt.title }}</span>
+        <button
+          v-if="node && prompt.id === PRE_INJECT_PROMPT_ID"
+          type="button"
+          class="chip"
+          data-prompt-inject
+          :data-on="node.reads.includes(prompt.id) ? 'true' : 'false'"
+          :title="t('editor.promptInject')"
+          @click.stop="$emit('toggle-read', prompt.id)"
+        >
+          {{ t('editor.inject') }}
+        </button>
         <button
           v-if="node && prompt.id !== PRE_INJECT_PROMPT_ID"
           type="button"

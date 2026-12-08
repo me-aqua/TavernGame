@@ -23,13 +23,16 @@ export function preInjectBlock(): PromptBlock {
   return { id: PRE_INJECT_PROMPT_ID, title: t('card.preInjectTitle'), body: '' }
 }
 
-/** 新建卡的默认三节点：id 与 name 都固定（CONTRACT §2.1 的表） */
+/**
+ * 新建卡的默认三节点：id 与 name 都固定（CONTRACT §2.1 的表）。
+ * 三个节点默认都读「前置注入」这一块（开关开着的默认值）；玩家可以在右栏逐节点关掉。
+ */
 const DEFAULT_CHAIN: Card['chain'] = [
   {
     id: 'time',
     type: 'time',
     name: t('default.node.time'),
-    reads: [],
+    reads: [PRE_INJECT_PROMPT_ID],
     writable: ['0'],
     readsUpstream: [],
     historyTurns: 0,
@@ -40,7 +43,7 @@ const DEFAULT_CHAIN: Card['chain'] = [
     id: 'check',
     type: 'normal',
     name: t('default.node.check'),
-    reads: [],
+    reads: [PRE_INJECT_PROMPT_ID],
     writable: [],
     readsUpstream: [],
     historyTurns: 0,
@@ -51,7 +54,7 @@ const DEFAULT_CHAIN: Card['chain'] = [
     id: 'output',
     type: 'output',
     name: t('default.node.output'),
-    reads: [],
+    reads: [PRE_INJECT_PROMPT_ID],
     writable: [],
     readsUpstream: ['check'],
     historyTurns: 3,
@@ -60,7 +63,7 @@ const DEFAULT_CHAIN: Card['chain'] = [
   },
 ]
 
-// 新建一张卡：只有一个时间元素（年-分钟模式、三组节日都不勾）、「开场」与「前置注入」两块提示词、契约 §2.1 那三个固定节点
+// 新建一张卡：只有一个时间元素（年-分钟模式、三组节日都不勾）、「开场」与「前置注入」两块提示词、契约 §2.1 那三个固定节点（默认都读前置注入）
 export function freshCard(id: string, name: string): Card {
   return {
     schemaVersion: 1,

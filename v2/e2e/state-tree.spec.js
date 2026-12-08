@@ -16,7 +16,17 @@ import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { saveCard, saveDraft, APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import {
+  saveCard,
+  saveDraft,
+  APP_PATH,
+  KEYS,
+  MOCK_PRESET,
+  boot,
+  readStorage,
+  route,
+  withPreInjection,
+} from './support/app.js'
 import { deepCard, v5Card } from '../tests/support/state-fixtures.js'
 
 const SAMPLE_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'sample-card.json')
@@ -166,7 +176,12 @@ test('文字按钮：【读】【写】在每一行都有，父行只有 all / n
 })
 
 test('父【读】只切自己的 code：标量父不吞孩子 ref（all / none）', async ({ page }) => {
-  const card = v5Card()
+  const seeded = withPreInjection(v5Card())
+  // 当前形状 + 时间节点关掉注入：整棵树都从「未选」出发（读清单里没有 pre-inject）
+  const card = {
+    ...seeded,
+    chain: seeded.chain.map((item) => (item.id === 'time' ? { ...item, reads: [] } : item)),
+  }
   await openEditor(page, card)
   /** 盘上 `time` 节点的 reads */
   const readsOf = async () =>
@@ -585,10 +600,10 @@ test('校验拦截 · 初始值越界：不写盘；改回合法值后能保存'
  * 面板模式那份判据在 `panels.spec.js`（点行选中元素、勾选按钮只切勾选）。
  */
 test('普通模式（没选面板）：点行选中元素；读写眼睛照常写进节点的 reads / writable', async ({ page }) => {
-  const base = v5Card()
+  const base = withPreInjection(v5Card())
   const card = {
     ...base,
-    // check 的读写清空：2.2 从「未选」出发，点了眼睛才能看见 N ⇒ E
+    // check 的读写清空（注入也关掉）：2.2 从「未选」出发，点了眼睛才能看见 N ⇒ E
     chain: base.chain.map((node) => (node.id === 'check' ? { ...node, reads: [], writable: [] } : node)),
   }
   const elementOf = (code) => card.state.find((item) => item.code === code)

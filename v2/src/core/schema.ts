@@ -36,8 +36,8 @@ const NODE_TYPES = ['time', 'normal', 'output'] as const
 export const OPENING_PROMPT_ID = 'opening'
 
 /**
- * 每张卡都带的第二块固定提示词「前置注入」（定形 2026-12-08）：正文非空时作为
- * **system 消息**放在发给模型的对话最前面，不拼进 user 文本。
+ * 每张卡都带的第二块固定提示词「前置注入」（定形 2026-12-08）：正文非空、且当前节点
+ * `reads` 含它（开关开着）时，作为 **system 消息**放在发给模型的对话最前面，不拼进 user 文本。
  */
 export const PRE_INJECT_PROMPT_ID = 'pre-inject'
 

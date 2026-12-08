@@ -240,6 +240,8 @@
   "editor.eyeRead": "读",
   "editor.eyeWrite": "写",
   "editor.promptEye": "读这块提示词",
+  "editor.inject": "注入",
+  "editor.promptInject": "给这个节点注入前置提示词",
   "editor.code": "编码",
   "play.send": "发送",
   "play.stop": "停止",

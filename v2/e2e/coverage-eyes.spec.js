@@ -11,7 +11,7 @@
  * 判据只用既有 `data-*` 钩子：`[data-state-item] [data-eyes="read"|"write"]` 的 `data-on`。
  */
 import { expect, test } from '@playwright/test'
-import { saveCard, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import { saveCard, KEYS, MOCK_PRESET, boot, readStorage, route, withPreInjection } from './support/app.js'
 import { cardWithRefs, coverageCard } from '../tests/support/coverage-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -76,7 +76,7 @@ test.describe('读眼睛 · 标量只自己 / 容器覆盖孩子', () => {
   })
 
   test('[E3] 读有孩子的文本 3 ⇒ 3 亮，孩子全灭（标量只覆盖自己）', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['3'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['3'] })
     await openEditor(page, card)
 
     await expectEye(page, '3', 'read', true)
@@ -89,7 +89,7 @@ test.describe('读眼睛 · 标量只自己 / 容器覆盖孩子', () => {
   })
 
   test('[E4] 读 array 2.2 ⇒ 容器与所有 item 字段（含嵌套孩子）都亮（回归）', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['2.2'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['2.2'] })
     await openEditor(page, card)
 
     await expectEye(page, '2.2', 'read', true)
@@ -101,7 +101,7 @@ test.describe('读眼睛 · 标量只自己 / 容器覆盖孩子', () => {
   })
 
   test('[E5] 读标量字段 2.2.3 ⇒ 自己亮，孩子 2.2.3.1 灭', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['2.2.3'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['2.2.3'] })
     await openEditor(page, card)
 
     await expectEye(page, '2.2.3', 'read', true)
@@ -161,7 +161,7 @@ test.describe('写眼睛 · 与读同一套覆盖口径', () => {
 
 test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () => {
   test('[E11] 只开着孩子 1.2 时点父标量 1 ⇒ 两条都留（父不吞子）', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['1.2'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['1.2'] })
     await openEditor(page, card)
 
     await page.locator(readEye('1')).click()
@@ -172,7 +172,7 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
   })
 
   test('[E12] 父标量 + 孩子都开着时点父 1 ⇒ 只摘父，孩子仍在（回归）', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['1', '1.2'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['1', '1.2'] })
     await openEditor(page, card)
 
     await page.locator(readEye('1')).click()
@@ -183,7 +183,7 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
   })
 
   test('[E13] 开着标量字段 2.2.3 时点它的孩子 2.2.3.1 ⇒ 加孩子 ref，两条都亮', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['2.2.3'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['2.2.3'] })
     await openEditor(page, card)
 
     await expectEye(page, '2.2.3.1', 'read', false)
@@ -195,7 +195,7 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
   })
 
   test('[E14] 只开着有孩子的文本 3 时点孩子 3.1 ⇒ 钉成显式（3 仍 all、3.2 / 3.3 仍灭）', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['3'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['3'] })
     await openEditor(page, card)
 
     await expectEye(page, '3.1', 'read', false)
@@ -210,7 +210,7 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
   })
 
   test('[E15] 只开着 array 2.2 时点字段 2.2.1 ⇒ 钉成显式（2.2 仍 all、其余字段仍覆盖）', async ({ page }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['2.2'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['2.2'] })
     await openEditor(page, card)
 
     await page.locator(readEye('2.2.1')).click()
@@ -226,7 +226,7 @@ test.describe('点眼睛 · 父标量不吞子 ref / 容器开则子派生', () 
   test('[E16] 只开着孩子 3.1 时点有孩子的文本 3 ⇒ 加父 code 但保留子项显式 E（不 filter 后代）', async ({
     page,
   }) => {
-    const card = cardWithRefs(coverageCard(), { reads: ['3.1'] })
+    const card = cardWithRefs(withPreInjection(coverageCard()), { reads: ['3.1'] })
     await openEditor(page, card)
 
     await page.locator(readEye('3')).click()

@@ -306,7 +306,7 @@ test.describe('左栏状态树 · 同父拖拽换序', () => {
     )
     expect(rootInitialOf(saved, '1'), '初始值表按新 code 搬（含 .0 自身值那一格）').toEqual(INITIAL_BEFORE)
     expect(nodeOf(saved, 'check'), 'reads / writable 跟到新 code').toMatchObject({
-      reads: ['1.1.2', '1.1.2.1', '1.4.1'],
+      reads: ['1.1.2', '1.1.2.1', '1.4.1', 'pre-inject'],
       writable: ['1.1.3', '1.4'],
     })
 
@@ -328,7 +328,7 @@ test.describe('左栏状态树 · 同父拖拽换序', () => {
     )
     expect(rootInitialOf(saved, '1'), '初始值表按新 code 搬（含 .0 自身值那一格）').toEqual(INITIAL_AFTER)
     expect(nodeOf(saved, 'check'), 'reads / writable 跟到新 code').toMatchObject({
-      reads: ['1.1.3', '1.1.3.1', '1.4.1'],
+      reads: ['1.1.3', '1.1.3.1', '1.4.1', 'pre-inject'],
       writable: ['1.1.1', '1.4'],
     })
 
@@ -360,7 +360,7 @@ test.describe('左栏状态树 · 同父拖拽换序', () => {
       refFilter: { field: '2.4.2', value: 'WARM' },
     })
     expect(nodeOf(saved, 'check'), 'reads / writable 里的数组容器与字段引用跟到新 code').toMatchObject({
-      reads: ['2.1.1', '2.1.1.1', '2.4.1'],
+      reads: ['2.1.1', '2.1.1.1', '2.4.1', 'pre-inject'],
       writable: ['2.1.2', '2.4'],
     })
 

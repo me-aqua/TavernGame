@@ -81,7 +81,7 @@ test.describe('右栏：名字 + 读眼睛 + ×，没有输入框', () => {
     await openEditor(page)
     await page.locator('[data-node-id="output"]').click()
 
-    // 与提示词块一一对应，**除了前置注入**（它永远注入，没有读开关）；左栏（状态树）里没有它
+    // 与提示词块一一对应，**除了前置注入**（它用【注入】开关，不是普通读眼睛）；左栏（状态树）里没有它
     const reads = page.locator('[data-prompt-read]')
     await expect(reads).toHaveCount(3)
     expect(

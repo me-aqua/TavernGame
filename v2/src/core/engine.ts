@@ -588,8 +588,10 @@ export async function runTurn({
   /** 这张卡的时间模式：真 provider 的工具表按它收窄 `advance_time.unit` 的枚举（卡已校验过） */
   const timeMode = timeElementOf(card).timeMode as TimeMode
   /**
-   * 「前置注入」的正文（每张卡 / 快照里 `pre-inject` 那一块，§5）：**每个节点、每次尝试**都用同一段 ——
-   * 重试只改 user 提示词末尾的失败块，前置一个字不动。老卡缺这一块 ⇒ 空串（不发空 system 消息）。
+   * 「前置注入」的正文（每张卡 / 快照里 `pre-inject` 那一块，§5）：整回合只取一次。
+   * 它进不进请求由**当前节点**的开关决定（`node.reads` 含 `pre-inject`）—— 见 `runNode`；
+   * 打开时每个节点、每次尝试都用同一段，重试只改 user 提示词末尾的失败块。
+   * 老卡缺这一块 ⇒ 空串（不发空 system 消息）。
    */
   const preInjection = card.prompts.find((prompt) => prompt.id === PRE_INJECT_PROMPT_ID)?.body ?? ''
 
@@ -630,6 +632,9 @@ export async function runTurn({
       node.type === 'output' && nodeStreaming
         ? (text: string) => onEvent?.({ type: 'chunk', text })
         : undefined
+    // 前置注入按**当前节点**的开关：节点没读`pre-inject` ⇒ 交空串（provider 不发 system 消息）。
+    // 一次取好、整个节点的每次重试都用这一份。
+    const nodePreInjection = node.reads.includes(PRE_INJECT_PROMPT_ID) ? preInjection : ''
     let prompt = basePrompt
     let durationMs = 0
 
@@ -663,8 +668,9 @@ export async function runTurn({
             // `advance_time.unit` 的枚举再按这张卡的时间模式收窄（模型看不到模式外的单位）
             tools: toolsForNode(card, node),
             timeMode,
-            // 前置注入：这一段是 system 消息，不在 prompt 里（重试也只换 prompt 的末尾）
-            preInjection,
+            // 前置注入：这一段是 system 消息，不在 prompt 里（重试也只换 prompt 的末尾）；
+            // 节点关掉开关时这里是空串，provider 只发 user。
+            preInjection: nodePreInjection,
             streaming: nodeStreaming,
             onChunk,
             signal,

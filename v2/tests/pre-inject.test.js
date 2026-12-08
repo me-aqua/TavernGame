@@ -1,16 +1,19 @@
 /**
- * 公共提示词「前置注入」（定形 `.team/leader/2026-12-08/定形-前置注入.md`）· 卡与提示词拼装那一层。
+ * 公共提示词「前置注入」（定形 `.team/leader/2026-12-08/定形-前置注入开关.md`）· 卡与提示词拼装那一层。
  *
  * 口径三句话：
  *   ① 每张卡默认带一块固定提示词（id `pre-inject`），位置固定在「开场」之后，玩家删不掉、拖不动；
- *   ② 正文非空时，它**不作为普通公共提示词拼进 user 文本**，而是单独交给 provider 当 system 前置；
- *   ③ 旧卡 / 旧存档快照缺这一块 ⇒ 读入时在内存里补一块空正文（不重写盘，保存时自然落下）。
+ *   ② 每个节点有自己的开关：`reads` 含 `pre-inject` 且正文非空时，它**不作为普通公共提示词拼进 user 文本**，
+ *      而是单独交给 provider 当 system 前置；节点没读 / 正文空 ⇒ 不注入、也不进 user 文本；
+ *   ③ 旧卡 / 旧存档快照缺这一块 ⇒ 读入时在内存里补一块空正文**并把 pre-inject 加进每个节点 reads**
+ *      （保留一直注入）；已有块但节点没读 = 玩家关掉，迁移不再打开（不重写盘，保存时才落下）。
  *
  * 🔴 本文件钉的接口（实现要按这个形状接）：
  *   · `core/schema.ts` 导出 `PRE_INJECT_PROMPT_ID = 'pre-inject'`（与 `OPENING_PROMPT_ID` 同一处）；
- *   · `cards.ts` 的 `freshCard()` 的 `prompts` 前两块是 `[opening, pre-inject]`，注入块 `body` 是空串；
- *   · `core/item-migration.ts` 的 `migrateCard()` 缺这块就补在 opening 后（**幂等**，入参不动），
- *     `migrateSave()` 对 `cardSnapshot` 走同一条；
+ *   · `cards.ts` 的 `freshCard()` 的 `prompts` 前两块是 `[opening, pre-inject]`，注入块 `body` 是空串，
+ *     三个默认节点的 `reads` 都含 `pre-inject`（默认开）；
+ *   · `core/item-migration.ts` 的 `migrateCard()` 缺这块就补在 opening 后，**并给每个节点补上**这个读
+ *     （**幂等**，入参不动，已有块时不再碰 reads），`migrateSave()` 对 `cardSnapshot` 走同一条；
  *   · `core/prompt.ts` 的 `buildPrompt()` 不把这一块拼进返回的提示词文本（正文与块标记都不出现）。
  *
  * ⚠️ e2e 那一层（编辑器里删不掉 / 拖不动 / 正文能存、游戏页请求体的 messages 形状）在
@@ -48,6 +51,17 @@ function injectionOf(prompts) {
 async function promptOf(card, node) {
   const { buildPrompt } = await loadPrompt()
   return buildPrompt({ card, save: makeSave(card), node, action: 'act one', outputs: {} })
+}
+
+/** 当前形状的卡，但所有节点都关掉注入（块在、`reads` 不含它）—— 玩家关掉开关的样子 */
+function withInjectionOff(card) {
+  return {
+    ...card,
+    chain: card.chain.map((node) => ({
+      ...node,
+      reads: node.reads.filter((ref) => ref !== PRE_INJECT),
+    })),
+  }
 }
 
 describe('PRE_INJECT_PROMPT_ID：契约写死的 id', () => {
@@ -132,8 +146,8 @@ describe('migrateSave：旧存档快照也补上这一块', () => {
 })
 
 describe('buildPrompt：注入块不算普通公共提示词', () => {
-  it('节点没读它 ⇒ 正文与块标记都不进提示词；读到的普通块照旧在（阳性对照）', async () => {
-    const card = withPreInjection(makeCard(), INJECT_BODY)
+  it('节点关掉注入 ⇒ 正文与块标记都不进提示词；读到的普通块照旧在（阳性对照）', async () => {
+    const card = withInjectionOff(withPreInjection(makeCard(), INJECT_BODY))
     const node = card.chain.find((item) => item.id === 'output')
 
     const prompt = await promptOf(card, node)
@@ -146,10 +160,10 @@ describe('buildPrompt：注入块不算普通公共提示词', () => {
     )
   })
 
-  it('节点就算把它写进 reads，也还是不算公共提示词（它没有读开关，永远走 system 前置）', async () => {
+  it('节点读它（开关开）也只是 system 前置 —— 仍不算公共提示词、不拼进 user 文本', async () => {
     const card = withPreInjection(makeCard(), INJECT_BODY)
     const base = card.chain.find((item) => item.id === 'output')
-    const node = { ...base, reads: [...base.reads, PRE_INJECT] }
+    const node = { ...base, reads: [...new Set([PRE_INJECT, ...base.reads])] }
 
     const prompt = await promptOf(card, node)
     expect(prompt, '点了 reads 就把它拼进 user 文本 ⇒ 同一段内容会发两遍').not.toContain(INJECT_BODY)

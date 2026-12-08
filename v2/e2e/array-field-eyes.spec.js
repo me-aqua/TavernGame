@@ -12,7 +12,16 @@
  * 判据只用既有 `data-*` 钩子；界面文案不在这里钉。
  */
 import { expect, test } from '@playwright/test'
-import { saveDraft, APP_PATH, KEYS, MOCK_PRESET, boot, readStorage, route } from './support/app.js'
+import {
+  saveDraft,
+  APP_PATH,
+  KEYS,
+  MOCK_PRESET,
+  boot,
+  readStorage,
+  route,
+  withPreInjection,
+} from './support/app.js'
 import { holdCard, holdSave, nestedCard } from '../tests/support/array-fixtures.js'
 
 const row = (code) => `[data-state-item="${code}"]`
@@ -52,7 +61,7 @@ async function storedRefs(page) {
 
 test.describe('数组字段 · 编辑器眼睛', () => {
   test('字段行有读 / 写眼睛：点读 ⇒ reads 里出现 2.4.1，父 2.4 仍是 none，保存成功', async ({ page }) => {
-    const card = cardWithRefs(holdCard({ id: 'c-field-eyes' }))
+    const card = cardWithRefs(withPreInjection(holdCard({ id: 'c-field-eyes' })))
     await openEditor(page, card)
 
     await expect(page.locator(readEye('2.4.1')), '字段行必须有读眼睛（不是 v-if 藏掉）').toHaveCount(1)
@@ -114,7 +123,7 @@ test.describe('数组字段 · 编辑器眼睛', () => {
   })
 
   test('父 on ⇒ 字段全亮；父 off ⇒ 字段全灭；父 off 后点字段 ⇒ 只存子引用、父 none', async ({ page }) => {
-    const card = cardWithRefs(holdCard({ id: 'c-parent-on-off' }), {
+    const card = cardWithRefs(withPreInjection(holdCard({ id: 'c-parent-on-off' })), {
       reads: ['2.4'],
       writable: ['2.4'],
     })
@@ -193,7 +202,7 @@ test.describe('数组字段 · 编辑器眼睛', () => {
   })
 
   test('父行只有 all / none：点一列仍 none，点两列仍 none，点父行才 all', async ({ page }) => {
-    const card = cardWithRefs(holdCard({ id: 'c-parent-tri' }))
+    const card = cardWithRefs(withPreInjection(holdCard({ id: 'c-parent-tri' })))
     await openEditor(page, card)
 
     await expect(page.locator(readEye('2.4'))).toHaveAttribute('data-tri', 'none')
@@ -225,7 +234,7 @@ test.describe('数组字段 · 编辑器眼睛', () => {
   })
 
   test('父引用已开时点字段 ⇒ C→E 钉成显式（父仍 all、角标消失）', async ({ page }) => {
-    const card = cardWithRefs(holdCard({ id: 'c-split-parent' }), {
+    const card = cardWithRefs(withPreInjection(holdCard({ id: 'c-split-parent' })), {
       reads: ['2.4'],
       writable: ['2.4'],
     })
@@ -248,7 +257,10 @@ test.describe('数组字段 · 编辑器眼睛', () => {
   })
 
   test('更上层引用（2）只到自己：字段 2.4.1 灭，点它 ⇒ 钉成显式（2 仍 all）', async ({ page }) => {
-    const card = cardWithRefs(holdCard({ id: 'c-split-ancestor' }), { reads: ['2'], writable: [] })
+    const card = cardWithRefs(withPreInjection(holdCard({ id: 'c-split-ancestor' })), {
+      reads: ['2'],
+      writable: [],
+    })
     await openEditor(page, card)
 
     await expect(page.locator(readEye('2.4.1')), '标量父不覆盖字段').toHaveAttribute('data-on', 'false')
@@ -269,7 +281,7 @@ test.describe('数组字段 · 编辑器眼睛', () => {
   })
 
   test('有孩子的文本字段里的嵌套字段 2.4.2.1：两只眼睛都在、保存成功', async ({ page }) => {
-    const card = cardWithRefs(nestedCard(), {})
+    const card = cardWithRefs(withPreInjection(nestedCard()), {})
     await openEditor(page, card)
 
     await expect(page.locator(readEye('2.4.2.1'))).toHaveCount(1)
@@ -289,7 +301,7 @@ test.describe('数组字段 · 编辑器眼睛', () => {
   })
 
   test('穿嵌套数组的字段 2.4.2.2.1：两只眼睛都在、保存成功（不是只读藏写）', async ({ page }) => {
-    const card = cardWithRefs(nestedCard(), {})
+    const card = cardWithRefs(withPreInjection(nestedCard()), {})
     await openEditor(page, card)
 
     await expect(page.locator(readEye('2.4.2.2.1'))).toHaveCount(1)
