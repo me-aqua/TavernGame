@@ -184,6 +184,15 @@ function reasoningOfMessage(raw: unknown): string {
 }
 
 /**
+ * 中转按 `thought_tag_marker` 把整段思考包在 `<thought>…</thought>` 里回（大小写都可能）：
+ * 标签本身不是思考，剥掉，标签内的字一个不动。标签可能跨分片 ⇒ 只在**拼完之后**剥这一次。
+ * 只用于思考：正文（`content`）本来就是最终回答，里面出现同名字样是模型自己的字。
+ */
+function stripThoughtTags(text: string): string {
+  return text.replace(/<\/?thought>/gi, '')
+}
+
+/**
  * 把改写过的非流式回包交回 AI SDK：状态 / 头照抄，与正文长度、压缩相关的三个头删掉
  * （正文已经重新序列化，留着会让 SDK 按旧长度 / 旧编码去解）。
  */
@@ -204,7 +213,8 @@ function rewrittenJson(response: Response, payload: ChatPayload): Response {
  *     顶层 `reasoning_effort` 它只用来调档位、不要求回思考正文，所以档位统一走 Google 自己的那一格）；
  *   · DeepSeek —— `thinking` / `reasoning_effort`（AI SDK 7 的 OpenAI provider 不透传 `thinking`）；
  *   · 其余 OpenAI-compatible（含跑 gemini 模型的中转站）—— 只发顶层 `reasoning_effort`；
- *     非 Google 主机上的 gemini-4 再补 OpenRouter 的 `reasoning: { effort }`（兼容字段照旧留着）。
+ *     非 Google 主机上的 gemini-4 再补 `extra_body.google.thinking_config` + `thought_tag_marker`
+ *     与 OpenRouter 的 `reasoning: { effort }`（顶层兼容字段照旧留着）。
  * 非流式回包还顺手克隆一份读思考、必要时把 `content` 分片数组改写成字符串（原 body 留给 AI SDK 消费）。
  * `createOpenAI({ fetch })` 拿到的就是最终 body，改完原样发出去。
  */
@@ -227,17 +237,17 @@ function fetchWithBodyFields({
     // AI SDK 的 chat 请求体是 JSON 字符串；别的 body 类型不是我们的路子，原样放行
     if (typeof init?.body !== 'string') return fetch(input, init)
     const body = JSON.parse(init.body) as Record<string, unknown>
+    // Google 的思考开关：`thinking_level` 是档位，`include_thoughts` 决定思考正文回不回来
+    // （不发它时回包里只剩 `extra_content.google.thought_signature`，正文拿不到）。
+    // off 也关不掉思考（Gemini 4 只能压到 low），只能要求不回思考正文。
+    const thinkingConfig = {
+      thinking_level: reasoning === 'off' ? 'low' : reasoning,
+      include_thoughts: reasoning !== 'off',
+    }
     if (googleHost) {
       // 档位走 Google 自己的那一格：顶层 `reasoning_effort` 它不认（off 也只能降到 low、关不掉思考）
       delete body.reasoning_effort
-      body.extra_body = {
-        google: {
-          thinking_config: {
-            thinking_level: reasoning === 'off' ? 'low' : reasoning,
-            include_thoughts: reasoning !== 'off',
-          },
-        },
-      }
+      body.extra_body = { google: { thinking_config: thinkingConfig } }
     } else if (deepseek) {
       if (reasoning === 'off') {
         // 关思考要显式 disabled：留着的 reasoning_effort 会让 DeepSeek 把思考重新点亮
@@ -252,6 +262,10 @@ function fetchWithBodyFields({
       body.reasoning_effort = reasoning === 'off' ? 'none' : reasoning
     }
     if (!googleHost && gemini4) {
+      // 中转站跑 gemini-4 时也认 Google 的这一格：不带上它，回包只有思考签名、没有思考正文。
+      // `thought_tag_marker` 让它把思考正文整段包成 `<thought>…</thought>` 回来（解析时剥掉标签）。
+      body.extra_body = { google: { thinking_config: thinkingConfig } }
+      body.thought_tag_marker = 'thought'
       // OpenRouter 的档位形状：`off` 没有 none 档，压到 low；顶层 `reasoning_effort` 留着做兼容
       body.reasoning = { effort: reasoning === 'off' ? 'low' : reasoning }
     }
@@ -410,8 +424,9 @@ export async function callProvider({
       return {
         text: result.text,
         // 模型没给思考就是空串（不补、不猜）：`<thought>` 拆出来的优先（Google 直连 / 中转站都可能有），
-        // 没有就看回包的 `message.reasoning_content`（OpenAI 风格的中转站把思考放这里）
-        reasoning: result.reasoningText || capture.reasoning,
+        // 没有就看回包的 `message.reasoning_content`（OpenAI 风格的中转站把思考放这里）；
+        // 那一格可能整段被 `<thought>` 包着，交给界面前把标签剥掉
+        reasoning: stripThoughtTags(result.reasoningText || capture.reasoning),
         toolCalls: result.toolCalls.map((call) => ({
           name: call.toolName,
           args: (call.input ?? {}) as Record<string, unknown>,
@@ -448,7 +463,9 @@ export async function callProvider({
           throw part.error
         }
       }
-      return { text, reasoning, toolCalls, usage: usageOf(await result.usage) }
+      // 思考里可能整段包着 `<thought>…</thought>`（分片边界还会把标签劈开）⇒ 拼完这里剥一次。
+      // `text` / `onChunk` 不经过它：正文本来就是最终回答，标签该不该有是模型自己的事。
+      return { text, reasoning: stripThoughtTags(reasoning), toolCalls, usage: usageOf(await result.usage) }
     } finally {
       // `usage` 是**另一条**独立的 promise：中止 / 失败时它也会跟着 reject，
       // 而那时我们已经在往外抛了（E_ABORTED / E_PROVIDER）—— 接住它，只为了避免多一条
