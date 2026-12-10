@@ -264,8 +264,9 @@ function fetchWithBodyFields({
     if (!googleHost && gemini4) {
       // 中转站跑 gemini-4 时也认 Google 的这一格：不带上它，回包只有思考签名、没有思考正文。
       // `thought_tag_marker` 让它把思考正文整段包成 `<thought>…</thought>` 回来（解析时剥掉标签）。
-      body.extra_body = { google: { thinking_config: thinkingConfig } }
-      body.thought_tag_marker = 'thought'
+      body.extra_body = {
+        google: { thinking_config: thinkingConfig, thought_tag_marker: 'thought' },
+      }
       // OpenRouter 的档位形状：`off` 没有 none 档，压到 low；顶层 `reasoning_effort` 留着做兼容
       body.reasoning = { effort: reasoning === 'off' ? 'low' : reasoning }
     }
