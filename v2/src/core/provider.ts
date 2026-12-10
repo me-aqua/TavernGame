@@ -65,21 +65,26 @@ function isDeepSeek(baseUrl: string): boolean {
 
 /** Gemini 3 / 4 的模型名（`gemini-4-argon`、`google/gemini-3-pro`、`Gemini-4-Argon` 都算） */
 const GEMINI_MODEL = /gemini-(3|4)(\.|-|$)/i
-/** Google 的两条主机名：模型名不像 Gemini 时（自建 / 代理部署常见）按 host 认 */
-const GEMINI_HOSTS = ['generativelanguage.googleapis.com', 'aiplatform.googleapis.com']
+/** 直连 Google 的两条主机名：只有它们决定请求走 Google 自己的思考档位字段 */
+const GOOGLE_HOSTS = ['generativelanguage.googleapis.com', 'aiplatform.googleapis.com']
 
 /**
- * 认 Gemini 的两条路（CONTRACT §4.5）：模型名 `gemini-3` / `gemini-4`，**或** baseUrl 的主机名是 Google 那两条。
- * 两条都不满足就照通用 OpenAI-compatible 发（不发 Gemini 专属字段）。
+ * 请求形状只看**端点是谁**（CONTRACT §4.5）：主机名精确等于 Google 那两条 ⇒ 发 Google 的
+ * `thinking_config`。中转站（`llm.modelhub.online` 这类 OpenAI-compatible）即使跑的是 gemini 模型
+ * 也不是 Google 直连 —— 顶层 `reasoning_effort` 才是它认的档位字段。
  */
-function isGemini(baseUrl: string, model: string): boolean {
-  if (GEMINI_MODEL.test(model)) return true
+function isGoogleHost(baseUrl: string): boolean {
   try {
-    return GEMINI_HOSTS.includes(new URL(baseUrl).hostname)
+    return GOOGLE_HOSTS.includes(new URL(baseUrl).hostname)
   } catch {
-    // 空 / 写坏的 baseUrl 不按 Gemini 处理：请求本身会在下面报成 provider 错（与 isDeepSeek 同一条口径）
+    // 空 / 写坏的 baseUrl 不按 Google 处理：请求本身会在下面报成 provider 错（与 isDeepSeek 同一条口径）
     return false
   }
+}
+
+/** 模型名像 Gemini 3 / 4：只决定回包里的 `<thought>…</thought>` 要不要拆出来（中转站也会这样回） */
+function isGeminiModel(model: string): boolean {
+  return GEMINI_MODEL.test(model)
 }
 
 /**
@@ -93,30 +98,66 @@ const DEEPSEEK_EFFORTS: Record<Exclude<Reasoning, 'off'>, string> = {
 }
 
 /**
+ * 非流式回包里的思考落点：`fetch` 那一层把整段 JSON 读出来填它，`generateText` 回来后读 ——
+ * AI SDK 7 的 chat 路径只认正文，`message.reasoning_content` 得自己取。
+ */
+interface ReasoningCapture {
+  reasoning: string
+}
+
+/** 思考字段可能是字符串、字符串数组，或 `{ text }` 数组（不同中转站三种都见过） */
+function reasoningTextOf(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) {
+    return value
+      .map((part) => {
+        if (typeof part === 'string') return part
+        return typeof (part as { text?: unknown } | null)?.text === 'string'
+          ? ((part as { text: string }).text ?? '')
+          : ''
+      })
+      .join('')
+  }
+  return typeof (value as { text?: unknown } | null)?.text === 'string'
+    ? ((value as { text: string }).text ?? '')
+    : ''
+}
+
+/** 非流式回包的思考：`choices[0].message.reasoning_content`（有的服务商叫 `reasoning`） */
+function reasoningOfMessage(raw: unknown): string {
+  const message = (raw as { choices?: Array<{ message?: Record<string, unknown> }> } | null)?.choices?.[0]
+    ?.message
+  return reasoningTextOf(message?.reasoning_content ?? message?.reasoning)
+}
+
+/**
  * 在 AI SDK 序列化好的请求体上补它不认识的字段：
  *   · `stream` —— `generateText` 默认不写这个字段，而非流式请求要**显式** `stream:false`；
- *   · Gemini —— `extra_body.google.thinking_config`（档位 + `include_thoughts`；Google 的顶层
- *     `reasoning_effort` 只调档位、不要求回思考正文，所以这里统一走 Google 自己的那一格）；
+ *   · Google 直连（`isGoogleHost`）—— `extra_body.google.thinking_config`（档位 + `include_thoughts`；
+ *     顶层 `reasoning_effort` 它只用来调档位、不要求回思考正文，所以档位统一走 Google 自己的那一格）；
  *   · DeepSeek —— `thinking` / `reasoning_effort`（AI SDK 7 的 OpenAI provider 不透传 `thinking`）；
- *   · 其余 OpenAI-compatible —— 只发 `reasoning_effort`。
+ *   · 其余 OpenAI-compatible（含跑 gemini 模型的中转站）—— 只发顶层 `reasoning_effort`。
+ * 非流式回包还顺手克隆一份读 `message.reasoning_content`（原 body 留给 AI SDK 自己消费）。
  * `createOpenAI({ fetch })` 拿到的就是最终 body，改完原样发出去。
  */
 function fetchWithBodyFields({
   reasoning,
-  gemini,
+  googleHost,
   deepseek,
   streaming,
+  capture,
 }: {
   reasoning: Reasoning
-  gemini: boolean
+  googleHost: boolean
   deepseek: boolean
   streaming: boolean
+  capture: ReasoningCapture
 }): typeof fetch {
   return async (input, init) => {
     // AI SDK 的 chat 请求体是 JSON 字符串；别的 body 类型不是我们的路子，原样放行
     if (typeof init?.body !== 'string') return fetch(input, init)
     const body = JSON.parse(init.body) as Record<string, unknown>
-    if (gemini) {
+    if (googleHost) {
       // 档位走 Google 自己的那一格：顶层 `reasoning_effort` 它不认（off 也只能降到 low、关不掉思考）
       delete body.reasoning_effort
       body.extra_body = {
@@ -137,11 +178,21 @@ function fetchWithBodyFields({
         body.reasoning_effort = DEEPSEEK_EFFORTS[reasoning]
       }
     } else {
-      // 通用 OpenAI-compatible：只发 effort（`thinking` 是 DeepSeek 专属，乱发会让别家 400）
+      // 通用 OpenAI-compatible（含中转站）：只发 effort（`thinking` 是 DeepSeek 专属，乱发会让别家 400）
       body.reasoning_effort = reasoning === 'off' ? 'none' : reasoning
     }
     body.stream = streaming
-    return fetch(input, { ...init, body: JSON.stringify(body) })
+    const response = await fetch(input, { ...init, body: JSON.stringify(body) })
+    if (!streaming) {
+      // 克隆一份读整段 JSON：原回包的 body 要留给 AI SDK（读它会把流抽干）。
+      // 非流式本来就要等整段回来，读完再交出去；不是 JSON（HTML 错误页）时没有思考可记。
+      try {
+        capture.reasoning = reasoningOfMessage(await response.clone().json())
+      } catch {
+        // 解析失败就按「服务商没给思考」处理，真错由 AI SDK 自己报
+      }
+    }
+    return response
   }
 }
 
@@ -173,10 +224,21 @@ export interface CallProviderArgs {
  * 没有就是空串（不补、不猜）。
  */
 function rawReasoning(rawValue: unknown): string {
-  const choices = (rawValue as { choices?: Array<{ delta?: Record<string, unknown> }> } | null)?.choices
-  const delta = choices?.[0]?.delta
-  const value = delta?.reasoning_content ?? delta?.reasoning
-  return typeof value === 'string' ? value : ''
+  const choice = (
+    rawValue as
+      | {
+          choices?: Array<{
+            delta?: Record<string, unknown>
+            message?: Record<string, unknown>
+          }>
+        }
+      | null
+  )?.choices?.[0]
+  const delta = choice?.delta
+  const message = choice?.message
+  return reasoningTextOf(
+    delta?.reasoning_content ?? delta?.reasoning ?? message?.reasoning_content ?? message?.reasoning,
+  )
 }
 
 // 调一次 provider：按 `streaming` 走流式或整段，任何失败都翻成中文的 AppError
@@ -199,25 +261,29 @@ export async function callProvider({
     })
   }
 
-  const gemini = isGemini(preset.baseUrl, preset.model)
+  const googleHost = isGoogleHost(preset.baseUrl)
+  const geminiModel = isGeminiModel(preset.model)
+  // 非流式回包的思考落点：`fetch` 那一层填，`generateText` 回来读（流式走原始分片，不用它）
+  const capture: ReasoningCapture = { reasoning: '' }
   const openai = createOpenAI({
     baseURL: preset.baseUrl.replace(/\/+$/, ''),
     apiKey: preset.apiKey,
     // 思考档位与 `stream:false` 都从这一层补进请求体（AI SDK 不认这几个字段）
     fetch: fetchWithBodyFields({
       reasoning: preset.reasoning,
-      gemini,
+      googleHost,
       deepseek: isDeepSeek(preset.baseUrl),
       streaming,
+      capture,
     }),
   })
   // 两个独立的「别再等了」合流：玩家点停止（`signal`，可以没有）与引擎给的 240 秒 deadline
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
   const chat = openai.chat(preset.model)
-  // Gemini 的思考在正文里（`<thought>…</thought>`）：由中间件拆成 reasoning 与正文，
-  // 于是 `reply.reasoning` 拿到它、`text` 与 `onChunk` 只有标签外的字（跨分片的标签也认）。
-  // 分隔符给空串：标签前后两段正文要逐字接回去，不额外插换行。
-  const model = gemini
+  // 模型名像 Gemini 3 / 4 ⇒ 思考可能住在正文里（`<thought>…</thought>`，中转站也会这样回）：
+  // 由中间件拆成 reasoning 与正文，于是 `reply.reasoning` 拿到它、`text` 与 `onChunk` 只有标签外的字
+  // （跨分片的标签也认）。分隔符给空串：标签前后两段正文要逐字接回去，不额外插换行。
+  const model = geminiModel
     ? wrapLanguageModel({
         model: chat,
         middleware: extractReasoningMiddleware({ tagName: 'thought', separator: '' }),
@@ -254,8 +320,9 @@ export async function callProvider({
       })
       return {
         text: result.text,
-        // 模型没给思考就是空串（不补、不猜）
-        reasoning: result.reasoningText ?? '',
+        // 模型没给思考就是空串（不补、不猜）：`<thought>` 拆出来的优先（Google 直连 / 中转站都可能有），
+        // 没有就看回包的 `message.reasoning_content`（OpenAI 风格的中转站把思考放这里）
+        reasoning: result.reasoningText || capture.reasoning,
         toolCalls: result.toolCalls.map((call) => ({
           name: call.toolName,
           args: (call.input ?? {}) as Record<string, unknown>,
