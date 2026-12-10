@@ -65,6 +65,8 @@ function isDeepSeek(baseUrl: string): boolean {
 
 /** Gemini 3 / 4 的模型名（`gemini-4-argon`、`google/gemini-3-pro`、`Gemini-4-Argon` 都算） */
 const GEMINI_MODEL = /gemini-(3|4)(\.|-|$)/i
+/** 只有 gemini-4 走 OpenRouter 的 `reasoning: { effort }`；gemini-2.5 的中转照旧只认顶层 effort */
+const GEMINI4_MODEL = /gemini-4/i
 /** 直连 Google 的两条主机名：只有它们决定请求走 Google 自己的思考档位字段 */
 const GOOGLE_HOSTS = ['generativelanguage.googleapis.com', 'aiplatform.googleapis.com']
 
@@ -123,11 +125,76 @@ function reasoningTextOf(value: unknown): string {
     : ''
 }
 
-/** 非流式回包的思考：`choices[0].message.reasoning_content`（有的服务商叫 `reasoning`） */
+/** 非流式回包里与思考 / 正文有关的那几格（AI SDK 的 chat schema 只认 `content` 是字符串） */
+interface ChatMessagePayload {
+  content?: unknown
+  reasoning?: unknown
+  reasoning_content?: unknown
+  reasoning_details?: unknown
+}
+
+interface ChatPayload {
+  choices?: Array<{ message?: ChatMessagePayload }>
+}
+
+/** OpenRouter 的 `reasoning_details`：只取带非空 `text` 的项（`reasoning.encrypted` 这类没有正文，跳过） */
+function reasoningDetailsOf(value: unknown): string {
+  if (!Array.isArray(value)) return ''
+  return value
+    .map((part) => {
+      const text = (part as { text?: unknown } | null)?.text
+      return typeof text === 'string' && text !== '' ? text : ''
+    })
+    .join('')
+}
+
+/** `message.content` 分片里属于思考的类型名（OpenRouter / 中转的几种写法） */
+const REASONING_PART_TYPES = ['reasoning', 'thinking', 'reasoning_text']
+
+/**
+ * `message.content` 是分片数组时按类型拆开：字符串与 `{type:'text'}` 是正文，
+ * `reasoning|thinking|reasoning_text` 是思考；其余类型（工具 / 图片分片等）两种都不进。
+ */
+function splitContentParts(parts: unknown[]): { text: string; reasoning: string } {
+  let text = ''
+  let reasoning = ''
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      text += part
+      continue
+    }
+    const { type, text: partText } = (part ?? {}) as { type?: unknown; text?: unknown }
+    if (typeof partText !== 'string') continue
+    if (type === 'text') text += partText
+    else if (typeof type === 'string' && REASONING_PART_TYPES.includes(type)) reasoning += partText
+  }
+  return { text, reasoning }
+}
+
+/**
+ * 非流式回包的思考：`message.reasoning_details` 里带 text 的项优先，
+ * 其次 `choices[0].message.reasoning_content`（有的服务商叫 `reasoning`）。
+ */
 function reasoningOfMessage(raw: unknown): string {
-  const message = (raw as { choices?: Array<{ message?: Record<string, unknown> }> } | null)?.choices?.[0]
-    ?.message
-  return reasoningTextOf(message?.reasoning_content ?? message?.reasoning)
+  const message = (raw as ChatPayload | null)?.choices?.[0]?.message
+  return (
+    reasoningDetailsOf(message?.reasoning_details) ||
+    reasoningTextOf(message?.reasoning_content ?? message?.reasoning)
+  )
+}
+
+/**
+ * 把改写过的非流式回包交回 AI SDK：状态 / 头照抄，与正文长度、压缩相关的三个头删掉
+ * （正文已经重新序列化，留着会让 SDK 按旧长度 / 旧编码去解）。
+ */
+function rewrittenJson(response: Response, payload: ChatPayload): Response {
+  const headers = new Headers(response.headers)
+  for (const name of ['content-length', 'content-encoding', 'transfer-encoding']) headers.delete(name)
+  return new Response(JSON.stringify(payload), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
 }
 
 /**
@@ -136,20 +203,23 @@ function reasoningOfMessage(raw: unknown): string {
  *   · Google 直连（`isGoogleHost`）—— `extra_body.google.thinking_config`（档位 + `include_thoughts`；
  *     顶层 `reasoning_effort` 它只用来调档位、不要求回思考正文，所以档位统一走 Google 自己的那一格）；
  *   · DeepSeek —— `thinking` / `reasoning_effort`（AI SDK 7 的 OpenAI provider 不透传 `thinking`）；
- *   · 其余 OpenAI-compatible（含跑 gemini 模型的中转站）—— 只发顶层 `reasoning_effort`。
- * 非流式回包还顺手克隆一份读 `message.reasoning_content`（原 body 留给 AI SDK 自己消费）。
+ *   · 其余 OpenAI-compatible（含跑 gemini 模型的中转站）—— 只发顶层 `reasoning_effort`；
+ *     非 Google 主机上的 gemini-4 再补 OpenRouter 的 `reasoning: { effort }`（兼容字段照旧留着）。
+ * 非流式回包还顺手克隆一份读思考、必要时把 `content` 分片数组改写成字符串（原 body 留给 AI SDK 消费）。
  * `createOpenAI({ fetch })` 拿到的就是最终 body，改完原样发出去。
  */
 function fetchWithBodyFields({
   reasoning,
   googleHost,
   deepseek,
+  gemini4,
   streaming,
   capture,
 }: {
   reasoning: Reasoning
   googleHost: boolean
   deepseek: boolean
+  gemini4: boolean
   streaming: boolean
   capture: ReasoningCapture
 }): typeof fetch {
@@ -181,13 +251,30 @@ function fetchWithBodyFields({
       // 通用 OpenAI-compatible（含中转站）：只发 effort（`thinking` 是 DeepSeek 专属，乱发会让别家 400）
       body.reasoning_effort = reasoning === 'off' ? 'none' : reasoning
     }
+    if (!googleHost && gemini4) {
+      // OpenRouter 的档位形状：`off` 没有 none 档，压到 low；顶层 `reasoning_effort` 留着做兼容
+      body.reasoning = { effort: reasoning === 'off' ? 'low' : reasoning }
+    }
     body.stream = streaming
     const response = await fetch(input, { ...init, body: JSON.stringify(body) })
     if (!streaming) {
       // 克隆一份读整段 JSON：原回包的 body 要留给 AI SDK（读它会把流抽干）。
       // 非流式本来就要等整段回来，读完再交出去；不是 JSON（HTML 错误页）时没有思考可记。
       try {
-        capture.reasoning = reasoningOfMessage(await response.clone().json())
+        const payload = (await response.clone().json()) as ChatPayload | null
+        const message = payload?.choices?.[0]?.message
+        if (message) {
+          let captured = reasoningOfMessage(payload)
+          if (Array.isArray(message.content)) {
+            // AI SDK 7 的 chat schema 只认 content 是字符串：先把思考 / 正文分开，再把回包改写回去
+            const parts = splitContentParts(message.content)
+            captured = captured || parts.reasoning
+            message.content = parts.text
+            capture.reasoning = captured
+            return rewrittenJson(response, payload)
+          }
+          capture.reasoning = captured
+        }
       } catch {
         // 解析失败就按「服务商没给思考」处理，真错由 AI SDK 自己报
       }
@@ -220,8 +307,8 @@ export interface CallProviderArgs {
 
 /**
  * OpenAI-compatible 的思考藏在原始分片里：`choices[0].delta.reasoning_content`
- * （有的服务商叫 `reasoning`）。AI SDK 7 的 chat 路径不解析这两个字段，所以从 `raw` 分片自己取；
- * 没有就是空串（不补、不猜）。
+ * （有的服务商叫 `reasoning`），OpenRouter 形状则放在 `delta.reasoning_details` 数组里。
+ * AI SDK 7 的 chat 路径不解析这几个字段，所以从 `raw` 分片自己取；没有就是空串（不补、不猜）。
  */
 function rawReasoning(rawValue: unknown): string {
   const choice = (
@@ -234,8 +321,11 @@ function rawReasoning(rawValue: unknown): string {
   )?.choices?.[0]
   const delta = choice?.delta
   const message = choice?.message
-  return reasoningTextOf(
-    delta?.reasoning_content ?? delta?.reasoning ?? message?.reasoning_content ?? message?.reasoning,
+  return (
+    reasoningDetailsOf(delta?.reasoning_details ?? message?.reasoning_details) ||
+    reasoningTextOf(
+      delta?.reasoning_content ?? delta?.reasoning ?? message?.reasoning_content ?? message?.reasoning,
+    )
   )
 }
 
@@ -271,6 +361,7 @@ export async function callProvider({
       reasoning: preset.reasoning,
       googleHost,
       deepseek: isDeepSeek(preset.baseUrl),
+      gemini4: GEMINI4_MODEL.test(preset.model),
       streaming,
       capture,
     }),

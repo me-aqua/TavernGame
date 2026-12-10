@@ -7,10 +7,13 @@
  *     `reasoning_effort` —— off ⇒ `low` + `include_thoughts:false`；low / medium / high ⇒ 同名档位 + `true`；
  *   · **第三方 / 中转 host**（任何非 Google 主机，**哪怕 model 叫 `gemini-4-argon`**）：
  *     顶层 `reasoning_effort: none|low|medium|high`，**不发** `extra_body` —— 中转是
- *     OpenAI-compatible，Google 的私有字段它不认；
+ *     OpenAI-compatible，Google 的私有字段它不认；`gemini-4-argon` 另发 OpenRouter 的
+ *     `reasoning: { effort }`（`reasoning_effort` 可同时留着做兼容）；
  *   · **回复**：中转的非流式 `choices[0].message.reasoning_content`（别名 `message.reasoning`）⇒
- *     `reply.reasoning`，`reply.text` 只留 `message.content`；流式 `delta.reasoning_content`
- *     照旧从原始分片累加（`includeRawChunks`），**不**进 `text` / `onChunk`；
+ *     `reply.reasoning`，`reply.text` 只留 `message.content`；`message.reasoning_details` /
+ *     `delta.reasoning_details` 数组只把 `reasoning.text` 项的 `text` 拼进去（`reasoning.encrypted`
+ *     这类没有 text 的项跳过），`message.content` 是 `{type:'reasoning'|'text'}` 分片时按类型拆；
+ *     流式 `delta.reasoning_content` 照旧从原始分片累加（`includeRawChunks`），**不**进 `text` / `onChunk`；
  *   · **`<thought>`**：model 名像 gemini-3/4 时（Google host 或中转都一样）仍由
  *     `extractReasoningMiddleware` 拆进 `reasoning`，流式标签可跨分片；
  *     `extra_content.google.thought:true` 只是可选标记，有它没它解析结果一样；
@@ -124,6 +127,27 @@ function jsonRelayReply({ text, reasoningContent, reasoning }) {
           ...(reasoningContent === undefined ? {} : { reasoning_content: reasoningContent }),
           ...(reasoning === undefined ? {} : { reasoning }),
         },
+        finish_reason: 'stop',
+      },
+    ],
+    usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+  })
+}
+
+/**
+ * 一条非流式回包：`message` 里除 `content` 外的字段由用例自己给 ——
+ * OpenRouter 的 `reasoning_details`、分片数组的 `content` 都从这里造。
+ */
+function jsonMessageReply({ content, extra = {} }) {
+  return JSON.stringify({
+    id: 'chatcmpl-1',
+    object: 'chat.completion',
+    created: 1,
+    model: 'gemini-4-argon',
+    choices: [
+      {
+        index: 0,
+        message: { role: 'assistant', content, ...extra },
         finish_reason: 'stop',
       },
     ],
@@ -513,5 +537,144 @@ describe('中转：流式 reasoning_content 只进 reasoning，不进正文 / on
     expect(reply.reasoning, '流式 reasoning_content 必须累加进 reasoning').toBe('THINK_STREAM')
     expect(reply.text, '思考不许混进正文').toBe('ANSWER_STREAM')
     expect(chunks.join(''), 'onChunk 吐了思考').toBe('ANSWER_STREAM')
+  })
+})
+
+describe('OpenRouter 形状的请求：gemini-4-argon 发 reasoning.effort，gemini-2.5 仍走 reasoning_effort', () => {
+  let server
+  afterEach(async () => {
+    if (server) await server.close()
+    server = null
+  })
+
+  it('非 Google host + gemini-4-argon + high ⇒ reasoning.effort=high（兼容字段可留），不发 extra_body', async () => {
+    server = await startProviderServer()
+    redirectPort = server.port
+    await callWith({
+      preset: makePreset({ reasoning: 'high', baseUrl: server.localBaseUrl, model: 'gemini-4-argon' }),
+      streaming: false,
+    })
+
+    const body = server.requests[0].body
+    expect(body.reasoning, 'OpenRouter 的档位必须放在 reasoning 对象里').toMatchObject({
+      effort: 'high',
+    })
+    // 兼容字段可以有（有的中转只认 reasoning_effort）；有就必须同档，不许比 reasoning 弱
+    if (body.reasoning_effort !== undefined) {
+      expect(body.reasoning_effort, 'reasoning 与 reasoning_effort 同时在场时档位必须一致').toBe('high')
+    }
+    expect(body.extra_body, '中转是 OpenAI-compatible，不该收到 Google 的 extra_body').toBeUndefined()
+    expect(body.stream, '非流式那条路的 stream 不许被思考字段带坏').toBe(false)
+  })
+
+  it('非 Google host + gemini-2.5 + high ⇒ 仍发顶层 reasoning_effort=high（不要求 reasoning 对象）', async () => {
+    server = await startProviderServer()
+    redirectPort = server.port
+    await callWith({
+      preset: makePreset({ reasoning: 'high', baseUrl: server.localBaseUrl, model: 'gemini-2.5-pro' }),
+      streaming: false,
+    })
+
+    const body = server.requests[0].body
+    expect(body.reasoning_effort, '2.5 靠顶层 effort 就能拿到思考，不许被 4 的新形状带坏').toBe('high')
+    expect(body.extra_body, '中转不该收到 Google 专属字段').toBeUndefined()
+  })
+})
+
+describe('OpenRouter 形状的回包：reasoning_details / content 分片进 reasoning，正文只留 content', () => {
+  let server
+  afterEach(async () => {
+    if (server) await server.close()
+    server = null
+  })
+
+  it('非流式 message.reasoning_details 的 reasoning.text ⇒ reply.reasoning，text 只取 content', async () => {
+    server = await startProviderServer({
+      json: () =>
+        jsonMessageReply({
+          content: 'TEXT_DETAILS',
+          extra: { reasoning_details: [{ type: 'reasoning.text', text: 'THINK_DETAILS' }] },
+        }),
+    })
+    redirectPort = server.port
+    const onChunk = vi.fn()
+    const reply = await callWith({
+      preset: makePreset({ reasoning: 'high', baseUrl: server.localBaseUrl, model: 'gemini-4-argon' }),
+      streaming: false,
+      onChunk,
+    })
+
+    expect(reply.reasoning, 'reasoning_details 里的 reasoning.text 必须进 reply.reasoning').toBe(
+      'THINK_DETAILS',
+    )
+    expect(reply.text, '正文只能是 message.content，思考不许混进来').toBe('TEXT_DETAILS')
+    expect(onChunk, '非流式路径不许往界面上吐半截正文').not.toHaveBeenCalled()
+  })
+
+  it('流式 delta.reasoning_details 数组 ⇒ reasoning 累加，text / onChunk 只有 content', async () => {
+    server = await startProviderServer({
+      sse: () =>
+        sseFrame({ reasoning_details: [{ type: 'reasoning.text', text: 'THINK_DETAILS_' }] }) +
+        sseFrame({
+          reasoning_details: [{ type: 'reasoning.text', text: 'SSE' }],
+          content: 'ANSWER_DETAILS_SSE',
+        }) +
+        sseFrame({}, 'stop', { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 }) +
+        'data: [DONE]\n\n',
+    })
+    redirectPort = server.port
+    const chunks = []
+    const reply = await callWith({
+      preset: makePreset({ reasoning: 'high', baseUrl: server.localBaseUrl, model: 'gemini-4-argon' }),
+      streaming: true,
+      onChunk: (text) => chunks.push(text),
+    })
+
+    expect(reply.reasoning, '流式 reasoning_details 必须逐片累加进 reasoning').toBe('THINK_DETAILS_SSE')
+    expect(reply.text, '思考不许混进正文').toBe('ANSWER_DETAILS_SSE')
+    expect(chunks.join(''), 'onChunk 吐了思考').toBe('ANSWER_DETAILS_SSE')
+  })
+
+  it('非流式 message.content 是 reasoning/text 分片数组 ⇒ reasoning / text 分开', async () => {
+    server = await startProviderServer({
+      json: () =>
+        jsonMessageReply({
+          content: [
+            { type: 'reasoning', text: 'THINK_PART' },
+            { type: 'text', text: 'ANSWER_PART' },
+          ],
+        }),
+    })
+    redirectPort = server.port
+    const reply = await callWith({
+      preset: makePreset({ reasoning: 'high', baseUrl: server.localBaseUrl, model: 'gemini-4-argon' }),
+      streaming: false,
+    })
+
+    expect(reply.reasoning, 'content 里的 reasoning 分片必须进 reply.reasoning').toBe('THINK_PART')
+    expect(reply.text, 'content 里的 text 分片必须原文进 reply.text').toBe('ANSWER_PART')
+  })
+
+  it('非流式 reasoning_details 混入无 text 的 encrypted 项 ⇒ 只取 text，不抛错', async () => {
+    server = await startProviderServer({
+      json: () =>
+        jsonMessageReply({
+          content: 'TEXT_AFTER_ENCRYPTED',
+          extra: {
+            reasoning_details: [
+              { type: 'reasoning.encrypted', data: 'ENCRYPTED_BLOB', id: 'r0', index: 0 },
+              { type: 'reasoning.text', text: 'THINK_AFTER_ENCRYPTED', id: 'r1', index: 1 },
+            ],
+          },
+        }),
+    })
+    redirectPort = server.port
+    const reply = await callWith({
+      preset: makePreset({ reasoning: 'high', baseUrl: server.localBaseUrl, model: 'gemini-4-argon' }),
+      streaming: false,
+    })
+
+    expect(reply.reasoning, 'encrypted 项没有 text，不许拼进 reasoning').toBe('THINK_AFTER_ENCRYPTED')
+    expect(reply.text).toBe('TEXT_AFTER_ENCRYPTED')
   })
 })
