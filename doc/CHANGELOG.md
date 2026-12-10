@@ -30,6 +30,10 @@
 
 - **单次 provider 调用的硬上限再从 120 秒提到 240 秒**：`PROVIDER_TIMEOUT_MS` 由 `120_000` 改为 `240_000`（`src/core/deadline.ts`）—— 1.1.3 给的那一档对更慢的模型还是不够。deadline 的口径一个字没动：仍是**每次尝试各起一颗**（一个节点最多 `1 + retryCount` 次尝试，每次各自等 240 秒），起在 `await import('./provider')` **之前**、`finally` 里摘掉 —— 计时包住的是网络等待，不是那一块 chunk 的下载；超时提示里的秒数由常量算出（`PROVIDER_TIMEOUT_MS / 1000`），界面自动显示 240 秒，locale 一个字没改。契约 §4.5。
 
+### 修复
+
+- **Gemini 4 Argon 的思考改走 `extra_body.google.thinking_config`，可见思考不再写进正文**：`provider.ts` 按两条路认 Gemini（`preset.model` 匹配 `/gemini-(3|4)(\.|-|$)/i`，或 baseUrl 的 host 是 `generativelanguage.googleapis.com` / `aiplatform.googleapis.com`）—— 这类预设**不再发**顶层 `reasoning_effort`（Google 把它映射到 thinking_level，但默认不返回思考正文；只发它时只调档位、看不到思考），改发 `extra_body.google.thinking_config = { thinking_level, include_thoughts }`：off ⇒ `low` + `false`（Gemini 4 关不掉思考，只能压低），low / medium / high ⇒ 同名档位 + `true`；流式与非流式同一份形状。回包正文里的 `<thought>…</thought>` 由 `extractReasoningMiddleware({ tagName: 'thought' })`（`wrapLanguageModel` 包在模型外）拆开：标签内文进 `reasoning` / `trace.thinking`，标签外的正文才是 `text` / `onChunk`（标签跨分片、`</thought>` 与正文同一片都认；分隔符空串，前后正文逐字相接），思考不再上屏。DeepSeek 与通用 OpenAI-compatible 的请求形状、DeepSeek 的原始分片取法一个字没改。契约 §4.4 / §4.5，判据 `v2/tests/provider-gemini-thinking.test.js`。
+
 ## [1.1.3] - 2026-12-08
 
 ### 修改

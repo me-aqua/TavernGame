@@ -10,7 +10,7 @@
  * 由引擎在 import 之前就起好再传进来（详见那个文件的注释）。
  */
 import { createOpenAI } from '@ai-sdk/openai'
-import { generateText, jsonSchema, streamText, tool } from 'ai'
+import { extractReasoningMiddleware, generateText, jsonSchema, streamText, tool, wrapLanguageModel } from 'ai'
 import { t } from '../i18n'
 import { PROVIDER_TIMEOUT_MS, type Deadline } from './deadline'
 import { AppError } from './errors'
@@ -63,6 +63,25 @@ function isDeepSeek(baseUrl: string): boolean {
   }
 }
 
+/** Gemini 3 / 4 的模型名（`gemini-4-argon`、`google/gemini-3-pro`、`Gemini-4-Argon` 都算） */
+const GEMINI_MODEL = /gemini-(3|4)(\.|-|$)/i
+/** Google 的两条主机名：模型名不像 Gemini 时（自建 / 代理部署常见）按 host 认 */
+const GEMINI_HOSTS = ['generativelanguage.googleapis.com', 'aiplatform.googleapis.com']
+
+/**
+ * 认 Gemini 的两条路（CONTRACT §4.5）：模型名 `gemini-3` / `gemini-4`，**或** baseUrl 的主机名是 Google 那两条。
+ * 两条都不满足就照通用 OpenAI-compatible 发（不发 Gemini 专属字段）。
+ */
+function isGemini(baseUrl: string, model: string): boolean {
+  if (GEMINI_MODEL.test(model)) return true
+  try {
+    return GEMINI_HOSTS.includes(new URL(baseUrl).hostname)
+  } catch {
+    // 空 / 写坏的 baseUrl 不按 Gemini 处理：请求本身会在下面报成 provider 错（与 isDeepSeek 同一条口径）
+    return false
+  }
+}
+
 /**
  * DeepSeek 的 `reasoning_effort` 只认三档（官方文档 low / high / max）。
  * 本机的四档映射过去：low → low、medium → high、high → max（随档位单调）。
@@ -75,16 +94,21 @@ const DEEPSEEK_EFFORTS: Record<Exclude<Reasoning, 'off'>, string> = {
 
 /**
  * 在 AI SDK 序列化好的请求体上补它不认识的字段：
- *   · `thinking` / `reasoning_effort` —— 思考档位（AI SDK 7 的 OpenAI provider 不透传 `thinking`）；
- *   · `stream` —— `generateText` 默认不写这个字段，而非流式请求要**显式** `stream:false`。
+ *   · `stream` —— `generateText` 默认不写这个字段，而非流式请求要**显式** `stream:false`；
+ *   · Gemini —— `extra_body.google.thinking_config`（档位 + `include_thoughts`；Google 的顶层
+ *     `reasoning_effort` 只调档位、不要求回思考正文，所以这里统一走 Google 自己的那一格）；
+ *   · DeepSeek —— `thinking` / `reasoning_effort`（AI SDK 7 的 OpenAI provider 不透传 `thinking`）；
+ *   · 其余 OpenAI-compatible —— 只发 `reasoning_effort`。
  * `createOpenAI({ fetch })` 拿到的就是最终 body，改完原样发出去。
  */
 function fetchWithBodyFields({
   reasoning,
+  gemini,
   deepseek,
   streaming,
 }: {
   reasoning: Reasoning
+  gemini: boolean
   deepseek: boolean
   streaming: boolean
 }): typeof fetch {
@@ -92,7 +116,18 @@ function fetchWithBodyFields({
     // AI SDK 的 chat 请求体是 JSON 字符串；别的 body 类型不是我们的路子，原样放行
     if (typeof init?.body !== 'string') return fetch(input, init)
     const body = JSON.parse(init.body) as Record<string, unknown>
-    if (deepseek) {
+    if (gemini) {
+      // 档位走 Google 自己的那一格：顶层 `reasoning_effort` 它不认（off 也只能降到 low、关不掉思考）
+      delete body.reasoning_effort
+      body.extra_body = {
+        google: {
+          thinking_config: {
+            thinking_level: reasoning === 'off' ? 'low' : reasoning,
+            include_thoughts: reasoning !== 'off',
+          },
+        },
+      }
+    } else if (deepseek) {
       if (reasoning === 'off') {
         // 关思考要显式 disabled：留着的 reasoning_effort 会让 DeepSeek 把思考重新点亮
         body.thinking = { type: 'disabled' }
@@ -164,19 +199,30 @@ export async function callProvider({
     })
   }
 
+  const gemini = isGemini(preset.baseUrl, preset.model)
   const openai = createOpenAI({
     baseURL: preset.baseUrl.replace(/\/+$/, ''),
     apiKey: preset.apiKey,
     // 思考档位与 `stream:false` 都从这一层补进请求体（AI SDK 不认这几个字段）
     fetch: fetchWithBodyFields({
       reasoning: preset.reasoning,
+      gemini,
       deepseek: isDeepSeek(preset.baseUrl),
       streaming,
     }),
   })
   // 两个独立的「别再等了」合流：玩家点停止（`signal`，可以没有）与引擎给的 240 秒 deadline
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
-  const model = openai.chat(preset.model)
+  const chat = openai.chat(preset.model)
+  // Gemini 的思考在正文里（`<thought>…</thought>`）：由中间件拆成 reasoning 与正文，
+  // 于是 `reply.reasoning` 拿到它、`text` 与 `onChunk` 只有标签外的字（跨分片的标签也认）。
+  // 分隔符给空串：标签前后两段正文要逐字接回去，不额外插换行。
+  const model = gemini
+    ? wrapLanguageModel({
+        model: chat,
+        middleware: extractReasoningMiddleware({ tagName: 'thought', separator: '' }),
+      })
+    : chat
   // 「前置注入」非空（去空白后）⇒ 它当 system 消息排在最前面，正文逐字发出去；
   // 空 / 纯空白 / 没给 ⇒ 不发空 system 消息，只有 user 一条（老调用方不传它也照旧）
   const messages =
