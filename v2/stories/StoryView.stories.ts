@@ -8,7 +8,8 @@ import { TURN_STATS, TRACE_OUTPUT, TRACE_TIME } from './support/data'
  * 每回合末尾一行合计读数；调试开着时，每个节点还会多一张卡片
  * （提示词组装 / 思考 / 工具调用 / 输出 / 用量与耗时）。
  * `streaming` 是本回合正在长出来的那一段（还没落盘）；
- * `generating` 是第一段正文还没到时的「生成中……」那一行（与 `streaming` 互斥）。
+ * `generating` = 这一回合在跑（整回合都为真）：一行「生成中……」+ 已用秒数 + 节点进度圈，
+ * 流式正文仍长在它下面（两者可以同时出现）。
  */
 const OFF: StoryItem[] = [
   { type: 'action', text: 'act one' },
@@ -51,8 +52,16 @@ export const DebugOn: Story = { args: { items: ON } }
 /** 第三回合正在流式输出：乐观行动气泡留着，下面长正文 */
 export const Streaming: Story = { args: { items: PENDING, streaming: '[mock] turn 3: act th' } }
 
-/** 刚发出行动、第一段正文还没到：行动气泡下面一行「生成中……」 */
+/**
+ * 刚发出行动、第一段正文还没到：行动气泡下面一行「生成中……」+「已用 0 秒」+ 进度圈 0%。
+ * `elapsedSeconds` / `progressPercent` 不传 ⇒ 走默认 0（就是刚点发送那一刻）。
+ */
 export const Waiting: Story = { args: { items: PENDING, generating: true } }
+
+/** 生成中过了一截：计时 12 秒、4 节点卡完成 3 个（75%）—— 计时与进度圈和「生成中……」同一行 */
+export const WaitingInProgress: Story = {
+  args: { items: PENDING, generating: true, elapsedSeconds: 12, progressPercent: 75 },
+}
 
 /** 还没开始 */
 export const Empty: Story = { args: { items: [], streaming: '' } }

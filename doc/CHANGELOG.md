@@ -22,6 +22,10 @@
 
 ## [未发布]
 
+### 新增
+
+- **生成中计时 + 节点进度圈**：对话页的 `[data-generating]` 行改为**整回合都在**（`generating = running`，不再首字到达就消失），行内显示「生成中……」、`[data-generating-elapsed]`「已用 N 秒」（从发送 / 重发起每 250ms 更新，回合结束与离开页面清掉并归零）与 `[data-progress-ring]`（`conic-gradient` 画的 16px 圆环，`role="progressbar"` + `aria-valuemin` / `aria-valuemax` / `aria-valuenow`，`data-progress` = 0..100 的整数）。进度 = 引擎已发出 `trace` 的节点数 / `save.cardSnapshot.chain.length`，起点 0、封顶 100，**调试开关不影响计数**；首字到达之后生成行仍挂着，流式正文长在它下面。不新增存档字段、不改 `trace` 事件。契约 §8.3，判据 `v2/e2e/play.spec.js` + `v2/e2e/generating-progress.spec.js`。
+
 ### 修改
 
 - **单次 provider 调用的硬上限再从 120 秒提到 240 秒**：`PROVIDER_TIMEOUT_MS` 由 `120_000` 改为 `240_000`（`src/core/deadline.ts`）—— 1.1.3 给的那一档对更慢的模型还是不够。deadline 的口径一个字没动：仍是**每次尝试各起一颗**（一个节点最多 `1 + retryCount` 次尝试，每次各自等 240 秒），起在 `await import('./provider')` **之前**、`finally` 里摘掉 —— 计时包住的是网络等待，不是那一块 chunk 的下载；超时提示里的秒数由常量算出（`PROVIDER_TIMEOUT_MS / 1000`），界面自动显示 240 秒，locale 一个字没改。契约 §4.5。

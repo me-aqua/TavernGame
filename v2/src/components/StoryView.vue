@@ -13,8 +13,9 @@
  * `streaming` 是**本回合正在长出来的那段正文**：它还没落盘，所以不进 `items`；
  * 中途按「停止」时把 `streaming` 清空，故事流就回到本回合开始前的样子（存档一个字没动）。
  *
- * `generating` = 这一回合在跑、但**第一段正文还没到**：故事流末尾挂一行「生成中……」。
- * 它和 `streaming` 互斥（第一段一到就换成正文），也不进 `items` —— 它不是故事，是一句状态。
+ * `generating` = 这一回合**在跑**（整回合为真）：故事流末尾挂一行「生成中……」+ 已用秒数 + 节点进度圈。
+ * 它不进 `items` —— 它不是故事，是一句状态；流式正文仍长在它**下面**，两者可以同时出现。
+ * `elapsedSeconds` / `progressPercent` 是这一行的两个读数，由对话页持有（默认 0 = 刚点发送）。
  * 带 `pending` 的那条 action 是对话页的**乐观副本**（还没落盘），本组件只负责把它画出来。
  *
  * **就地编辑中间行动**（阶段 4 补充契约 §7）：每条落盘的 action 行有一颗 `[data-action-edit]`
@@ -34,13 +35,17 @@ withDefaults(
     items: StoryItem[]
     streaming: string
     generating: boolean
+    /** 本回合已经过去的秒数（对话页每 250ms 更新一次；0 = 刚点发送） */
+    elapsedSeconds?: number
+    /** 已完成节点的整数百分比（0..100；节点完成 = 引擎发出该节点的 trace） */
+    progressPercent?: number
     embedded?: boolean
     /** 正在就地编辑的那一轮行动（`null` = 没有编辑态） */
     editingTurn?: number | null
     /** 编辑框里的草稿（由对话页持有，警告上取消后还在这里） */
     editingText?: string
   }>(),
-  { editingTurn: null, editingText: '' },
+  { editingTurn: null, editingText: '', elapsedSeconds: 0, progressPercent: 0 },
 )
 const emit = defineEmits<{
   edit: [turn: number, text: string]
@@ -188,7 +193,23 @@ function statsTokens(usage: TokenUsage | null): string {
         </span>
       </div>
     </template>
-    <div v-if="generating" class="line generating" data-generating>{{ t('play.generating') }}</div>
+    <div v-if="generating" class="line generating" data-generating>
+      <span>{{ t('play.generating') }}</span>
+      <span data-generating-elapsed>
+        {{ t('play.generatingElapsed', { seconds: elapsedSeconds }) }}
+      </span>
+      <span
+        class="progress-ring"
+        data-progress-ring
+        :data-progress="progressPercent"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        :aria-valuenow="progressPercent"
+        :aria-label="t('play.generatingProgress', { percent: progressPercent })"
+        :style="{ '--progress': progressPercent }"
+      ></span>
+    </div>
     <div v-if="streaming !== ''" class="line" data-line="narration">{{ streaming }}</div>
   </div>
 </template>
@@ -233,7 +254,7 @@ function statsTokens(usage: TokenUsage | null): string {
 
 /* 编辑入口没有文字：图形走 `::before`，否则行动行的 textContent 会多一个「编辑」 */
 .action-edit::before {
-  content: '✎';
+  content: '\270e';
   font-size: var(--fs3);
   line-height: 1;
 }
@@ -262,9 +283,22 @@ function statsTokens(usage: TokenUsage | null): string {
   color: var(--ink);
 }
 
-/* 「生成中……」：一句状态，不是叙事 —— 用弱一档的颜色，不占 data-line 的钩子 */
+/* 「生成中……」：一句状态，不是叙事 —— 用弱一档的颜色，不占 data-line 的钩子。
+   同一行里三个东西：文案 / 已用秒数 / 节点进度圈（计时与进度都在文案右侧）。 */
 .generating {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--ink-soft);
+}
+
+/* 节点进度圈：直径 16px 的圆环，accent 从 12 点顺时针铺到 progress%（`--progress` 是 0..100 的整数） */
+.progress-ring {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) calc(var(--progress, 0) * 1%), var(--line) 0);
 }
 
 .trace {

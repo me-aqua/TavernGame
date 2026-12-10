@@ -21,6 +21,7 @@ import { expect, test } from '@playwright/test'
 import {
   boot,
   CJK,
+  elapsedSeconds,
   KEYS,
   makeCard,
   makeSave,
@@ -29,9 +30,11 @@ import {
   openStory,
   readRaw,
   readStorage,
+  seenProgress,
   slowMock,
   traceCard,
   turnStatsRow,
+  watchProgress,
 } from './support/app.js'
 
 const CARD_ID = 'c1'
@@ -413,17 +416,21 @@ test.describe('对话页：调试开关（读数内联在故事流里）', () =>
 
 test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
   /**
-   * 「首字延迟」的服务商替身（CONTRACT §8.3）：前三个节点立刻回，**输出节点卡在 gate 上**，
-   * 直到调用方 `releaseOutput()` 才回第一段正文。
+   * 「首字延迟」的服务商替身（CONTRACT §8.3）：**四个节点全卡在各自的 gate 上**，
+   * 由用例逐个 `release(i)` 放行 —— 于是「刚发送 = 0 / 一个节点 = 25 / …」每一格都停在原地。
+   * 只闸输出节点不够：前三个瞬间回完时，50 会在「进度 0」的两条断言之间混进来（真浏览器里实测过）。
    *
    * 为什么不用 mock：mock 几百毫秒就跑完了，「生成中」与「首字之后」这两个中间态根本看不见。
    * 为什么用 gate 而不是 `setTimeout`：定时器会把判据钉在「机器多快」上；gate 让中间态**停在原地**，
    * 断言完再放行。
    */
   async function stubGatedOutput(page) {
-    let release
-    const gate = new Promise((resolve) => {
-      release = resolve
+    const gates = Array.from({ length: 4 }, () => {
+      let release
+      const promise = new Promise((resolve) => {
+        release = resolve
+      })
+      return { promise, release }
     })
     const requests = []
     const texts = ['TIME_TEXT', 'CHECK_TEXT', 'EXTRA_TEXT', 'OUTPUT_TEXT']
@@ -437,18 +444,18 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
     await page.route('**/chat/completions', async (intercepted) => {
       const index = requests.length
       requests.push(index)
-      if (index !== 3) {
-        await reply(intercepted, texts[index] ?? 'TAIL_TEXT')
-        return
-      }
-      await gate
+      await gates[index].promise
       try {
-        await reply(intercepted, texts[3])
+        await reply(intercepted, texts[index] ?? 'TAIL_TEXT')
       } catch {
         // 停止之后这次请求已被取消：fulfill 失败是预期（不是产品错）
       }
     })
-    return { requests, releaseOutput: () => release() }
+    return {
+      requests,
+      release: (index) => gates[index].release(),
+      releaseAll: () => gates.forEach((gate) => gate.release()),
+    }
   }
 
   /** 空开场 + 一个真预设：故事流里不会多出「开场」那条 narration，计数才干净 */
@@ -463,46 +470,68 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
     }
   }
 
-  test('行动气泡立刻上屏 + 生成中；首个 trace 到了生成中还挂着；首字一到生成中消失、气泡仍在、收尾只有一个', async ({
+  test('行动气泡立刻上屏 + 生成中（计时 0 / 进度 0）；三个节点跑完进度 75 且输出卡着不涨；解除成功后整行消失', async ({
     page,
   }) => {
-    const { requests, releaseOutput } = await stubGatedOutput(page)
+    const { requests, release } = await stubGatedOutput(page)
     await boot(page, { storage: gatedStorage() })
     // 调试开着：输出节点还卡着时，前三个节点的 trace 卡片已经会先出来
     await openStory(page, CARD_ID, 's1', { debug: true })
     await expect(page.locator('[data-turn]')).toHaveText('0')
+    // 100 那一格在成功前只活几毫秒（最后一次 IndexedDB 写之前）：轮询抓不到，只能采样
+    await watchProgress(page)
 
     await page.locator('[data-action-input]').fill('act one')
     await page.locator('[data-send]').click()
 
-    // ① 点下去当场：行动气泡（pending 副本）+「生成中……」；回合数还是 0、正文一条都没有
+    // ① 点下去当场：行动气泡（pending 副本）+「生成中……」+ 计时从 0 起 + 进度圈 0
     const pending = page.locator('[data-line="action"][data-pending-action]')
+    const generating = page.locator('[data-generating]')
+    const ring = generating.locator('[data-progress-ring]')
     await expect(pending, '发送后行动要立刻上屏').toHaveText('act one')
-    await expect(page.locator('[data-generating]')).toHaveText('生成中……')
+    await expect(generating, '生成行里仍要有「生成中……」').toContainText('生成中……')
+    await expect(generating.locator('[data-generating-elapsed]'), '计时从 0 开始').toHaveText('已用 0 秒')
+    await expect(ring, '刚发送时进度是 0').toHaveAttribute('data-progress', '0')
+    await expect(ring).toHaveAttribute('role', 'progressbar')
+    await expect(ring).toHaveAttribute('aria-valuenow', '0')
     await expect(page.locator('[data-turn]')).toHaveText('0')
     await expect(page.locator('[data-line="narration"]')).toHaveCount(0)
 
-    // ② 前三个节点跑完（trace 卡片已出现），输出节点还没出首字 ⇒ 「生成中」必须还挂着
+    // ② 逐个放行前三个节点：每完成一个进度 +25，trace 卡片逐张出现；输出节点仍卡着
+    for (let index = 0; index < 3; index += 1) {
+      release(index)
+      await expect(ring, `完成 ${index + 1} 个节点后进度应是 ${(index + 1) * 25}`).toHaveAttribute(
+        'data-progress',
+        String((index + 1) * 25),
+      )
+    }
     await expect(page.locator('[data-trace]'), 'time/check/extra 的 trace 先到').toHaveCount(3, {
       timeout: 10_000,
     })
-    await expect(page.locator('[data-generating]'), '首字没到之前，生成中要一直挂着').toBeVisible()
+    await expect(generating, '输出节点没完成之前，生成行要一直挂着').toBeVisible()
+    await expect(ring, '4 节点卡完成 3 个 ⇒ 75').toHaveAttribute('data-progress', '75')
+    await expect(ring).toHaveAttribute('aria-valuenow', '75')
+    await expect.poll(() => elapsedSeconds(page), { timeout: 5_000 }).toBeGreaterThanOrEqual(1)
+    // 输出节点卡着 ⇒ 多等一会儿进度也不许自己涨（进度只按节点 trace 走，不按时间走）
+    await page.waitForTimeout(600)
+    await expect(ring).toHaveAttribute('data-progress', '75')
     await expect(page.locator('[data-line="action"][data-pending-action]'), '行动气泡也还在').toBeVisible()
     await expect(page.locator('[data-turn]')).toHaveText('0')
 
-    // ③ 放行首字：生成中消失、换成正交流出来的 narration，行动气泡留着且只有一条
-    releaseOutput()
-    await expect(page.locator('[data-generating]'), '首字一到就该撤掉').toHaveCount(0, {
-      timeout: 10_000,
-    })
+    // ③ 放行输出：最后一个节点的 trace 让进度到 100，随后回合成功 ⇒ 生成行与进度圈一起消失。
+    //    ⚠️ `fulfill` 是一次性把整段 SSE 交给浏览器，这里看不到「首字到了、回合还在跑」的中间态；
+    //    那一条由 generating-progress.spec.js 的流式用例（mockChunkDelayMs）钉。
+    release(3)
+    await expect(page.locator('[data-turn]'), '回合成功').toHaveText('1', { timeout: 15_000 })
+    await expect(generating, '成功后生成行要撤掉').toHaveCount(0)
+    await expect(page.locator('[data-progress-ring]'), '成功后进度圈也不能留在屏上').toHaveCount(0)
+    await expect(page.locator('[data-generating-elapsed]')).toHaveCount(0)
     await expect(page.locator('[data-line="action"]'), '行动气泡不许随首字一起消失').toHaveCount(1)
     await expect(page.locator('[data-line="action"]')).toHaveText('act one')
 
     // ④ 收尾：正好一条 action 气泡、没有 pending 副本、正文是 output 的、存档里也只有一条 action
-    await expect(page.locator('[data-turn]')).toHaveText('1', { timeout: 15_000 })
     await expect(page.locator('[data-stop]')).toHaveCount(0)
     await expect(page.locator('[data-pending-action]'), '成功后乐观副本要撤掉（不许两个气泡）').toHaveCount(0)
-    await expect(page.locator('[data-line="action"]')).toHaveCount(1)
     await expect(page.locator('[data-line="narration"]').last()).toHaveText('OUTPUT_TEXT')
     expect(requests, '四个节点各一次调用').toHaveLength(4)
 
@@ -512,12 +541,21 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
       'act one',
     ])
     expect(save.events.filter((event) => event.type === 'narration')).toHaveLength(1)
+
+    // ⑤ 进度刻度：四个节点全闸住 ⇒ 每一格都停在原地；0 → 25 → 50 → 75 → 100 一次不少
+    expect(await seenProgress(page), '4 节点卡的进度刻度必须是 0/25/50/75/100').toEqual([
+      '0',
+      '25',
+      '50',
+      '75',
+      '100',
+    ])
   })
 
   test('首字之前停止：乐观气泡与生成中都撤掉、故事流回到回合前、草稿回来、存档一个字节没动', async ({
     page,
   }) => {
-    const { releaseOutput } = await stubGatedOutput(page)
+    const { releaseAll } = await stubGatedOutput(page)
     await boot(page, { storage: gatedStorage() })
     await openStory(page, CARD_ID, 's1')
     const before = await readRaw(page, KEYS.saves)
@@ -529,9 +567,12 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
 
     await page.locator('[data-stop]').click()
 
-    // 气泡与「生成中」一起撤掉；故事流回到本轮开始前（空开场 ⇒ 两条都是 0）
+    // 气泡与「生成中」一起撤掉（计时与进度圈也在这一行里，一起没了）；
+    // 故事流回到本轮开始前（空开场 ⇒ 两条都是 0）
     await expect(page.locator('[data-pending-action]')).toHaveCount(0)
     await expect(page.locator('[data-generating]')).toHaveCount(0)
+    await expect(page.locator('[data-generating-elapsed]'), '停止后计时也要撤掉').toHaveCount(0)
+    await expect(page.locator('[data-progress-ring]'), '停止后进度圈也要撤掉').toHaveCount(0)
     await expect(page.locator('[data-line="action"]')).toHaveCount(0)
     await expect(page.locator('[data-line="narration"]')).toHaveCount(0)
     await expect(page.locator('[data-turn]')).toHaveText('0')
@@ -541,11 +582,11 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
     await expect(page.locator('[data-action-input]')).toHaveValue('act one')
     // 存档一个字节都没写：比原始字符串，不是比解析后的对象
     expect(await readRaw(page, KEYS.saves), '停止不许写存档').toBe(before)
-    releaseOutput()
+    releaseAll()
   })
 
   test('发送即清空输入框（Enter 也算）：首字没到之前是空串，停止后把发出去的那句还回来', async ({ page }) => {
-    const { releaseOutput } = await stubGatedOutput(page)
+    const { releaseAll } = await stubGatedOutput(page)
     await boot(page, { storage: gatedStorage() })
     await openStory(page, CARD_ID, 's1')
     const input = page.locator('[data-action-input]')
@@ -562,7 +603,7 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
     // ② 停止 = 这一句没发出去 ⇒ 还回输入框（不然玩家得重打一遍）
     await expect(input, '停止后要把发出去的那句还回来').toHaveValue('act one')
     await expect(input).toBeEnabled()
-    releaseOutput()
+    releaseAll()
   })
 
   test('上游出错：发送即清空输入框，错误条出现后把发出去的那句还回来', async ({ page }) => {
@@ -596,6 +637,8 @@ test.describe('对话页：发送即见（乐观行动 / 生成中）', () => {
     await expect(input, '出错后要把发出去的那句还回来').toHaveValue('act one')
     await expect(page.locator('[data-pending-action]')).toHaveCount(0)
     await expect(page.locator('[data-generating]')).toHaveCount(0)
+    await expect(page.locator('[data-generating-elapsed]'), '出错后计时也要撤掉').toHaveCount(0)
+    await expect(page.locator('[data-progress-ring]'), '出错后进度圈也要撤掉').toHaveCount(0)
   })
 })
 

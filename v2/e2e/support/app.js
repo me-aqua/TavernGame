@@ -91,6 +91,77 @@ export const tracePreset = (nodeId) => `${traceCard(nodeId)} [data-trace-preset]
 export const turnStatsRow = (turn) => `[data-turn-stats][data-turn-stats-turn="${turn}"]`
 
 /**
+ * 「生成中」那一行的进度采样器（2026-12-10 定形）：把 `[data-progress]` **出现过**的
+ * 每个值按顺序记下来（相邻重复只留一个）。
+ *
+ * 为什么不能只轮询：最后一个节点的 trace 与「回合成功」之间只隔一次 IndexedDB 写 ——
+ * 100 那一格在 DOM 里只活几毫秒，100ms 一次的轮询抓不到。
+ * 为什么读 mutation record 而不是只读当前 DOM：万一某一批里「设成 100」与「整行删掉」
+ * 落在同一帧，只想当前 DOM 就会漏掉 100；记录里的 target / addedNodes 即使已经脱离文档，
+ * 属性仍然读得到。
+ * 采样器只是读数，不改产品状态（不造件、不借件）。
+ */
+export async function watchProgress(page) {
+  await page.evaluate(`(() => {
+    window.__progressSeen = []
+    const push = (value) => {
+      if (value === null || value === undefined) return
+      const seen = window.__progressSeen
+      if (seen[seen.length - 1] !== value) seen.push(value)
+    }
+    const read = (node) => {
+      if (!(node instanceof Element)) return
+      if (node.matches('[data-progress-ring]')) push(node.getAttribute('data-progress'))
+      for (const ring of node.querySelectorAll('[data-progress-ring]')) {
+        push(ring.getAttribute('data-progress'))
+      }
+    }
+    const record = () => {
+      const ring = document.querySelector('[data-progress-ring]')
+      push(ring === null ? null : ring.getAttribute('data-progress'))
+    }
+    new MutationObserver((records) => {
+      let lastAttributeTarget = null
+      for (const mutation of records) {
+        if (mutation.type === 'attributes') {
+          // 旧值也必须记：同一批里连改几格时，只看当前 DOM 只剩最后一格
+          push(mutation.oldValue)
+          lastAttributeTarget = mutation.target
+        } else {
+          for (const node of mutation.addedNodes) read(node)
+        }
+      }
+      // 最后那一格的新值：即使整行已经在本批里被删掉，记录里的 target 属性仍然读得到
+      if (lastAttributeTarget !== null) push(lastAttributeTarget.getAttribute('data-progress'))
+      record()
+    }).observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeOldValue: true,
+      attributeFilter: ['data-progress'],
+    })
+    setInterval(record, 10)
+  })()`)
+}
+
+/** 采样器见过的进度序列（先 `watchProgress` 才可读；没有就返回空数组） */
+export async function seenProgress(page) {
+  return page.evaluate('window.__progressSeen ?? []')
+}
+
+/**
+ * 「已用 N 秒」里的 N。文案不合「已用 {seconds} 秒」就当场判红 ——
+ * 别让 `Number(undefined)` 变成 NaN 悄悄混过去。
+ */
+export async function elapsedSeconds(page) {
+  const text = ((await page.locator('[data-generating-elapsed]').textContent()) ?? '').trim()
+  const match = text.match(/^已用\s*(\d+)\s*秒$/)
+  expect(match, `elapsed text must read 已用 N 秒, got: ${text}`).not.toBeNull()
+  return Number(match[1])
+}
+
+/**
  * 首次打开会种一张内置示例卡（晨风镇），标记住 `tg2.settings.sampleSeeded`（README/契约 §2.4）。
  *
  * 所以 `boot()` 默认**先把「已经种过了」的标记写进去**：已有用例的前提都是

@@ -137,6 +137,7 @@ runTurn({ card, save, presets, nodePresets, action, onEvent }) → { save, event
 
 - 直接显示 `opening` 提示词块的正文 → 故事流 → 输入框 + 「发送」。**没有封面 / 开始按钮。**
 - 发送后：禁用输入、正文按该节点解析到的预设决定是否流式显示、可「停止」；完成自动存档并更新回合。
+- **生成中状态整回合都在**：行动下面一行「生成中……」+「已用 N 秒」（从发送 / 重发起每 250ms 更新，成功 / 停止 / 出错即撤掉并归零）+ 节点进度圈（已完成节点数 / `cardSnapshot.chain.length`，整数百分比、封顶 100；节点完成 = 引擎发出该节点的 `trace`，与调试开关无关）。首字到达之后行仍挂着，流式正文长在它下面；不写存档、不改事件流。
 - **编辑中间行动 / 回退重发**：每条 `action` 气泡带 `[data-action-edit]`；点开 ⇒ **气泡原位变编辑态**（那一行仍是 `[data-line="action"]`，换成 `[data-action-edit-input]`（textarea：**全宽、`min-height:120px`、不加左右外边距**）+ `[data-action-resend]`「重发」/ `[data-action-cancel]`「取消」，不用底部输入框）。「取消」⇒ 原样恢复、存档一个字节不动；「重发」⇒ 先弹 `[data-edit-warning]`，文案逐字 **「此轮之后的所有游戏记录都会被清除」**，取消 ⇒ 保持编辑态、不写盘；确认 ⇒ 从该轮快照覆盖式重来（`turn = N−1`、`tree` / `events` 截到行动前、清 `failedTurn`、删该轮及之后的快照，先写盘再重跑第 N 轮、成功后推回新快照）；`cardSnapshot` / `nodeModels` / 存档设置不动，不保留分支。**旧存档（无 `snapshots`）或被 50 条上限挤掉的轮次 ⇒ `[data-action-edit]` 禁用，`title` / `aria-label` = `play.editUnavailable`。**
 - 页面只有故事流 + 输入框 + 发送；**不做显示面板**。
 - 右上角调试开关：开 ⇒ 每节点的输入 / 输出 / token / t/s / 耗时 + 本轮总计；关 ⇒ 只看输出节点的最终故事 + 本轮总耗时。`?debug=1` 只是初始开。

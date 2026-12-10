@@ -15,10 +15,11 @@
  *     下面是故事流与输入区。
  *
  * 发送（老板 2026-11-25）：点发送 / 回车后**立刻**把这一句行动当 `[data-pending-action]` 挂到
- * 时间轴上（乐观副本，排在本回合的 trace 之前），**同一时刻清空输入框**；第一段正文还没到时，
- * 下面一行 `[data-generating]`「生成中……」。正文一到就换成流式 narration、行动气泡留着；
- * 回合成功时存档事件里已经有这条行动 ⇒ 撤掉副本（不重复）；停止 / 出错则副本与半截正文一起撤掉，
- * 并把刚才那句放回输入框（存档不变）。
+ * 时间轴上（乐观副本，排在本回合的 trace 之前），**同一时刻清空输入框**。整个回合里行动下面挂着
+ * `[data-generating]` 一行：「生成中……」+ 已用秒数（每 250ms 更新）+ 节点进度圈（已完成节点数 /
+ * 卡上的节点总数，节点完成 = 引擎发出该节点的 trace，与调试开关无关）；首字到了行还在，流式正文
+ * 长在它下面。回合成功时存档事件里已经有这条行动 ⇒ 撤掉副本（不重复）；停止 / 出错则副本与半截正文
+ * 一起撤掉，并把刚才那句放回输入框（存档不变）。
  *
  * 右上角 `[data-debug-toggle]` 决定**故事流里看不看逐节点读数**：开着时每个节点一张卡片
  * （提示词组装 / 思考 / 工具调用 / 输出 / 用量与耗时），关着时只剩故事与每回合一行合计读数。
@@ -85,6 +86,10 @@ const status = ref('')
 const debugEnabled = ref(new URLSearchParams(location.search).get('debug') === '1')
 /** 本轮**还没落盘**的 trace / turnStats：边跑边显示，回合结束就并进 `save.events` */
 const liveEvents = ref<SaveEvent[]>([])
+/** 生成行上的计时（秒）与已完成节点数：回合开始归零、结束清掉（离开页面也清） */
+const elapsedSeconds = ref(0)
+const completedNodes = ref(0)
+let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let controller: AbortController | null = null
 
 // —— 三栏布局：左右面板只读展示（值读 `save.tree`），栏宽住本机设置 ——
@@ -224,6 +229,33 @@ const failedErrorText = computed(() => {
   return failed ? t('play.failedErrorLine', { code: failed.error.code, message: failed.error.message }) : ''
 })
 
+/**
+ * 这一行的节点进度：已完成节点数 / 卡上的节点总数（整数百分比，封顶 100）。
+ * 分母读这一份存档自己的 `cardSnapshot.chain`（跑的一律是它，SPEC §9.4）；还没读数时是 0。
+ */
+const progressPercent = computed(() => {
+  const total = save.value?.cardSnapshot.chain.length ?? 0
+  if (total === 0) return 0
+  return Math.min(100, Math.floor((completedNodes.value / total) * 100))
+})
+
+/** 起计时：秒数从 0 开始，每 250ms 按墙钟差值更新一格（不靠累加，慢一帧也不会走样） */
+function startElapsedTimer(): void {
+  stopElapsedTimer()
+  const startedAt = Date.now()
+  elapsedSeconds.value = 0
+  elapsedTimer = setInterval(() => {
+    elapsedSeconds.value = Math.floor((Date.now() - startedAt) / 1000)
+  }, 250)
+}
+
+/** 摘掉计时器：回合结束（成功 / 停止 / 出错）与离开页面都走这里 */
+function stopElapsedTimer(): void {
+  if (elapsedTimer === null) return
+  clearInterval(elapsedTimer)
+  elapsedTimer = null
+}
+
 onMounted(() => {
   try {
     // 只按 id 校验要打开的这一份存档：盘上别的坏存档与它无关
@@ -254,6 +286,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
+  stopElapsedTimer()
   disconnect()
 })
 
@@ -345,6 +378,9 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
   error.value = null
   liveEvents.value = []
   pendingAction.value = action
+  // 计时与进度都从 0 起（重发也走这里 ⇒ 新回合从 0 开始，不接上一回合的数字）
+  completedNodes.value = 0
+  startElapsedTimer()
   controller = new AbortController()
   try {
     const result = await runTurn({
@@ -359,8 +395,12 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
       // 实时事件：正文增量拼进 streaming；trace / turnStats 先驻在 liveEvents 里
       onEvent: (event) => {
         if (event.type === 'chunk') streaming.value += event.text
-        // trace / turnStats 也实时发出来：调试开着时，卡片在这一回合跑完之前就逐张出现
-        else if (event.type === 'trace' || event.type === 'turnStats') liveEvents.value.push(event)
+        else if (event.type === 'trace' || event.type === 'turnStats') {
+          liveEvents.value.push(event)
+          // trace / turnStats 也实时发出来：调试开着时，卡片在这一回合跑完之前就逐张出现
+          // 节点完成 = 引擎发出这一节点的 trace —— 调试关着也照常发，进度与开关无关
+          if (event.type === 'trace') completedNodes.value += 1
+        }
       },
     })
     // 先验、先写盘，成功之后才认账：校验不过 / 存储写不进去 ⇒ 内存停在上一回合，不更新 [data-turn]
@@ -405,6 +445,10 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
     // 乐观行动只在跑的时候存在：成功时存档里已经有这条 action，中止 / 出错时它不算数
     pendingAction.value = ''
     controller = null
+    // 生成行随 running 一起撤掉；计时与进度都归零，下一回合重新从 0 起
+    stopElapsedTimer()
+    elapsedSeconds.value = 0
+    completedNodes.value = 0
   }
 }
 
@@ -479,7 +523,9 @@ function goBack(): void {
         <StoryView
           :items="items"
           :streaming="streaming"
-          :generating="running && streaming === ''"
+          :generating="running"
+          :elapsed-seconds="elapsedSeconds"
+          :progress-percent="progressPercent"
           :editing-turn="editing?.turn ?? null"
           :editing-text="editing?.text ?? ''"
           @edit="startEdit"
