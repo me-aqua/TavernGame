@@ -225,14 +225,12 @@ export interface CallProviderArgs {
  */
 function rawReasoning(rawValue: unknown): string {
   const choice = (
-    rawValue as
-      | {
-          choices?: Array<{
-            delta?: Record<string, unknown>
-            message?: Record<string, unknown>
-          }>
-        }
-      | null
+    rawValue as {
+      choices?: Array<{
+        delta?: Record<string, unknown>
+        message?: Record<string, unknown>
+      }>
+    } | null
   )?.choices?.[0]
   const delta = choice?.delta
   const message = choice?.message
