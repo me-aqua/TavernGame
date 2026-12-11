@@ -87,7 +87,8 @@ export function useStoryTimeline(options: StoryTimelineOptions): StoryTimeline {
    *     （没有快照的轮次编辑禁用 —— 旧存档 / 被 50 条上限挤掉）；
    *   · trace：**只有展开的那一轮**放进来（历史回合的 trace 也在存档里，所以加载旧存档再展开也看得见；
    *     收起 = 这一项根本不进 `items`，页面上没有隐藏残留）；
-   *   · turnStats：永远在（紧凑一行合计读数），并带上「这一轮有没有详情」一格。
+   *   · turnStats：永远在（紧凑一行合计读数），并带上「这一轮有没有详情」一格；**行序固定** ——
+   *     合计行紧跟在它那一轮的行动后面（展开时再后面才是 trace，最后是正文）。
    * 本回合的乐观行动插在**已落盘事件之后、实时 trace 之前** —— 行动是这一回合的开头。
    */
   const items = computed<StoryItem[]>(() => {
@@ -120,7 +121,18 @@ export function useStoryTimeline(options: StoryTimelineOptions): StoryTimeline {
       }
       if (event.type === 'turnStats') {
         const stats = event.detail as TurnStatsDetail
-        timeline.push({ type: 'turnStats', stats, hasDetails: traceTurns.value.has(stats.turn) })
+        const item: StoryItem = { type: 'turnStats', stats, hasDetails: traceTurns.value.has(stats.turn) }
+        // 一回合的固定行序是 action → turnStats → trace → narration；存档事件的真实次序是
+        // action → trace → narration → turnStats ⇒ 把合计行插到本回合行动之后（没有行动 ⇒ 追加）
+        let actionIndex = -1
+        for (let index = timeline.length - 1; index >= 0; index -= 1) {
+          if (timeline[index].type === 'action') {
+            actionIndex = index
+            break
+          }
+        }
+        if (actionIndex === -1) timeline.push(item)
+        else timeline.splice(actionIndex + 1, 0, item)
       }
     }
     if (opening !== '') timeline.push({ type: 'narration', text: opening })

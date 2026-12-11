@@ -146,6 +146,42 @@ async function playTurn(page, action, turn) {
   await expect(page.locator('[data-stop]')).toHaveCount(0)
 }
 
+/**
+ * `[data-story]` 里几段 DOM 的先后（`compareDocumentPosition`，不是可见性）：
+ * 返回 `[{ name, ok }]`，`ok = true` 表示「A 在 B 前面」。展开后 trace 段也一起量。
+ */
+async function storyOrder(page) {
+  return page.evaluate(`(() => {
+    const story = document.querySelector('[data-story]')
+    const actions = [...story.querySelectorAll('[data-line="action"]')]
+    const narrations = [...story.querySelectorAll('[data-line="narration"]')]
+    const stats = (turn) => story.querySelector('[data-turn-stats][data-turn-stats-turn="' + turn + '"]')
+    const traces = (turn) => [...story.querySelectorAll('[data-trace][data-trace-turn="' + turn + '"]')]
+    const before = (a, b) =>
+      Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
+    const rows = []
+    for (const turn of [1, 2]) {
+      rows.push({
+        name: 'turn ' + turn + ': action -> stats',
+        ok: before(actions[turn - 1], stats(turn)),
+      })
+      rows.push({
+        name: 'turn ' + turn + ': stats -> narration',
+        ok: before(stats(turn), narrations[turn - 1]),
+      })
+    }
+    const turnOneTraces = traces(1)
+    if (turnOneTraces.length > 0) {
+      rows.push({ name: 'turn 1: stats -> first trace', ok: before(stats(1), turnOneTraces[0]) })
+      rows.push({
+        name: 'turn 1: last trace -> narration',
+        ok: before(turnOneTraces[turnOneTraces.length - 1], narrations[0]),
+      })
+    }
+    return rows
+  })()`)
+}
+
 test.describe('每轮详情：默认收起，只展开点中的那一轮', () => {
   test('右上角没有全局调试开关；?debug=1 不再展开任何回合（含失败详情）', async ({ page }) => {
     const storage = twoTurnStorage()
@@ -455,5 +491,45 @@ test.describe('每轮详情：失败回合', () => {
     await page.locator(statsToggle(1)).click()
     await expect(page.locator(storyTrace())).toHaveCount(2)
     await expect(page.locator('[data-failed-turn]')).toHaveCount(1)
+  })
+})
+
+test.describe('每轮详情：行序', () => {
+  /** 跑两轮（两轮都有 trace 与合计行），用于量 `[data-story]` 里的 DOM 先后 */
+  async function twoPlayedTurns(page) {
+    const card = makeCard()
+    await boot(page, {
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [MOCK_PRESET],
+      },
+    })
+    await openStory(page, CARD_ID, SAVE_ID)
+    await playTurn(page, 'act one', 1)
+    await playTurn(page, 'act two', 2)
+    await expect(page.locator('[data-line="narration"]')).toHaveCount(2)
+    await expect(page.locator('[data-turn-stats]')).toHaveCount(2)
+  }
+
+  test('收起时：行动 → 合计行 → 正文（第 1、2 轮都要）', async ({ page }) => {
+    await twoPlayedTurns(page)
+    const collapsed = await storyOrder(page)
+    expect(
+      collapsed.filter((row) => !row.ok).map((row) => row.name),
+      '收起时这些段的 DOM 顺序反了',
+    ).toEqual([])
+  })
+
+  test('展开第 1 轮：行动 → 合计行 → trace 卡片 → 正文（trace 不许跑到合计行上面）', async ({ page }) => {
+    await twoPlayedTurns(page)
+    await page.locator(statsToggle(1)).click()
+    await expect(page.locator('[data-trace][data-trace-turn="1"]')).toHaveCount(4)
+
+    const expanded = await storyOrder(page)
+    expect(
+      expanded.filter((row) => !row.ok).map((row) => row.name),
+      '展开后这些段的 DOM 顺序反了',
+    ).toEqual([])
   })
 })
