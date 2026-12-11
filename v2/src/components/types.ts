@@ -23,17 +23,12 @@ export interface StoryLine {
  *   · `action` / `narration` —— 故事本身，永远显示（`pending` 那条是还没落盘的乐观副本）；
  *   · `trace` —— 一个节点的执行读数，只有**展开详情的回合**才由对话页放进来；
  *   · `turnStats` —— 一回合的合计读数，永远显示；`hasDetails` = 这一轮有 trace（决定有没有
- *     「展开详情」按钮），`detailsExpanded` = 这一轮此刻展开没展开。
+ *     「展开详情」按钮），展开状态由对话页的 `expandedTurns` 单独持有。
  */
 export type StoryItem =
   | StoryLine
   | { type: 'trace'; trace: TraceDetail }
-  | {
-      type: 'turnStats'
-      stats: TurnStatsDetail
-      hasDetails?: boolean
-      detailsExpanded?: boolean
-    }
+  | { type: 'turnStats'; stats: TurnStatsDetail; hasDetails?: boolean }
 
 /** 编辑器中间栏当前选中的对象 */
 export type EditorSelection = { kind: 'node'; id: string } | { kind: 'state'; code: string } | null

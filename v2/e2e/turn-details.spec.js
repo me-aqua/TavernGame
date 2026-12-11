@@ -6,7 +6,7 @@
  *   · 全局开关**不存在**；`?debug=1` 什么都不展开；
  *   · 有 trace 的已完成回合，在它自己的 `[data-turn-stats]` 行里挂
  *     `[data-turn-details-toggle][data-details-turn="N"]`，默认收起，文案 / `aria-expanded` / `data-on` 跟着翻面；
- *   · 生成中的回合在 `[data-generating]` 行里挂同一个按钮（`data-turn = save.turn + 1`），
+ *   · 生成中的回合在 `[data-generating]` 行里挂同一个按钮（`data-details-turn = save.turn + 1`），
  *     第一张 trace 之前就可见，展开后新到的 trace 实时出现；
  *   · 只有展开那一轮的 trace 进 DOM（收起 = 不在 DOM，不是 `display:none`）；
  *   · 当前回合完成时展开状态保留，下一回合默认收起；
@@ -137,6 +137,14 @@ async function stubGatedNodes(page, count) {
 
 /** 生成中那一行的详情按钮 */
 const generatingToggle = (turn) => `[data-generating] ${detailsToggle(turn)}`
+
+/** 走一个回合，等它的终态（`[data-turn]` 到达这一轮 + 「停止」消失） */
+async function playTurn(page, action, turn) {
+  await page.locator('[data-action-input]').fill(action)
+  await page.locator('[data-send]').click()
+  await expect(page.locator('[data-turn]')).toHaveText(String(turn), { timeout: 15_000 })
+  await expect(page.locator('[data-stop]')).toHaveCount(0)
+}
 
 test.describe('每轮详情：默认收起，只展开点中的那一轮', () => {
   test('右上角没有全局调试开关；?debug=1 不再展开任何回合（含失败详情）', async ({ page }) => {
@@ -293,7 +301,7 @@ test.describe('每轮详情：生成中的回合', () => {
     const send = page.locator('[data-send]')
     const generating = page.locator('[data-generating]')
 
-    // ① 刚发送：生成行里已经有按钮（data-turn = save.turn + 1 = 1），且还没有任何 trace
+    // ① 刚发送：生成行里已经有按钮（data-details-turn = save.turn + 1 = 1），且还没有任何 trace
     await input.fill('act one')
     await send.click()
     await expect(generating).toBeVisible()
@@ -327,7 +335,7 @@ test.describe('每轮详情：生成中的回合', () => {
     await expect(page.locator(statsToggle(1))).toHaveAttribute('aria-expanded', 'true')
     await expect(page.locator(storyTrace('[data-trace-turn="1"]'))).toHaveCount(4)
 
-    // ④ 下一回合：生成行的按钮 data-turn = 2，默认收起；第 1 回合的卡片一个不少
+    // ④ 下一回合：生成行的按钮 data-details-turn = 2，默认收起；第 1 回合的卡片一个不少
     await input.fill('act two')
     await send.click()
     await expect(generating).toBeVisible()
@@ -349,6 +357,53 @@ test.describe('每轮详情：生成中的回合', () => {
       '没展开的第 2 回合 trace 进了 DOM',
     ).toHaveCount(0)
     await expect(page.locator(storyTrace('[data-trace-turn="1"]'))).toHaveCount(4)
+  })
+})
+
+test.describe('每轮详情：回退重发后清掉过期的展开状态', () => {
+  test('展开第 3 轮后改第 2 轮重发：新跑出的第 3 轮必须默认收起（旧的展开不许留下）', async ({ page }) => {
+    const card = makeCard()
+    await boot(page, {
+      storage: {
+        [KEYS.cards]: [card],
+        [KEYS.saves]: [makeSave(card)],
+        [KEYS.presets]: [MOCK_PRESET],
+      },
+    })
+    await openStory(page, CARD_ID, SAVE_ID)
+    await playTurn(page, 'act one', 1)
+    await playTurn(page, 'act two', 2)
+    await playTurn(page, 'act three', 3)
+
+    // 只展开第 3 轮：它的 trace 进 DOM，第 1 / 2 轮仍然收起
+    await page.locator(statsToggle(3)).click()
+    await expect(page.locator(statsToggle(3))).toHaveAttribute('data-on', 'true')
+    await expect(page.locator('[data-trace][data-trace-turn="3"]')).toHaveCount(4)
+    await expect(page.locator('[data-trace][data-trace-turn="1"]')).toHaveCount(0)
+
+    // 改第 2 轮并重发：先倒回第 2 轮行动前（第 3 轮被截掉），再覆盖式重跑第 2 轮
+    await page.locator('[data-action-edit]').nth(1).click()
+    await expect(page.locator('[data-action-edit-input]')).toHaveValue('act two')
+    await page.locator('[data-action-edit-input]').fill('act two edited')
+    await page.locator('[data-action-resend]').click()
+    await expect(page.locator('[data-edit-warning]')).toBeVisible()
+    await page.locator('[data-edit-warning] [data-confirm-ok]').click()
+    await expect(page.locator('[data-edit-warning]')).toHaveCount(0)
+    await expect(page.locator('[data-turn]')).toHaveText('2', { timeout: 15_000 })
+    await expect(page.locator('[data-stop]')).toHaveCount(0)
+    await expect(
+      page.locator('[data-trace][data-trace-turn="3"]'),
+      '重发后旧的第 3 轮必须整轮消失',
+    ).toHaveCount(0)
+
+    // 再跑一个新的第 3 轮：旧第 3 轮的展开状态已经被剪掉 ⇒ 新第 3 轮默认收起
+    await playTurn(page, 'act three again', 3)
+    const newTurn = page.locator(statsToggle(3))
+    await expect(newTurn, '新第 3 轮应当有详情按钮').toHaveCount(1)
+    await expect(newTurn, '过期的展开状态没被剪掉：新第 3 轮自动展开了').toHaveAttribute('data-on', 'false')
+    await expect(newTurn).toHaveAttribute('aria-expanded', 'false')
+    await expect(newTurn).toHaveText(COLLAPSED)
+    await expect(page.locator('[data-trace]'), '新第 3 轮收起时一张 trace 都不许有').toHaveCount(0)
   })
 })
 

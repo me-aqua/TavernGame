@@ -220,7 +220,6 @@ function statsTokens(usage: TokenUsage | null): string {
         <button
           v-if="item.hasDetails"
           type="button"
-          class="details-toggle"
           data-turn-details-toggle
           :data-details-turn="item.stats.turn"
           :data-on="detailed(item.stats.turn) ? 'true' : 'false'"
@@ -240,7 +239,6 @@ function statsTokens(usage: TokenUsage | null): string {
       <button
         v-if="currentTurn !== null"
         type="button"
-        class="details-toggle"
         data-turn-details-toggle
         :data-details-turn="currentTurn"
         :data-on="currentDetailsExpanded ? 'true' : 'false'"

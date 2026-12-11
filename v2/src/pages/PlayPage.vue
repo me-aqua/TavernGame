@@ -23,7 +23,8 @@
  * **每轮详情**（2026-12-11）：逐节点读数默认**不进 DOM** —— 每一轮在自己的合计读数行里有一颗
  * 「展开详情」按钮（`expandedTurns` 按回合号记在页面里），点哪一轮只把那一轮的 trace 卡片放进
  * 时间轴、再点收起；正在生成的那一轮在 `[data-generating]` 行里也有同一颗按钮（当前回合 =
- * `save.turn + 1`），展开后新到的 trace 实时出现，刷新回到全部收起（不写盘）。失败回合有自己的
+ * `save.turn + 1`），展开后新到的 trace 实时出现，刷新回到全部收起（不写盘）。回退重发时只保留
+ * 目标回合及更早的展开状态（被截掉的后续回合重跑出来默认收起）。失败回合有自己的
  * `[data-failed-details-toggle]`（默认收起），与回合详情互不影响。
  *
  * **就地编辑中间行动**（阶段 4 补充契约 §7）：每条落盘 action 带轮次（事件流里的次序）与
@@ -44,16 +45,16 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
 import PanelBlock from '../components/PanelBlock.vue'
 import StoryView from '../components/StoryView.vue'
-import type { StoryItem } from '../components/types'
 import { asAppError, storage } from '../app-context'
 import { usePlayPanels } from '../composables/usePlayPanels'
 import { usePlayerColumns } from '../composables/usePlayerColumns'
+import { useStoryTimeline } from '../composables/useStoryTimeline'
 import { AppError } from '../core/errors'
 import { runTurn } from '../core/engine'
 import { reorderedBlockOrder } from '../core/panel-order'
 import { OPENING_PROMPT_ID, validateCard, validateSave } from '../core/schema'
 import { restoreTurn, snapshotForTurn } from '../core/snapshots'
-import type { Preset, Save, SaveEvent, TraceDetail, TurnStatsDetail } from '../core/types'
+import type { Preset, Save, SaveEvent } from '../core/types'
 import { t } from '../i18n'
 import { REPO_URL } from '../repo'
 import { routeHash } from '../router'
@@ -84,11 +85,6 @@ const resendWarning = ref<{ turn: number; text: string } | null>(null)
  */
 const pendingAction = ref('')
 const status = ref('')
-/**
- * 已展开详情的回合号（页面内状态，不写盘）：点哪一轮只展开哪一轮，刷新回到全部收起；
- * 回合完成时它不动 —— 展开中的回合跑完之后仍然展开，下一回合默认还是收起。
- */
-const expandedTurns = ref<Set<number>>(new Set())
 /** 失败回合的详情展开状态：与故事流的回合详情各管各的，默认收起 */
 const failedExpanded = ref(false)
 /** 本轮**还没落盘**的 trace / turnStats：边跑边显示，回合结束就并进 `save.events` */
@@ -173,105 +169,24 @@ const openingBody = computed(
   () => save.value?.cardSnapshot.prompts.find((prompt) => prompt.id === OPENING_PROMPT_ID)?.body ?? '',
 )
 
-/** 有逐节点 trace 的回合号（存档 + 本回合在路上的那几条）：一轮有卡片才挂「展开详情」按钮；
- *  失败槽的读数不算 —— 那些卡片住在失败详情里，有自己的开关。 */
-const traceTurns = computed<Set<number>>(() => {
-  const turns = new Set<number>()
-  for (const event of [...(save.value?.events ?? []), ...liveEvents.value]) {
-    if (event.type === 'trace') turns.add((event.detail as TraceDetail).turn)
-  }
-  return turns
-})
-
-/** 当前正在生成的回合号（`save.turn + 1`；没在跑 = null）：生成行上那颗按钮的回合号 */
-const currentTurn = computed<number | null>(() =>
-  running.value && save.value !== null ? save.value.turn + 1 : null,
-)
-
-/** 生成中那一回合的详情展开状态（与已完成回合共用 `expandedTurns`） */
-const currentDetailsExpanded = computed(
-  () => currentTurn.value !== null && expandedTurns.value.has(currentTurn.value),
-)
-
-/** 点某一轮的「展开详情 / 收起详情」：只翻这一轮的回合号，别的回合一个不动 */
-function toggleDetails(turn: number): void {
-  const next = new Set(expandedTurns.value)
-  if (next.has(turn)) next.delete(turn)
-  else next.add(turn)
-  expandedTurns.value = next
-}
-
 /**
- * 故事流时间轴：按 `save.events` 的顺序排，再拼上本轮还在路上的那几条。
- *   · action / narration：永远在；落盘的 action 带上它的轮次（事件流里的次序）与「有没有快照」
- *     （没有快照的轮次编辑禁用 —— 旧存档 / 被 50 条上限挤掉）；
- *   · trace：**只有展开的那一轮**放进来（历史回合的 trace 也在存档里，所以加载旧存档再展开也看得见；
- *     收起 = 这一项根本不进 `items`，页面上没有隐藏残留）；
- *   · turnStats：永远在（紧凑一行合计读数），并带上「这一轮有没有详情 / 展开没展开」两格。
- * 本回合的乐观行动插在**已落盘事件之后、实时 trace 之前** —— 行动是这一回合的开头。
+ * 故事流时间轴与每轮详情开关：拼装规则（trace 只进展开的回合 / turnStats 的按钮 / 回退重发时
+ * 剪掉过期展开状态）住在 `composables/useStoryTimeline`；这里只把它接到这一页的 ref 上。
  */
-const items = computed<StoryItem[]>(() => {
-  const current = save.value
-  const expanded = expandedTurns.value
-  const timeline: StoryItem[] = []
-  /** 落盘行动的第几轮 = 它在事件流里的次序（每回合恰好一条 action） */
-  let turn = 0
-  /** 把一条事件收进时间轴（不认识的类型不占位） */
-  const push = (event: SaveEvent) => {
-    if (event.type === 'action') {
-      turn += 1
-      timeline.push({
-        type: 'action',
-        text: event.text,
-        turn,
-        editDisabled: current === null || snapshotForTurn(current, turn) === undefined,
-      })
-      return
-    }
-    if (event.type === 'trace') {
-      const trace = event.detail as TraceDetail
-      if (expanded.has(trace.turn)) timeline.push({ type: 'trace', trace })
-      return
-    }
-    if (event.type === 'narration') {
-      timeline.push({ type: 'narration', text: event.text })
-      return
-    }
-    if (event.type === 'turnStats') {
-      const stats = event.detail as TurnStatsDetail
-      timeline.push({
-        type: 'turnStats',
-        stats,
-        hasDetails: traceTurns.value.has(stats.turn),
-        detailsExpanded: expanded.has(stats.turn),
-      })
-    }
-  }
-  if (openingBody.value !== '') timeline.push({ type: 'narration', text: openingBody.value })
-  for (const event of save.value?.events ?? []) push(event)
-  if (pendingAction.value !== '') {
-    timeline.push({ type: 'action', text: pendingAction.value, pending: true })
-  }
-  for (const event of liveEvents.value) push(event)
-  return timeline
-})
-
-/** 失败回合的逐节点读数：`failedTurn.events` 里的 trace / turnStats（复用故事流的样子），整块由
- *  `failedExpanded` 决定；这里的合计行**不挂**展开按钮 —— 失败详情自己就是一份详情。 */
-const failedItems = computed<StoryItem[]>(() => {
-  const list: StoryItem[] = []
-  for (const event of save.value?.failedTurn?.events ?? []) {
-    if (event.type === 'trace') list.push({ type: 'trace', trace: event.detail as TraceDetail })
-    else if (event.type === 'turnStats') {
-      list.push({
-        type: 'turnStats',
-        stats: event.detail as TurnStatsDetail,
-        hasDetails: false,
-        detailsExpanded: false,
-      })
-    }
-  }
-  return list
+const {
+  expandedTurns,
+  currentTurn,
+  currentDetailsExpanded,
+  items,
+  failedItems,
+  toggleDetails,
+  pruneExpandedTurns,
+} = useStoryTimeline({
+  save,
+  liveEvents,
+  pendingAction,
+  running,
+  openingBody: () => openingBody.value,
 })
 
 /** 失败回合的错误一行：`码 · 中文消息`（失败卡片用） */
@@ -410,6 +325,8 @@ async function confirmResend(): Promise<void> {
   }
   save.value = restored
   editing.value = null
+  // 这一轮之后的记录已被截掉 ⇒ 它们的展开状态也一起作废，重跑出来的回合默认收起
+  pruneExpandedTurns(target.turn)
   await runAction(restored, target.text, false)
 }
 

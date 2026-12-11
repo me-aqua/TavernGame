@@ -239,8 +239,8 @@ export interface SaveEvent {
 export type Tree = Record<string, TreeValue>
 
 /**
- * 上一次**失败**的回合（调试与重发用）：只多这一格 —— 	urn / 	ree / vents 一个字不动。
- * vents 是失败那次的 trace / turnStats 读数（不并进存档的事件流）；	ext 是已经收到的半截正文。
+ * 上一次**失败**的回合（调试与重发用）：只多这一格 —— `turn` / `tree` / `events` 一个字不动。
+ * `events` 是失败那次的 trace / turnStats 读数（不并进存档的事件流）；`text` 是已经收到的半截正文。
  */
 export interface FailedTurn {
   action: string
