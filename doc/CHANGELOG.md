@@ -24,11 +24,16 @@
 
 ### 新增
 
-- **生成中计时 + 节点进度圈**：对话页的 `[data-generating]` 行改为**整回合都在**（`generating = running`，不再首字到达就消失），行内显示「生成中……」、`[data-generating-elapsed]`「已用 N 秒」（从发送 / 重发起每 250ms 更新，回合结束与离开页面清掉并归零）与 `[data-progress-ring]`（`conic-gradient` 画的 16px 圆环，`role="progressbar"` + `aria-valuemin` / `aria-valuemax` / `aria-valuenow`，`data-progress` = 0..100 的整数）。进度 = 引擎已发出 `trace` 的节点数 / `save.cardSnapshot.chain.length`，起点 0、封顶 100，**调试开关不影响计数**；首字到达之后生成行仍挂着，流式正文长在它下面。不新增存档字段、不改 `trace` 事件。契约 §8.3，判据 `v2/e2e/play.spec.js` + `v2/e2e/generating-progress.spec.js`。
+- **生成中计时 + 节点进度圈**：对话页的 `[data-generating]` 行改为**整回合都在**（`generating = running`，不再首字到达就消失），行内显示「生成中……」、`[data-generating-elapsed]`「已用 N 秒」（从发送 / 重发起每 250ms 更新，回合结束与离开页面清掉并归零）与 `[data-progress-ring]`（`conic-gradient` 画的 16px 圆环，`role="progressbar"` + `aria-valuemin` / `aria-valuemax` / `aria-valuenow`，`data-progress` = 0..100 的整数）。进度 = 引擎已发出 `trace` 的节点数 / `save.cardSnapshot.chain.length`，起点 0、封顶 100，**详情展开状态不影响计数**；首字到达之后生成行仍挂着，流式正文长在它下面。不新增存档字段、不改 `trace` 事件。契约 §8.3，判据 `v2/e2e/play.spec.js` + `v2/e2e/generating-progress.spec.js`。
 
 ### 修改
 
+- **对话页的逐节点读数改成每轮单独展开（2026-12-11）**：每一轮在自己的合计读数行里多一颗 `[data-turn-details-toggle][data-details-turn="<n>"]`（文案「展开详情 / 收起详情」，带 `data-on` 与 `aria-expanded`），只有这一轮真有 `trace` 时才出现；回合号走独立的 `data-details-turn`，页栏那颗 `[data-turn]` 仍是全页唯一的回合数读数。正在生成的那一轮按钮挂在 `[data-generating]` 行里（`data-details-turn` = `save.turn + 1`），第一张 trace 还没到就可见，展开后新到的卡片实时出现。展开状态按回合号存在页面内（`Set<number>`，不写盘），点哪一轮只展开哪一轮、再点收起，刷新回到全部收起；回合完成时展开状态保持、下一回合默认收起。收起 = 那一轮的 trace 一个都不进 DOM（不是 `display:none`）。失败回合另有自己的 `[data-failed-details-toggle]`（默认收起），与回合详情互不影响。不改存档 / 事件流 / `trace` 形状 / 回合编号 / 生成计时与进度圈。契约 §8.3，判据 `v2/e2e/turn-details.spec.js` + `v2/e2e/play.spec.js` + `v2/e2e/failed-turn.spec.js`。
 - **单次 provider 调用的硬上限再从 120 秒提到 240 秒**：`PROVIDER_TIMEOUT_MS` 由 `120_000` 改为 `240_000`（`src/core/deadline.ts`）—— 1.1.3 给的那一档对更慢的模型还是不够。deadline 的口径一个字没动：仍是**每次尝试各起一颗**（一个节点最多 `1 + retryCount` 次尝试，每次各自等 240 秒），起在 `await import('./provider')` **之前**、`finally` 里摘掉 —— 计时包住的是网络等待，不是那一块 chunk 的下载；超时提示里的秒数由常量算出（`PROVIDER_TIMEOUT_MS / 1000`），界面自动显示 240 秒，locale 一个字没改。契约 §4.5。
+
+### 移除
+
+- **对话页右上角的全局「调试」开关**：`[data-debug-toggle]`、`?debug=1` 与 `debugEnabled` 一起删掉 —— 它一次把整份存档所有回合的 trace 卡片全塞进 DOM，回合一多就卡死；现在只有每轮自己的「展开详情」（见上一条）。`tg2.settings` 里本来也没有 `debug` 这一格，行为与判据都不再读查询串。
 
 ### 修复
 

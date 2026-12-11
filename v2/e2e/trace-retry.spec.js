@@ -14,6 +14,8 @@ import { expect, test } from '@playwright/test'
 import {
   APP_PATH,
   boot,
+  expandAllDetails,
+  expandTurnDetails,
   KEYS,
   makeCard,
   makeSave,
@@ -161,12 +163,14 @@ test.describe('调试卡片：真引擎重试一次', () => {
       })
     })
 
-    await page.goto(`${APP_PATH}?debug=1${route.play(CARD_ID, SAVE_ID)}`)
+    await page.goto(`${APP_PATH}${route.play(CARD_ID, SAVE_ID)}`)
     await expect(page.locator('[data-page="play"]')).toBeVisible()
     await page.locator('[data-action-input]').fill('act')
     await page.locator('[data-send]').click()
     await expect(page.locator('[data-line="narration"]')).toHaveCount(1, { timeout: 15_000 })
     await expect(page.locator('[data-error]')).toHaveCount(0)
+    // 2026-12-11 起没有全局调试开关：点这一轮自己的「展开详情」
+    await expandTurnDetails(page, 1)
 
     const cardOf = (nodeId) => page.locator(`[data-trace][data-trace-node="${nodeId}"]`)
     await expect(page.locator('[data-trace]'), '四个节点各一张卡片').toHaveCount(4)
@@ -235,8 +239,10 @@ test.describe('调试卡片：落盘的 trace（历史回合与失败回合）',
         [KEYS.presets]: [MOCK_PRESET],
       },
     })
-    await page.goto(`${APP_PATH}?debug=1${route.play(CARD_ID, SAVE_ID)}`)
+    await page.goto(`${APP_PATH}${route.play(CARD_ID, SAVE_ID)}`)
     await expect(page.locator('[data-page="play"]')).toBeVisible()
+    // 历史回合与失败回合各点各的详情按钮（没有全局开关）
+    await expandAllDetails(page)
 
     const storyTrace = (nodeId) => page.locator(`[data-story] [data-trace][data-trace-node="${nodeId}"]`)
     await expect(storyTrace('check').locator('[data-trace-retry]')).toHaveText('重试 1 次')

@@ -8,7 +8,7 @@
  *   ② **文字**在整个视口的正中（±1px）—— 量文字（`Range`），不量盒子；
  *      盒子/包裹层是铺满页栏的，拿它判「居中」等于空断言；
  *   ③ 落在页栏里（纵向不越出页栏 = 「在顶上」，不是浮在页面中间）；
- *   ④ 不压页栏里的**其它内容**（页标题 / 返回 / 回合数 / 状态 / 调试开关 / 页栏按钮）——
+ *   ④ 不压页栏里的**其它内容**（页标题 / 返回 / 回合数 / 状态 / 页栏按钮）——
  *      几何上不许相交；`.repo-center` 那层 `pointer-events: none` 只保「点得到按钮」，
  *      保不了「看着不叠字」，所以这一条要量盒子；
  *   ⑤ 高度不超过一行控件（≤ 24px），别把页栏撑高。
@@ -25,14 +25,7 @@ const REPO = 'https://github.com/me-aqua/TavernGame'
 /** 这一层的工位（`playwright.visual.config.mjs` 的视口；e2e 的 Desktop Chrome 也是它） */
 const VIEWPORT = { width: 1280, height: 720 }
 /** 页栏里「其它内容」：这些盒子与库址条不许相交 */
-const OTHER_IN_BAR = [
-  '.page-title',
-  '[data-back]',
-  '[data-turn]',
-  '[data-status]',
-  '[data-debug-toggle]',
-  'header button',
-]
+const OTHER_IN_BAR = ['.page-title', '[data-back]', '[data-turn]', '[data-status]', 'header button']
 
 /** 一屏的公共种子：一张卡 + 一份存档 + 一个 mock 预设 */
 function seeded() {

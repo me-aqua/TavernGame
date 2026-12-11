@@ -2,10 +2,10 @@
  * 失败回合留存 · 对话页（契约 `契约-失败回合留存.md` §4 / §6.2）。
  *
  * 四条路各一条：
- *   E1 种子存档：调试卡画 action / 错误 / nextStep / 半截正文 / trace + turnStats；非调试不画；
- *   E2 真 provider 401：turn / tree / events 一个字不动，只落 failedTurn；输入框与卡片都有，刷新不变；
+ *   E1 种子存档：点失败回合自己的详情按钮 ⇒ action / 错误 / nextStep / 半截正文 / trace + turnStats；默认收起；
+ *   E2 真 provider 401：turn / tree / events 一个字不动，只落 failedTurn；输入框与详情按钮都有，刷新不变；
  *   E3 重发再失败：旧槽被**替换**（action / text / trace 都是新的），不是叠加；
- *   E4 重发成功：失败槽被**删掉**，turn +1，调试开着也没有卡片。
+ *   E4 重发成功：失败槽被**删掉**，turn +1，详情按钮也一起消失。
  *
  * 🔴 断言只用 `data-*` 钩子；种子数据走 `boot()` 的 addInitScript；真 provider 的 401 用 `page.route`。
  * 🔴 E2 / E3 / E4 都显式 `fill` 行动再发送 —— 别让「输入框预填」这条判据替发送路径背锅。
@@ -88,10 +88,7 @@ function failedTurn(over = {}) {
 }
 
 /** 种一份存档并打开对话页；`nodeModels` / `streaming` 只在需要时写 */
-async function openSeeded(
-  page,
-  { card, save, presets = [MOCK_PRESET], nodeModels, streaming = false, debug = false },
-) {
+async function openSeeded(page, { card, save, presets = [MOCK_PRESET], nodeModels, streaming = false }) {
   const storage = {
     [KEYS.cards]: [card],
     [KEYS.saves]: [save],
@@ -102,7 +99,7 @@ async function openSeeded(
   if (streaming) storage[KEYS.settings] = { streaming: true }
   await boot(page, { storage })
   // 不走 `openStory()`：那份助手用 `[data-story]` strict mode，本票正好要钉「这个钩子全页唯一」
-  await page.goto(`${APP_PATH}${debug ? '?debug=1' : ''}${route.play(card.id, save.id)}`)
+  await page.goto(`${APP_PATH}${route.play(card.id, save.id)}`)
   await expect(page.locator('[data-page="play"]')).toBeVisible()
   await expect(page.locator('[data-story]'), '失败卡的读数不许再嵌一个 [data-story]').toHaveCount(1)
 }
@@ -116,8 +113,8 @@ function unauthorized(intercepted) {
   })
 }
 
-test.describe('失败回合 · 调试卡与刷新（种子存档）', () => {
-  test('E1 非调试不显示；打开调试 ⇒ action / 错误 / nextStep / 半截正文 / trace + turnStats 都在；输入框预填', async ({
+test.describe('失败回合 · 详情卡与刷新（种子存档）', () => {
+  test('E1 默认收起；点失败回合自己的详情按钮 ⇒ action / 错误 / nextStep / 半截正文 / trace + turnStats 都在；输入框预填', async ({
     page,
   }) => {
     const card = makeCard()
@@ -136,10 +133,16 @@ test.describe('失败回合 · 调试卡与刷新（种子存档）', () => {
     await expect(page.locator('[data-turn]')).toHaveText('2')
     await expect(page.locator('[data-action-input]')).toHaveValue('act failed')
 
-    // 非调试：卡片不存在（守卫）
+    // 默认收起：卡片不存在；失败回合有自己的详情按钮（不是全局调试开关）
     await expect(page.locator('[data-failed-turn]')).toHaveCount(0)
+    await expect(page.locator('[data-debug-toggle]'), '全局调试开关必须删掉').toHaveCount(0)
+    const failedToggle = page.locator('[data-failed-details-toggle]')
+    await expect(failedToggle, '失败回合要有自己的详情按钮').toHaveCount(1)
+    await expect(failedToggle).toHaveAttribute('data-on', 'false')
+    await expect(failedToggle).toHaveAttribute('aria-expanded', 'false')
 
-    await page.locator('[data-debug-toggle]').click()
+    await failedToggle.click()
+    await expect(page.locator('[data-failed-details-toggle]')).toHaveAttribute('data-on', 'true')
     const failedCard = page.locator('[data-failed-turn]')
     await expect(failedCard).toHaveCount(1)
     await expect(page.locator('[data-story]'), '卡片出现后故事流钩子仍然只有一个').toHaveCount(1)
@@ -166,7 +169,7 @@ test.describe('失败回合 · 调试卡与刷新（种子存档）', () => {
 })
 
 test.describe('失败回合 · 真 provider 401', () => {
-  test('E2 turn / tree / events 不动，只落 failedTurn；输入框恢复、调试卡可见；刷新后盘上逐字不变', async ({
+  test('E2 turn / tree / events 不动，只落 failedTurn；输入框恢复、详情卡可展开；刷新后盘上逐字不变', async ({
     page,
   }) => {
     const card = makeCard()
@@ -189,7 +192,6 @@ test.describe('失败回合 · 真 provider 401', () => {
       presets: [MOCK_PRESET, REAL_PRESET],
       nodeModels,
       streaming: true,
-      debug: true,
     })
 
     const input = page.locator('[data-action-input]')
@@ -205,7 +207,11 @@ test.describe('失败回合 · 真 provider 401', () => {
     await expect(page.locator('[data-line="action"]')).toHaveCount(1)
     await expect(page.locator('[data-line="action"]')).toHaveText('past action')
 
-    // 调试卡：错误码 + 中文人话；半截正文为空 ⇒ 不画空框；前三个节点的 trace 都在
+    // 失败详情：默认收起，点它自己的按钮才画；错误码 + 中文人话；半截正文为空 ⇒ 不画空框；前三个节点的 trace 都在
+    await expect(page.locator('[data-failed-turn]'), '失败详情默认必须收起').toHaveCount(0)
+    const failedToggle = page.locator('[data-failed-details-toggle]')
+    await expect(failedToggle, '失败之后要出现详情按钮').toHaveCount(1)
+    await failedToggle.click()
     await expect(page.locator('[data-failed-turn]')).toHaveCount(1)
     await expect(page.locator('[data-story]'), '失败卡不许再造一个 [data-story]').toHaveCount(1)
     await expect(page.locator('[data-failed-action]')).toHaveText('act failed')
@@ -246,6 +252,9 @@ test.describe('失败回合 · 真 provider 401', () => {
     await expect(page.locator('[data-page="play"]')).toBeVisible()
     await expect(page.locator('[data-turn]')).toHaveText('1')
     await expect(page.locator('[data-action-input]')).toHaveValue('act failed')
+    await expect(page.locator('[data-failed-turn]'), '刷新后失败详情也默认收起').toHaveCount(0)
+    await expect(page.locator('[data-failed-details-toggle]'), '刷新后详情按钮要还在').toHaveCount(1)
+    await page.locator('[data-failed-details-toggle]').click()
     await expect(page.locator('[data-failed-turn]')).toHaveCount(1)
     await expect(page.locator('[data-failed-turn] [data-trace]')).toHaveCount(3)
     expect(await readStorage(page, KEYS.saves), '页面加载不许回写存档').toEqual([stored])
@@ -277,7 +286,6 @@ test.describe('失败回合 · 重发', () => {
       presets: [MOCK_PRESET, REAL_PRESET],
       nodeModels: { [CARD_ID]: nodeModelsFor(card, REAL_PRESET.id) },
       streaming: true,
-      debug: true,
     })
 
     await expect(page.locator('[data-action-input]')).toHaveValue('old action')
@@ -287,6 +295,8 @@ test.describe('失败回合 · 重发', () => {
     await expect(page.locator('[data-stop]')).toHaveCount(0)
 
     // 界面上只有一张卡，而且是新的那句；旧的半截正文与旧 trace 都不在
+    await expect(page.locator('[data-failed-details-toggle]'), '再失败后详情按钮要换成新的').toHaveCount(1)
+    await page.locator('[data-failed-details-toggle]').click()
     await expect(page.locator('[data-failed-turn]')).toHaveCount(1)
     await expect(page.locator('[data-story]'), '失败卡不许再造一个 [data-story]').toHaveCount(1)
     await expect(page.locator('[data-failed-action]')).toHaveText('new action')
@@ -310,7 +320,7 @@ test.describe('失败回合 · 重发', () => {
     expect(stored.events).toEqual(eventsBefore)
   })
 
-  test('E4 重发成功：失败槽被删掉（不是留空对象），turn +1，输入框清空，调试开着也没有卡片', async ({
+  test('E4 重发成功：失败槽被删掉（不是留空对象），turn +1，输入框清空，详情按钮一起消失', async ({
     page,
   }) => {
     const card = makeCard()
@@ -338,7 +348,6 @@ test.describe('失败回合 · 重发', () => {
       presets: [MOCK_PRESET, REAL_PRESET],
       nodeModels: { [CARD_ID]: nodeModelsFor(card, REAL_PRESET.id) },
       streaming: true,
-      debug: true,
     })
 
     const input = page.locator('[data-action-input]')
@@ -349,7 +358,8 @@ test.describe('失败回合 · 重发', () => {
     await expect(page.locator('[data-stop]')).toHaveCount(0)
 
     await expect(input).toHaveValue('')
-    await expect(page.locator('[data-failed-turn]'), '调试开着也不许再有失败卡').toHaveCount(0)
+    await expect(page.locator('[data-failed-turn]'), '成功之后不许再有失败卡').toHaveCount(0)
+    await expect(page.locator('[data-failed-details-toggle]'), '失败槽删掉后详情按钮也不许留').toHaveCount(0)
     await expect(page.locator('[data-story]')).toHaveCount(1)
     await expect(page.locator('[data-line="action"]')).toHaveCount(2)
     await expect(page.locator('[data-line="narration"]')).toHaveCount(2)

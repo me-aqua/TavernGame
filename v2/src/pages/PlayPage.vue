@@ -14,24 +14,25 @@
  *   · **没有封面 / 开始按钮**：打开存档直接看到「开场」这一块提示词的正文（故事的第一段），
  *     下面是故事流与输入区。
  *
- * 发送（老板 2026-11-25）：点发送 / 回车后**立刻**把这一句行动当 `[data-pending-action]` 挂到
- * 时间轴上（乐观副本，排在本回合的 trace 之前），**同一时刻清空输入框**。整个回合里行动下面挂着
- * `[data-generating]` 一行：「生成中……」+ 已用秒数（每 250ms 更新）+ 节点进度圈（已完成节点数 /
- * 卡上的节点总数，节点完成 = 引擎发出该节点的 trace，与调试开关无关）；首字到了行还在，流式正文
- * 长在它下面。回合成功时存档事件里已经有这条行动 ⇒ 撤掉副本（不重复）；停止 / 出错则副本与半截正文
- * 一起撤掉，并把刚才那句放回输入框（存档不变）。
+ * 发送（老板 2026-11-25）：点发送 / 回车后**立刻**把这一句行动当 `[data-pending-action]` 挂到时间轴上
+ * （乐观副本，排在本回合的 trace 之前），**同一时刻清空输入框**。整个回合里行动下面挂着
+ * `[data-generating]` 一行：「生成中……」+ 已用秒数（每 250ms 更新）+ 节点进度圈（节点完成 = 引擎
+ * 发出该节点的 trace，与详情展开状态无关）；首字到了行还在，流式正文长在它下面。回合成功时撤掉副本
+ * （存档事件里已有这条行动），停止 / 出错则副本与半截正文一起撤掉、把那句放回输入框（存档不变）。
  *
- * 右上角 `[data-debug-toggle]` 决定**故事流里看不看逐节点读数**：开着时每个节点一张卡片
- * （提示词组装 / 思考 / 工具调用 / 输出 / 用量与耗时），关着时只剩故事与每回合一行合计读数。
- * `?debug=1` 只是它的初始状态。
+ * **每轮详情**（2026-12-11）：逐节点读数默认**不进 DOM** —— 每一轮在自己的合计读数行里有一颗
+ * 「展开详情」按钮（`expandedTurns` 按回合号记在页面里），点哪一轮只把那一轮的 trace 卡片放进
+ * 时间轴、再点收起；正在生成的那一轮在 `[data-generating]` 行里也有同一颗按钮（当前回合 =
+ * `save.turn + 1`），展开后新到的 trace 实时出现，刷新回到全部收起（不写盘）。失败回合有自己的
+ * `[data-failed-details-toggle]`（默认收起），与回合详情互不影响。
  *
  * **就地编辑中间行动**（阶段 4 补充契约 §7）：每条落盘 action 带轮次（事件流里的次序）与
  * 「这一轮有没有快照」。点编辑 ⇒ 那一行换成 textarea + 重发 / 取消（**底部输入框全程不参与**）；
- * 重发先弹「此轮之后的所有游戏记录都会被清除」，确认后 `restoreTurn` 把存档倒回行动前（写盘），
- * 再用新行动重跑那一轮。旧存档 / 快照被 50 条上限挤掉的轮次 ⇒ 编辑按钮禁用 + 中文 title。
+ * 重发先弹「此轮之后的所有游戏记录都会被清除」，确认后 `restoreTurn` 把存档倒回行动前（写盘）再重跑；
+ * 旧存档 / 快照被 50 条上限挤掉的轮次 ⇒ 编辑按钮禁用 + 中文 title。
  *
  * 🔴 **读数来自存档**：每个节点的 trace 与每回合的 turnStats 都落在 `save.events` 里 ——
- * 所以打开一份旧存档再点开调试，也能看见当时每一步（不用重跑模型）。
+ * 所以打开一份旧存档再展开某一轮，也能看见当时每一步（不用重跑模型）。
  *
  * 🔴 **读盘失败时只留表头 + 错误面板**（`loadFailed`）：存档 / 卡快照读不进来时，
  * 页面上的故事流与输入区一律不渲染 —— 那两者后面挂着「写回整份存档」，坏数据一被写回
@@ -65,7 +66,7 @@ const nodePresets = ref<Record<string, string>>({})
 /** 旧全局流式设置：只给缺 `streaming` 字段的旧预设兜底（缺省 false = 整段回来才显示） */
 const streamingEnabled = ref(false)
 const error = ref<AppError | null>(null)
-/** 读盘失败：故事流 / 输入框 / 发送 / 调试开关都不许出现（一写盘就会覆盖盘上那份坏存档） */
+/** 读盘失败：故事流 / 输入框 / 发送 / 失败详情按钮都不许出现（一写盘就会覆盖盘上那份坏存档） */
 const loadFailed = ref(false)
 const running = ref(false)
 const streaming = ref('')
@@ -83,7 +84,13 @@ const resendWarning = ref<{ turn: number; text: string } | null>(null)
  */
 const pendingAction = ref('')
 const status = ref('')
-const debugEnabled = ref(new URLSearchParams(location.search).get('debug') === '1')
+/**
+ * 已展开详情的回合号（页面内状态，不写盘）：点哪一轮只展开哪一轮，刷新回到全部收起；
+ * 回合完成时它不动 —— 展开中的回合跑完之后仍然展开，下一回合默认还是收起。
+ */
+const expandedTurns = ref<Set<number>>(new Set())
+/** 失败回合的详情展开状态：与故事流的回合详情各管各的，默认收起 */
+const failedExpanded = ref(false)
 /** 本轮**还没落盘**的 trace / turnStats：边跑边显示，回合结束就并进 `save.events` */
 const liveEvents = ref<SaveEvent[]>([])
 /** 生成行上的计时（秒）与已完成节点数：回合开始归零、结束清掉（离开页面也清） */
@@ -166,26 +173,46 @@ const openingBody = computed(
   () => save.value?.cardSnapshot.prompts.find((prompt) => prompt.id === OPENING_PROMPT_ID)?.body ?? '',
 )
 
-/** 把一条存档事件翻译成时间轴上的一项（trace 另看调试开关）；认识的类型之外返回 null */
-function eventItem(event: SaveEvent): StoryItem | null {
-  if (event.type === 'action' || event.type === 'narration') return { type: event.type, text: event.text }
-  if (event.type === 'trace') {
-    return debugEnabled.value ? { type: 'trace', trace: event.detail as TraceDetail } : null
+/** 有逐节点 trace 的回合号（存档 + 本回合在路上的那几条）：一轮有卡片才挂「展开详情」按钮；
+ *  失败槽的读数不算 —— 那些卡片住在失败详情里，有自己的开关。 */
+const traceTurns = computed<Set<number>>(() => {
+  const turns = new Set<number>()
+  for (const event of [...(save.value?.events ?? []), ...liveEvents.value]) {
+    if (event.type === 'trace') turns.add((event.detail as TraceDetail).turn)
   }
-  if (event.type === 'turnStats') return { type: 'turnStats', stats: event.detail as TurnStatsDetail }
-  return null
+  return turns
+})
+
+/** 当前正在生成的回合号（`save.turn + 1`；没在跑 = null）：生成行上那颗按钮的回合号 */
+const currentTurn = computed<number | null>(() =>
+  running.value && save.value !== null ? save.value.turn + 1 : null,
+)
+
+/** 生成中那一回合的详情展开状态（与已完成回合共用 `expandedTurns`） */
+const currentDetailsExpanded = computed(
+  () => currentTurn.value !== null && expandedTurns.value.has(currentTurn.value),
+)
+
+/** 点某一轮的「展开详情 / 收起详情」：只翻这一轮的回合号，别的回合一个不动 */
+function toggleDetails(turn: number): void {
+  const next = new Set(expandedTurns.value)
+  if (next.has(turn)) next.delete(turn)
+  else next.add(turn)
+  expandedTurns.value = next
 }
 
 /**
  * 故事流时间轴：按 `save.events` 的顺序排，再拼上本轮还在路上的那几条。
  *   · action / narration：永远在；落盘的 action 带上它的轮次（事件流里的次序）与「有没有快照」
  *     （没有快照的轮次编辑禁用 —— 旧存档 / 被 50 条上限挤掉）；
- *   · trace：只在调试开着时放进来（历史回合的 trace 也在存档里，所以加载旧存档也看得见）；
- *   · turnStats：永远在（紧凑一行合计读数）。
+ *   · trace：**只有展开的那一轮**放进来（历史回合的 trace 也在存档里，所以加载旧存档再展开也看得见；
+ *     收起 = 这一项根本不进 `items`，页面上没有隐藏残留）；
+ *   · turnStats：永远在（紧凑一行合计读数），并带上「这一轮有没有详情 / 展开没展开」两格。
  * 本回合的乐观行动插在**已落盘事件之后、实时 trace 之前** —— 行动是这一回合的开头。
  */
 const items = computed<StoryItem[]>(() => {
   const current = save.value
+  const expanded = expandedTurns.value
   const timeline: StoryItem[] = []
   /** 落盘行动的第几轮 = 它在事件流里的次序（每回合恰好一条 action） */
   let turn = 0
@@ -201,8 +228,24 @@ const items = computed<StoryItem[]>(() => {
       })
       return
     }
-    const item = eventItem(event)
-    if (item !== null) timeline.push(item)
+    if (event.type === 'trace') {
+      const trace = event.detail as TraceDetail
+      if (expanded.has(trace.turn)) timeline.push({ type: 'trace', trace })
+      return
+    }
+    if (event.type === 'narration') {
+      timeline.push({ type: 'narration', text: event.text })
+      return
+    }
+    if (event.type === 'turnStats') {
+      const stats = event.detail as TurnStatsDetail
+      timeline.push({
+        type: 'turnStats',
+        stats,
+        hasDetails: traceTurns.value.has(stats.turn),
+        detailsExpanded: expanded.has(stats.turn),
+      })
+    }
   }
   if (openingBody.value !== '') timeline.push({ type: 'narration', text: openingBody.value })
   for (const event of save.value?.events ?? []) push(event)
@@ -213,17 +256,25 @@ const items = computed<StoryItem[]>(() => {
   return timeline
 })
 
-/** 失败回合的逐节点读数（`failedTurn.events` 里只存 trace / turnStats）：调试卡片里复用故事流的样子 */
+/** 失败回合的逐节点读数：`failedTurn.events` 里的 trace / turnStats（复用故事流的样子），整块由
+ *  `failedExpanded` 决定；这里的合计行**不挂**展开按钮 —— 失败详情自己就是一份详情。 */
 const failedItems = computed<StoryItem[]>(() => {
   const list: StoryItem[] = []
   for (const event of save.value?.failedTurn?.events ?? []) {
-    const item = eventItem(event)
-    if (item !== null) list.push(item)
+    if (event.type === 'trace') list.push({ type: 'trace', trace: event.detail as TraceDetail })
+    else if (event.type === 'turnStats') {
+      list.push({
+        type: 'turnStats',
+        stats: event.detail as TurnStatsDetail,
+        hasDetails: false,
+        detailsExpanded: false,
+      })
+    }
   }
   return list
 })
 
-/** 失败回合的错误一行：`码 · 中文消息`（调试卡片用） */
+/** 失败回合的错误一行：`码 · 中文消息`（失败卡片用） */
 const failedErrorText = computed(() => {
   const failed = save.value?.failedTurn
   return failed ? t('play.failedErrorLine', { code: failed.error.code, message: failed.error.message }) : ''
@@ -378,6 +429,8 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
   error.value = null
   liveEvents.value = []
   pendingAction.value = action
+  // 新的失败槽（真失败时）默认收起；成功回合把这一格整个摘掉，开关也不留
+  failedExpanded.value = false
   // 计时与进度都从 0 起（重发也走这里 ⇒ 新回合从 0 开始，不接上一回合的数字）
   completedNodes.value = 0
   startElapsedTimer()
@@ -397,8 +450,8 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
         if (event.type === 'chunk') streaming.value += event.text
         else if (event.type === 'trace' || event.type === 'turnStats') {
           liveEvents.value.push(event)
-          // trace / turnStats 也实时发出来：调试开着时，卡片在这一回合跑完之前就逐张出现
-          // 节点完成 = 引擎发出这一节点的 trace —— 调试关着也照常发，进度与开关无关
+          // trace / turnStats 也实时发出来：那一轮展开着时，卡片在这一回合跑完之前就逐张出现
+          // 节点完成 = 引擎发出这一节点的 trace —— 没展开也照常发，进度与展开状态无关
           if (event.type === 'trace') completedNodes.value += 1
         }
       },
@@ -470,14 +523,6 @@ function goBack(): void {
       <span class="spacer"></span>
       <span class="turn" data-turn>{{ save ? save.turn : 0 }}</span>
       <span class="muted status ellipsis" data-status>{{ status }}</span>
-      <button
-        type="button"
-        data-debug-toggle
-        :data-on="debugEnabled ? 'true' : 'false'"
-        @click="debugEnabled = !debugEnabled"
-      >
-        {{ t('play.debugToggle') }}
-      </button>
       <span class="repo-center">
         <a class="repo-url" :href="REPO_URL" :data-repo-url="REPO_URL" target="_blank" rel="noopener">{{
           REPO_URL
@@ -526,17 +571,34 @@ function goBack(): void {
           :generating="running"
           :elapsed-seconds="elapsedSeconds"
           :progress-percent="progressPercent"
+          :expanded-turns="expandedTurns"
+          :current-turn="currentTurn"
+          :current-details-expanded="currentDetailsExpanded"
           :editing-turn="editing?.turn ?? null"
           :editing-text="editing?.text ?? ''"
           @edit="startEdit"
           @edit-text="updateEditText"
           @cancel-edit="cancelEdit"
           @resend="requestResend"
+          @toggle-details="toggleDetails"
         />
 
-        <!-- 失败回合的调试卡：只在调试开着时出现（玩家看不到）；逐节点读数复用故事流的卡片 -->
-        <section v-if="debugEnabled && save?.failedTurn" class="failed-turn" data-failed-turn>
-          <div class="field-label">{{ t('play.failedTurnTitle') }}</div>
+        <!-- 失败回合自己的详情开关：默认收起，与故事流里每轮的详情互不影响 -->
+        <div v-if="save?.failedTurn" class="failed-details">
+          <span class="muted">{{ t('play.failedTurnTitle') }}</span>
+          <button
+            type="button"
+            data-failed-details-toggle
+            :data-on="failedExpanded ? 'true' : 'false'"
+            :aria-expanded="failedExpanded ? 'true' : 'false'"
+            @click="failedExpanded = !failedExpanded"
+          >
+            {{ failedExpanded ? t('play.collapseDetails') : t('play.expandDetails') }}
+          </button>
+        </div>
+
+        <!-- 失败回合的详情卡：收起时整块不渲染；逐节点读数复用故事流的卡片 -->
+        <section v-if="failedExpanded && save?.failedTurn" class="failed-turn" data-failed-turn>
           <div class="failed-row">
             <span class="muted">{{ t('play.failedAction') }}</span>
             <span data-failed-action>{{ save.failedTurn.action }}</span>
@@ -644,12 +706,13 @@ function goBack(): void {
   max-width: 220px;
 }
 
-/* 调试开着 = 深底浅字（`--active-bg` / `--active-ink`）、边框仍是 accent（与 `.chip[data-on='true']` / 选中节点同一套语义）；悬停只换边框 */
-[data-debug-toggle][data-on='true'] {
-  background: var(--active-bg);
-  border-color: var(--accent);
-  color: var(--active-ink);
-  font-weight: 600;
+/* 失败回合的详情开关：一行（标题 + 按钮），收起时只有它，卡片整块不渲染 */
+.failed-details {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 12px;
 }
 
 .play-main {
@@ -697,7 +760,7 @@ function goBack(): void {
   background: var(--line);
 }
 
-/* 失败回合的调试卡：虚线框、与故事流同宽；只在调试开着时渲染 */
+/* 失败回合的详情卡：虚线框、与故事流同宽；收起时整块不渲染 */
 .failed-turn {
   flex: 0 0 auto;
   max-height: 45%;

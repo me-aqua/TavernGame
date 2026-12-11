@@ -423,14 +423,91 @@ export async function playTurn(page, action, expectedNarrationCount) {
 }
 
 /**
- * 进对话页（可带 `?debug=1`，那只是调试开关的**初始状态**）。
+ * 页面里的「自动展开」：每出现一个还没点过的详情按钮就点开。
+ *
+ * `openStory(debug=true)` 用它把「看 trace」这件事恢复成旧调试开关的便利 ——
+ * 但它点的是**每一轮自己的按钮**，产品侧没有任何全局开关（2026-12-11 定形）。
+ * 只点一次每个回合 / 失败卡：用例自己收起之后不会被这个观察器重新点开。
+ */
+const AUTO_EXPAND_DETAILS = `(() => {
+  // 第二次调用（同一个文档里再 openStory(debug=true) 换存档）只重置闭包状态：
+  // 观察器还是同一个，但它记的「这些回合已经点过」属于上一份存档 —— 不清掉，
+  // 新存档里同号的回合就会被当成“已展开”而永远不点。
+  if (window.__autoExpandDetails) {
+    if (window.__resetAutoExpandDetails) window.__resetAutoExpandDetails()
+    return
+  }
+  window.__autoExpandDetails = true
+  const expandedTurns = new Set()
+  let failedExpanded = false
+  window.__resetAutoExpandDetails = () => {
+    expandedTurns.clear()
+    failedExpanded = false
+  }
+  const expand = () => {
+    for (const toggle of document.querySelectorAll('[data-turn-details-toggle][data-on="false"]')) {
+      const turn = toggle.getAttribute('data-details-turn')
+      if (expandedTurns.has(turn) || !toggle.isConnected) continue
+      toggle.click()
+      expandedTurns.add(turn)
+    }
+    const failed = document.querySelector('[data-failed-details-toggle][data-on="false"]')
+    if (!failedExpanded && failed !== null && failed.isConnected) {
+      failed.click()
+      failedExpanded = true
+    }
+  }
+  new MutationObserver(expand).observe(document.documentElement, { childList: true, subtree: true })
+  expand()
+})()`
+
+/** 一个已完成回合的详情按钮（挂在那一轮的 `[data-turn-stats]` 行里） */
+export const turnDetailsToggle = (turn) => `[data-turn-details-toggle][data-details-turn="${turn}"]`
+
+/** 点开一个已完成回合的详情（收起状态下再点一次就是收起，由调用方决定点几次） */
+export async function expandTurnDetails(page, turn) {
+  const toggle = page.locator(`${turnStatsRow(turn)} ${turnDetailsToggle(turn)}`)
+  await expect(toggle, `第 ${turn} 回合的合计行里没有详情按钮`).toHaveCount(1)
+  await toggle.click()
+}
+
+/**
+ * 展开页面上现有的全部详情：已完成回合（每轮自己的按钮）+ 失败回合（自己的按钮）。
+ * 没有 trace 的回合没有按钮，自然跳过。
+ */
+export async function expandAllDetails(page) {
+  const turns = await page
+    .locator('[data-turn-details-toggle][data-on="false"]')
+    .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-details-turn')))
+  for (const turn of new Set(turns)) {
+    await page.locator(`${turnStatsRow(turn)} ${turnDetailsToggle(turn)}`).click()
+  }
+  const failed = page.locator('[data-failed-details-toggle][data-on="false"]')
+  if ((await failed.count()) > 0) await failed.first().click()
+}
+
+/**
+ * 进对话页。
+ *
+ * `debug: true` = **展开每一轮自己的详情**（以及失败回合的详情）—— 2026-12-11 起
+ * 产品侧没有全局调试开关，`?debug=1` 也不再展开任何东西；这个选项只替调用方
+ * 把「点开看 trace」做掉，并且对**之后才出现**的按钮（例如生成中的那一轮）同样生效。
+ *
+ * `query` 原样拼在 hash 之前（测 `?debug=1` 不再展开任何东西时用）。
  *
  * 🔴 没有封面、没有开始按钮（CONTRACT §8.3）：打开就看见故事流与输入区。
  */
-export async function openStory(page, cardId, saveId, { debug = false } = {}) {
-  await page.goto(`${APP_PATH}${debug ? '?debug=1' : ''}${route.play(cardId, saveId)}`)
+export async function openStory(page, cardId, saveId, { debug = false, query = '' } = {}) {
+  if (debug) await page.addInitScript(AUTO_EXPAND_DETAILS)
+  await page.goto(`${APP_PATH}${query}${route.play(cardId, saveId)}`)
   await expect(page.locator('[data-page="play"]')).toBeVisible()
   await expect(page.locator('[data-story]')).toBeVisible()
+  if (debug) {
+    // `addInitScript` 只在**新文档**里跑；从首页 / 同一页走 hash 过来是 same-document 导航，
+    // 观察器不会自己装上 ⇒ 必须在当前文档里补装一次（`AUTO_EXPAND_DETAILS` 自带去重守卫）。
+    await page.evaluate(AUTO_EXPAND_DETAILS)
+    await expandAllDetails(page)
+  }
 }
 
 /**

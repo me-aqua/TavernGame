@@ -4,8 +4,13 @@
  *
  *   · `action` / `narration` —— 玩家行动与叙事，永远显示；
  *   · `trace` —— 一个节点的执行读数（提示词组装 / 思考 / 工具调用 / 输出 / 用量与耗时），
- *     只在调试开关打开时由对话页放进 `items`；
- *   · `turnStats` —— 一回合的合计读数，永远显示（调试关着时是一行紧凑的统计）。
+ *     **只在这一轮展开详情时由对话页放进 `items`**（收起 = 这一项不在 DOM，不是 display:none）；
+ *   · `turnStats` —— 一回合的合计读数，永远显示（一行紧凑的统计 + 这一轮自己的详情按钮）。
+ *
+ * 「展开详情 / 收起详情」按回合走（2026-12-11）：`turnStats` 行里的按钮只在 `item.hasDetails`
+ * （这一轮真有 trace）时出现；正在生成的那一轮按钮挂在 `[data-generating]` 行里，用 `currentTurn`
+ * （= `save.turn + 1`）与 `currentDetailsExpanded`，所以第一张 trace 还没到也点得到。
+ * 展开状态由对话页持有（`expandedTurns`），本组件只发 `toggle-details(turn)`。
  *
  * 版式（老板 2026-11-25 晚）：行动与叙事**同一版式** —— 左对齐、同字号、无气泡底；
  * 每个块（行动 / 叙事 / trace 卡片）之间一条 `border-top: 1px dashed` 的虚线分隔。
@@ -30,7 +35,7 @@ import { t } from '../i18n'
 import type { TokenUsage } from '../core/types'
 import type { StoryItem } from './types'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     items: StoryItem[]
     streaming: string
@@ -44,15 +49,35 @@ withDefaults(
     editingTurn?: number | null
     /** 编辑框里的草稿（由对话页持有，警告上取消后还在这里） */
     editingText?: string
+    /** 已完成回合里哪些展开了详情（对话页的 `expandedTurns`；按钮的 `data-on` 由它算） */
+    expandedTurns?: Set<number>
+    /** 正在生成的回合号（`save.turn + 1`；`null` = 没在跑）：生成行上那颗按钮的回合号 */
+    currentTurn?: number | null
+    /** 生成中那一回合的详情展开状态 */
+    currentDetailsExpanded?: boolean
   }>(),
-  { editingTurn: null, editingText: '', elapsedSeconds: 0, progressPercent: 0 },
+  {
+    editingTurn: null,
+    editingText: '',
+    elapsedSeconds: 0,
+    progressPercent: 0,
+    expandedTurns: () => new Set<number>(),
+    currentTurn: null,
+    currentDetailsExpanded: false,
+  },
 )
 const emit = defineEmits<{
   edit: [turn: number, text: string]
   'edit-text': [text: string]
   'cancel-edit': []
   resend: []
+  'toggle-details': [turn: number]
 }>()
+
+/** 这一轮展开没展开（按钮的三个钩子与文案都读它，只有这一个来源） */
+function detailed(turn: number): boolean {
+  return props.expandedTurns.has(turn)
+}
 
 /** 点编辑：禁用 / 乐观副本 / 没有轮次的那几条不开编辑态（合成 click 也不许绕过） */
 function requestEdit(item: StoryItem): void {
@@ -191,6 +216,19 @@ function statsTokens(usage: TokenUsage | null): string {
               : t('play.statsTps', { value: item.stats.tps.toFixed(1) })
           }}
         </span>
+        <!-- 这一轮真有 trace 才挂按钮；展开状态按回合号算，收起时卡片根本不在 DOM 里 -->
+        <button
+          v-if="item.hasDetails"
+          type="button"
+          class="details-toggle"
+          data-turn-details-toggle
+          :data-details-turn="item.stats.turn"
+          :data-on="detailed(item.stats.turn) ? 'true' : 'false'"
+          :aria-expanded="detailed(item.stats.turn) ? 'true' : 'false'"
+          @click="$emit('toggle-details', item.stats.turn)"
+        >
+          {{ detailed(item.stats.turn) ? t('play.collapseDetails') : t('play.expandDetails') }}
+        </button>
       </div>
     </template>
     <div v-if="generating" class="line generating" data-generating>
@@ -198,6 +236,19 @@ function statsTokens(usage: TokenUsage | null): string {
       <span data-generating-elapsed>
         {{ t('play.generatingElapsed', { seconds: elapsedSeconds }) }}
       </span>
+      <!-- 当前回合的详情按钮：第一张 trace 还没到也在（展开后新到的 trace 实时出现） -->
+      <button
+        v-if="currentTurn !== null"
+        type="button"
+        class="details-toggle"
+        data-turn-details-toggle
+        :data-details-turn="currentTurn"
+        :data-on="currentDetailsExpanded ? 'true' : 'false'"
+        :aria-expanded="currentDetailsExpanded ? 'true' : 'false'"
+        @click="$emit('toggle-details', currentTurn)"
+      >
+        {{ currentDetailsExpanded ? t('play.collapseDetails') : t('play.expandDetails') }}
+      </button>
       <span
         class="progress-ring"
         data-progress-ring

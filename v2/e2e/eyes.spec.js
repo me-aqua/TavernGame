@@ -414,10 +414,11 @@ test.describe('读 / 写控件：看得见的 chip（老板 2026-11-25）', () =
     }
 
     // 普通按钮（CONTRACT §8.2 / §9.5 #15 的新口径：全站只留一档圆角，chip 不再单独一套）
+    // 2026-12-11 起右上角的全局调试开关删掉了，这里只量仍然常驻的按钮
     await openStory(page, CARD_ID, 's1')
     const buttons = await page.evaluate(
       `(() => {
-        return ['[data-send]', '[data-debug-toggle]', '[data-back]'].map((selector) => {
+        return ['[data-send]', '[data-back]'].map((selector) => {
           const element = document.querySelector(selector)
           return [selector, element ? parseFloat(getComputedStyle(element).borderTopLeftRadius) : null]
         })

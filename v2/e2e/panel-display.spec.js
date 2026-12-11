@@ -35,6 +35,7 @@ import {
   nodeModelsFor,
   readStorage,
   route,
+  turnStatsRow,
   widthOf,
 } from './support/app.js'
 import {
@@ -635,23 +636,26 @@ test.describe('扁平容器响应式（契约 §5.1.3 / §8.4-7）', () => {
 })
 
 test.describe('中栏原行为不变（契约 §5.1 / §8.4-3）', () => {
-  test('输入 / 发送 / 停止 / 调试开关 / 故事流都在；跑一回合仍然正常，面板不参与', async ({ page }) => {
+  test('输入 / 发送 / 停止 / 每轮详情按钮 / 故事流都在；跑一回合仍然正常，面板不参与', async ({ page }) => {
     const card = sampleCard()
     await openPlay(page, card)
 
     await expect(page.locator('[data-action-input]')).toBeVisible()
     await expect(page.locator('[data-send]')).toBeVisible()
-    await expect(page.locator('[data-debug-toggle]')).toBeVisible()
+    // 2026-12-11 起右上角的全局调试开关删掉了
+    await expect(page.locator('[data-debug-toggle]')).toHaveCount(0)
     await expect(page.locator('[data-line="narration"]')).toHaveCount(1)
-
-    await page.locator('[data-debug-toggle]').click()
-    await expect(page.locator('[data-debug-toggle]')).toHaveAttribute('data-on', 'true')
 
     await page.locator('[data-action-input]').fill('act one')
     await page.locator('[data-send]').click()
     await expect(page.locator('[data-turn]')).toHaveText('1', { timeout: 15_000 })
     await expect(page.locator('[data-line="narration"]').last()).toHaveText(narrationOf(1, 'act one'))
     await expect(page.locator('[data-stop]')).toHaveCount(0)
+
+    // 跑完一回合：合计行出现，详情按钮在它自己的行里、默认收起
+    const details = page.locator(`${turnStatsRow(1)} [data-turn-details-toggle]`)
+    await expect(details).toHaveCount(1)
+    await expect(details).toHaveAttribute('data-on', 'false')
 
     // 面板还在（只读展示，不参与状态写入）
     await expect(page.locator(block('panel-2'))).toBeVisible()
