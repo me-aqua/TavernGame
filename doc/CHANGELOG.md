@@ -6,7 +6,7 @@
 旧站（源码在仓库根 `src/` 的那一版）已于 2026-12-04 退役，历史留在 Git 历史与标签 `old-site-final` 上。
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)（当前 `package.json` 是 `1.1.2`）。
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)（当前 `package.json` 是 `1.1.4`）。
 
 <!--
 写法说明：
@@ -20,7 +20,7 @@
     移除 Removed    —— 删掉了东西
 -->
 
-## [未发布]
+## [1.1.4] - 2026-12-11
 
 ### 新增
 
