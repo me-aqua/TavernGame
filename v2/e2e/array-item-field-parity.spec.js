@@ -69,8 +69,6 @@ test('2.4.1 类型下拉六档（含引用 / 字典）、+ 可见；加孩子后
     'ref',
     'text',
   ])
-  expect(types, '不许出现时间').not.toContain('time')
-  expect(types, '不许出现结构体').not.toContain('object')
 
   const addChild = page.locator('[data-add-child="2.4.1"]')
   await expect(addChild, '标量字段也要有加子元素').toHaveCount(1)

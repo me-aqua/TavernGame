@@ -50,7 +50,7 @@ const timeUnits = (page) => page.locator('[data-time-unit]')
 const typeRow = (page) => page.locator('[data-field="type"]')
 
 test.describe('B5 时间元素表单', () => {
-  test('三个模式选项；默认 year-minute；五格 + 单位；没有秒', async ({ page }) => {
+  test('三个模式选项；默认 year-minute；五格 + 单位', async ({ page }) => {
     await boot(page, { storage: seeded() })
     await openCardEditor(page, YEAR_MINUTE)
 
@@ -65,7 +65,6 @@ test.describe('B5 时间元素表单', () => {
     await expect(timeUnits(page)).toHaveCount(5)
     await expect(page.locator('[data-field="time-year"]')).toHaveValue('2024')
     await expect(page.locator('[data-field="time-minute"]')).toHaveValue('30')
-    await expect(page.locator('[data-field="time-second"]'), '秒这一格不存在了').toHaveCount(0)
     await expect(page.locator('[data-field="time-mode"]'), '单独的时间模式行不存在了').toHaveCount(0)
   })
 

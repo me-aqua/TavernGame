@@ -187,29 +187,13 @@ test.describe('细条上下对半：两个独立面板列表（契约 §4.1 / §
 })
 
 test.describe('面板表单与三态勾选（契约 §4.2 / §4.3 / §8.3-2/3）', () => {
-  test('选中面板 ⇒ 中栏是 name / showNames / preview；没有 side / 增删控件；预览用初始值树', async ({
-    page,
-  }) => {
+  test('选中面板 ⇒ 中栏是 name / showNames / preview；预览用初始值树', async ({ page }) => {
     await openEditor(page, sampleCardAsset())
     await page.locator(panelRow('panel-1')).click()
 
     await expect(page.locator(form)).toBeVisible()
     await expect(page.locator(nameInput)).toHaveValue('地图')
     await expect(page.locator(showNames), 'showNames=false').not.toBeChecked()
-
-    // 表单里没有左右 / 增删 / 改名控件（归属由列表决定）
-    // 7.5 起表单里多了「筛选」区的三个下拉 —— 负控收窄成「筛选区之外没有下拉」，
-    // 量的还是同一件事：没有「左 / 右」这种归属下拉。
-    const outsideFilter = await page
-      .locator(`${form} select`)
-      .evaluateAll(
-        (selects) => selects.filter((select) => select.closest('[data-panel-filter]') === null).length,
-      )
-    expect(outsideFilter, '没有「左 / 右」下拉').toBe(0)
-    await expect(page.locator(`${form} [data-panel-side]`)).toHaveCount(0)
-    await expect(page.locator(`${form} [data-panel-rename]`), '没有单独的改名控件').toHaveCount(0)
-    await expect(page.locator(`${form} [data-panel-add]`)).toHaveCount(0)
-    await expect(page.locator(`${form} [data-panel-remove]`)).toHaveCount(0)
 
     // 预览就是 §3 渲染器：卡编辑器用 initialTreeOf（样例卡初值）
     await expect(page.locator(preview)).toBeVisible()

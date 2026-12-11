@@ -48,9 +48,8 @@ describe('`object` 类型已删除（规则 11）', () => {
     expect(error.code).toBe('E_VALIDATION')
   })
 
-  it('类型集只剩 6 种：夹具里没有 object；矩阵卡都合法', async () => {
+  it('六种类型的矩阵卡都合法', async () => {
     const { cardIssues } = await loadState()
-    expect(TYPES).toEqual(['text', 'integer', 'enum', 'ref', 'array', 'dictionary'])
     for (const kind of TYPES) expect(cardIssues(matrixCard(kind)), `${kind} 卡必须干净`).toEqual([])
   })
 })

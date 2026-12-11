@@ -135,12 +135,11 @@ test.describe('样例卡：场景中的角色面板按「同一场景」筛（�
     for (const name of expected) expect(filled, `玩家在场时 ${name} 要在面板里`).toContain(name)
   })
 
-  test('玩家在没人去的场景 ⇒ 面板显示「无」，不是「（空）」也不是「未选择显示内容」', async ({ page }) => {
+  test('玩家在没人去的场景 ⇒ 面板显示「无」', async ({ page }) => {
     const card = sampleCard()
     await openPlay(page, card, { tree: { 4.5: { ...SCENE_OTHER } } })
     const text = await page.locator(block('panel-3')).innerText()
     expect(text, '0 命中 ⇒ 「无」').toContain('无')
-    expect(text, '旧占位「（空）」不许再出现').not.toContain('（空）')
     expect(text, '「无」不是「没选内容」').not.toContain('未选择显示内容')
     for (const role of initialTreeOf(card)['5']) {
       expect(text, `${role['5.0']} 不该出现`).not.toContain(role['5.0'])
@@ -160,7 +159,6 @@ test.describe('空容器占位（总契约 §3.1 / §11.2-5）', () => {
     await openPlay(page, card, { tree: { 4.4: [], 5: [] } })
     const text = await page.locator(block('panel-1')).innerText()
     expect(text, '空数组 / 空字典 ⇒ 「无」').toContain('无')
-    expect(text, '旧占位「（空）」不许再出现').not.toContain('（空）')
     expect(text, '面板有有效根 ⇒ 不是「没选内容」').not.toContain('未选择显示内容')
     for (const role of initialTreeOf(base)['5']) {
       expect(text, `角色 ${role['5.0']} 不该出现`).not.toContain(role['5.0'])

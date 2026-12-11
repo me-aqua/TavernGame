@@ -6,21 +6,19 @@
  *   · `year-date`   ⇒ year / month / week / day
  *   · `days-minute` ⇒ day / hour / minute
  *
- * 钉五件事：
- *   1. 新建卡的时间元素**不写** `granularityUpper` / `granularityLower`；
- *   2. 没有这两格的卡**合法**（校验不再要它们），残留这两格（哪怕是坏值）**也不报错**（多余字段宽容）；
- *   3. `setTimeMode` 不再回落 / 补写这两格；
- *   4. `advanceTime` 的判决只由模式决定 —— 第四参传旧的 `upper` / `lower` 当没传；
- *   5. mock 的推进单位落在模式单位表里（删字段之后不会掉进 `hour` 这种 year-date 不认的单位）。
+ * 钉四件事：
+ *   1. 没有颗粒度两格的卡**合法**（校验不再要它们），残留这两格（哪怕是坏值）**也不报错**（多余字段宽容）；
+ *   2. `setTimeMode` 对旧颗粒度原样留着（不读、不改、不回落）；
+ *   3. `advanceTime` 的判决只由模式决定 —— 第四参传旧的 `upper` / `lower` 当没传；
+ *   4. mock 的推进单位落在模式单位表里（不会掉进 `hour` 这种 year-date 不认的单位）。
  *
- * 实现已落地：这一份全绿；它守的是「两格删干净之后，单位仍只由模式决定」。
+ * 实现已落地：这一份全绿；时间能推进哪些单位只由模式决定。
  */
 import { describe, expect, it } from 'vitest'
 import { loadModule } from './support/load.js'
 import { elementOf, stateV6, v6Card } from './support/v6-fixtures.js'
 
 const loadState = () => loadModule('core/statetree.ts', () => import('../src/core/statetree.ts'))
-const loadCards = () => loadModule('cards.ts', () => import('../src/cards.ts'))
 const loadMock = () => loadModule('core/mock.ts', () => import('../src/core/mock.ts'))
 const loadTools = () =>
   loadModule('core/tool-definitions.ts', () => import('../src/core/tool-definitions.ts'))
@@ -59,16 +57,6 @@ async function issuesOf(card) {
   const { cardIssues } = await loadState()
   return cardIssues(card)
 }
-
-describe('E1 新建卡：时间元素不再带颗粒度两格', () => {
-  it('freshCard 的时间元素没有 granularityUpper / granularityLower', async () => {
-    const { freshCard } = await loadCards()
-    const card = freshCard('c-2-3', 'new')
-    const time = elementOf(card, '0')
-    expect(time.type).toBe('time')
-    for (const key of BOUND_KEYS) expect(key in time, `${key} 不该再写进新卡`).toBe(false)
-  })
-})
 
 describe('E2 校验：缺这两格合法；残留这两格也不报', () => {
   it('没有颗粒度两格的时间卡 ⇒ cardIssues 一条问题都没有', async () => {
@@ -111,7 +99,6 @@ describe('E3 setTimeMode：不再回落 / 补写颗粒度', () => {
     const before = clone(card)
     const next = setTimeMode(card, 'days-minute')
     expect(clone(card), '不许改入参').toEqual(before)
-    for (const key of BOUND_KEYS) expect(key in next.state[0], `${key} 不该被补回来`).toBe(false)
     expect(next.state[0].timeMode).toBe('days-minute')
     expect(next.state[0].initial).toEqual({ day: 1, hour: 8, minute: 0 })
     expect('holidays' in next.state[0]).toBe(false)

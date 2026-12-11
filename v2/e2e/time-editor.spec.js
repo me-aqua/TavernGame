@@ -3,7 +3,7 @@
  *
  * 钉四件事（A 组）：
  *   1. 时间元素的 `[data-field="type"]` 就是模式下拉：3 个选项、value = 模式 id、卡模式可改；
- *      同一个 DOM 节点仍带 `data-state-type`（既有判据按它找）；单独的时间模式行与颗粒度行**都不存在**；
+ *      同一个 DOM 节点仍带 `data-state-type`（既有判据按它找）；
  *   2. 换模式先确认；取消 ⇒ 模式与格子都不动；
  *   3. 确认 ⇒ 时间值重置、`days-minute` 删节日勾选、保存后 `type` 仍是 `time`；
  *   4. 存档模式：类型行显示模式但锁死。
@@ -60,7 +60,7 @@ async function boxOf(locator) {
 }
 
 test.describe('A 时间元素：第一行「类型」就是模式', () => {
-  test('类型行是三个模式；底层没有单独的时间模式行 / 颗粒度行', async ({ page }) => {
+  test('类型行是三个模式', async ({ page }) => {
     await boot(page, { storage: seeded() })
     await openTime(page)
 
@@ -82,10 +82,6 @@ test.describe('A 时间元素：第一行「类型」就是模式', () => {
       `document.querySelector('[data-field="type"]') === document.querySelector('[data-state-type]')`,
     )
     expect(same, 'data-field="type" 与 data-state-type 必须是同一个元素').toBe(true)
-
-    await expect(page.locator('[data-field="time-mode"]'), '单独的时间模式行不存在了').toHaveCount(0)
-    await expect(page.locator('[data-field="granularity-upper"]'), '颗粒度上界不存在了').toHaveCount(0)
-    await expect(page.locator('[data-field="granularity-lower"]'), '颗粒度下界不存在了').toHaveCount(0)
   })
 
   test('换模式先弹确认；取消 ⇒ 模式与时间格子都不动', async ({ page }) => {

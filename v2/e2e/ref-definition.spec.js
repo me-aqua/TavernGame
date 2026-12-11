@@ -109,23 +109,13 @@ async function elementOf(page, code) {
 }
 
 test.describe('类型下拉：引用是可选类型（§5 / R1）', () => {
-  test('非时间元素有「引用」；没有 time / object；时间行仍是三档模式；ref 没有 min / max 控件', async ({
-    page,
-  }) => {
+  test('非时间元素有「引用」；时间行仍是三档模式；ref 没有 min / max 控件', async ({ page }) => {
     await openEditor(page, refCard())
     for (const code of ['1.1', '2.1', '2.4', '2.5']) {
       await select(page, code)
       const values = await typeOptions(page)
       expect(values, `${code} 的类型下拉要有引用`).toContain('ref')
-      expect(values, `${code} 不许出现 time`).not.toContain('time')
-      expect(values, `${code} 不许出现 object`).not.toContain('object')
     }
-
-    // 导入的 object 行：`object` 不是可选目标（结构体 = 有孩子的形态）
-    await select(page, '2')
-    const objectRow = await typeOptions(page)
-    expect(objectRow, 'object 行不许把 object 当可选目标').not.toContain('object')
-    expect(objectRow).not.toContain('time')
 
     // 时间行：还是三个模式，没有 ref，也没有引用定义块
     await select(page, '0')

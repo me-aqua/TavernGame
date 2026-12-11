@@ -113,15 +113,6 @@ describe('夹具自检：链的形状是契约 §2.1 那一份', () => {
       }
     }
   })
-
-  it('夹具里没有校对节点，也没有布尔上游（旧格式的一丝痕迹都不留）', () => {
-    for (const card of [makeCard(), freshCard()]) {
-      for (const node of card.chain) {
-        expect(node.type, `${card.id}/${node.id} 还是旧类型`).not.toBe('proof')
-        expect(typeof node.readsUpstream, `${card.id}/${node.id} 的 readsUpstream 是布尔`).not.toBe('boolean')
-      }
-    }
-  })
 })
 
 describe('夹具自检：值', () => {

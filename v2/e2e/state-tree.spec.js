@@ -440,8 +440,6 @@ test('类型下拉六档（无结构体 / 无时间，含引用与字典）；�
     .locator('[data-state-type] option')
     .evaluateAll((options) => options.map((option) => option.getAttribute('value')))
   expect(types, '非时间行的类型下拉六档').toEqual(['text', 'integer', 'enum', 'array', 'dictionary', 'ref'])
-  expect(types, '类型下拉不许出现 object / 结构体').not.toContain('object')
-  expect(types, '非时间行不许出现 time').not.toContain('time')
 
   // 给 text 容器加孩子：类型不变，孩子落到下一个空位（根 1 只有 1.1 ⇒ 新孩子是 1.2）
   await selectElement(page, '1')
@@ -456,7 +454,7 @@ test('类型下拉六档（无结构体 / 无时间，含引用与字典）；�
   expect(saved.state.some((element) => element.code === '1.2')).toBe(true)
 })
 
-test('时间初值五格：每个输入框右边带自己的单位 年/月/日/时/分（秒没有了）', async ({ page }) => {
+test('时间初值五格：每个输入框右边带自己的单位 年/月/日/时/分', async ({ page }) => {
   await openEditor(page, v5Card())
   await selectElement(page, '0')
 

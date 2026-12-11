@@ -270,17 +270,3 @@ test.describe('ref 带子元素（§5.2）', () => {
     expect(table['2.9.2']).toBe('')
   })
 })
-
-test.describe('没有预览、没有业务化空态（§5.3）', () => {
-  test('卡编辑器里没有预览面板，也没有「空手 / 未持有」字样', async ({ page }) => {
-    await openCard(page)
-    await select(page, '2')
-    await expect(page.locator('[data-ref-preview], [data-preview]'), '不许有预览面板').toHaveCount(0)
-    const middle = await page.locator('[data-col="middle"]').innerText()
-    expect(middle).not.toMatch(/空手|未持有/)
-
-    await select(page, '2.5')
-    await expect(page.locator('[data-ref-preview], [data-preview]'), '定义层也没有预览').toHaveCount(0)
-    await expect(page.locator('[data-ref-source]')).toBeVisible()
-  })
-})

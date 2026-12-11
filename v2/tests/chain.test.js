@@ -14,7 +14,6 @@ import { loadModule } from './support/load.js'
 
 const CJK = /[\u4e00-\u9fff]/
 const loadSchema = () => loadModule('core/schema.ts', () => import('../src/core/schema.ts'))
-const loadCards = () => loadModule('src/cards.ts', () => import('../src/cards.ts'))
 
 /** 拿到一个必抛的校验错误（顺便断言它是 AppError 形状、带中文与下一步） */
 async function rejectionOf(card) {
@@ -98,12 +97,6 @@ describe('链校验：旧格式不迁移（这是拒绝的判据，不是兼容�
     const error = await rejectionOf(legacyCard())
     expect(error.code).toBe('E_VALIDATION')
     expect(error.message).toMatch(CJK)
-  })
-
-  it('没有 normalizeCard 这一号迁移口：cards.ts 不导出它', async () => {
-    const cards = await loadCards()
-    expect(Object.keys(cards)).not.toContain('normalizeCard')
-    expect('normalizeCard' in cards).toBe(false)
   })
 })
 

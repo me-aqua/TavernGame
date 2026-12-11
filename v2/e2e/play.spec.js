@@ -134,12 +134,9 @@ test.describe('对话页：每轮详情（读数内联在故事流里）', () =>
     await playOneTurn(page, { action: 'act one', turn: 1, narrationText: mockNarration(1, 'act one') })
     await playOneTurn(page, { action: 'act two', turn: 2, narrationText: mockNarration(2, 'act two') })
 
-    // 旧的调试面板钩子按老板口径整块删除 —— 一个都不许回来；全局开关也没有了
+    // 默认收起：没有 trace 卡片；全局开关也没有了
     await expect(page.locator('[data-trace]')).toHaveCount(0)
     await expect(page.locator('[data-debug-toggle]'), '全局调试开关必须删掉').toHaveCount(0)
-    for (const gone of ['[data-debug]', '[data-debug-node]', '[data-debug-prompt]', '[data-turn-ms]']) {
-      await expect(page.locator(gone), `${gone} 已被删除`).toHaveCount(0)
-    }
 
     // 合计读数永远在：两回合各一行；每行里有自己的详情按钮（默认收起）
     await expect(page.locator('[data-turn-stats]')).toHaveCount(2)

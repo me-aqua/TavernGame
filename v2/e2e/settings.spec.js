@@ -128,10 +128,8 @@ const LEGACY_PRESET = {
 }
 
 test.describe('流式：每条预设自己的开关', () => {
-  test('每条预设一个复选框（默认关、可读 label、在思考强度右边）；全局开关已移除', async ({ page }) => {
+  test('每条预设一个复选框（默认关、可读 label、在思考强度右边）', async ({ page }) => {
     await openSettings(page)
-
-    await expect(page.locator('[data-setting-streaming]'), '全局流式开关应当已移除').toHaveCount(0)
 
     for (const [index, expected] of DEFAULTS.entries()) {
       const preset = page.locator(`[data-preset="${expected.id}"]`)

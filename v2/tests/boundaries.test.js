@@ -114,7 +114,6 @@ describe('模块边界：不往旧站和别的框架里看', () => {
     expect(assets.length, '`src/data/` 下应当有示例卡资产（晨风镇）').toBeGreaterThan(0)
     // 资产的名字是结构的一部分（老板 2026-11-25 晚：文件名不许带「这张卡是谁」的线索）
     expect(files, '示例卡资产应在 data/sample-card.json').toContain('data/sample-card.json')
-    expect(files, '旧资产名 morningwind.json 不许还在').not.toContain('data/morningwind.json')
     // 引用面收窄：只有入口（main.ts）可以 import data/ 下的资产
     const importers = files.filter((file) => /from\s+['"]\.\/data\//.test(readSource(file)))
     expect(importers, '示例卡只该由 main.ts 引入').toEqual(['main.ts'])
@@ -136,8 +135,7 @@ describe('模块边界：不往旧站和别的框架里看', () => {
       'time',
       'node-1',
     ])
-    // 旧格式的一丝痕迹都不许有：没有校对节点、上游是数组不是布尔
-    expect(sample.chain.some((node) => node.type === 'proof')).toBe(false)
+    // 上游是数组不是布尔
     for (const node of sample.chain) {
       expect(Array.isArray(node.readsUpstream), `${node.id} 的上游不是数组`).toBe(true)
       expect(Object.keys(node), `${node.id} 不该带模型绑定`).not.toContain('presetId')

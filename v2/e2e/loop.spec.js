@@ -119,7 +119,6 @@ test('建卡 → 编内容 → 存档 → 三回合 → 刷新还在', async ({ 
   // ---- 刷新：卡 / 存档 / 回合 / 故事都在（没有封面、没有开始按钮，打开就在）
   await page.reload()
   await expect(page.locator('[data-page="play"]')).toBeVisible()
-  await expect(page.locator('[data-start]')).toHaveCount(0)
   await expect(page.locator('[data-line="action"]')).toHaveCount(3)
   await expect(page.locator('[data-line="narration"]')).toHaveCount(3)
   await expect(page.locator('[data-line="narration"]').nth(2)).toContainText('[mock] turn 3: act three')

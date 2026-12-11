@@ -62,14 +62,10 @@ test.describe('非时间元素：六档，没有 time / object（§3.1）', () =
     for (const code of ['2.1', '2.4', '2.4.1', '2.4.3']) {
       const values = await selectAndRead(page, code)
       expect([...values].sort(), `${code} 的类型下拉 = 六档`).toEqual([...SIX].sort())
-      expect(values, `${code} 不许出现 time`).not.toContain('time')
-      expect(values, `${code} 不许出现 object`).not.toContain('object')
     }
 
     const rootValues = await selectAndRead(page, '2')
     expect([...rootValues].sort(), '根行也是六档').toEqual([...SIX].sort())
-    expect(rootValues).not.toContain('object')
-    expect(rootValues).not.toContain('time')
   })
 
   test('数组 2.4 → text 之后：仍是六档、没有 time（本票点名的回归）', async ({ page }) => {
@@ -105,7 +101,6 @@ test.describe('守卫：时间行 / 字典键元素（§3.1 / C8）', () => {
     await openEditor(page, matrixCard('dictionary'))
     const dictValues = await selectAndRead(page, '2')
     expect([...dictValues].sort(), '字典行也是六档').toEqual([...SIX].sort())
-    expect(dictValues).not.toContain('time')
 
     const keyValues = await selectAndRead(page, '2.0')
     expect([...keyValues].sort(), '键元素只列三种').toEqual(['enum', 'integer', 'text'])
