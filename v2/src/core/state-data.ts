@@ -329,6 +329,16 @@ function removeNodePlan(card: Card, code: string): { card: Card; mapping: Map<st
       return mapped === undefined ? [] : [mapped]
     }),
   }))
+  const imageNode =
+    card.imageNode === undefined
+      ? undefined
+      : {
+          ...card.imageNode,
+          reads: card.imageNode.reads.flatMap((ref) => {
+            const mapped = mapCode(ref)
+            return mapped === undefined ? [] : [mapped]
+          }),
+        }
 
   // ref 定义里的 code 也要跟着重排（源数组 / 投影字段 / 筛选字段）；指向已删的 ⇒ 拒绝
   const remapRefCode = (path: string, refCode: string): string => {
@@ -364,7 +374,10 @@ function removeNodePlan(card: Card, code: string): { card: Card; mapping: Map<st
     full.set(old.code, mapped === undefined ? undefined : mapped)
   }
 
-  return { card: { ...card, state: remappedState, chain }, mapping: full }
+  return {
+    card: { ...card, state: remappedState, chain, ...(imageNode === undefined ? {} : { imageNode }) },
+    mapping: full,
+  }
 }
 
 /**

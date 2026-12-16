@@ -199,7 +199,17 @@ export function reorderStateWithMapping(
     reads: node.reads.map((ref) => mapping.get(ref) ?? ref),
     writable: node.writable.map((ref) => mapping.get(ref) ?? ref),
   }))
-  return { card: { ...card, state, chain }, mapping }
+  const imageNode =
+    card.imageNode === undefined
+      ? undefined
+      : {
+          ...card.imageNode,
+          reads: card.imageNode.reads.map((ref) => mapping.get(ref) ?? ref),
+        }
+  return {
+    card: { ...card, state, chain, ...(imageNode === undefined ? {} : { imageNode }) },
+    mapping,
+  }
 }
 
 /**

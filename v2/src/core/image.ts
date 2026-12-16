@@ -6,7 +6,7 @@
  * 普通节点是「最近 N 条叙事 + 含当前在内的 N 次行动」；生图节点是
  * 「story n + 最近 N 条行动（n..n-N+1）+ 前 N 条故事（n-1..n-N）」，N=0 只看 story n（不含 action n）。
  */
-import type { SaveEvent } from './types'
+import type { CardImageNode, SaveEvent, StateElement } from './types'
 
 /** 生图节点在本机模型映射里的保留 key（`tg2.nodeModels[cardId][IMAGE_NODE_ID]`） */
 export const IMAGE_NODE_ID = 'image'
@@ -89,4 +89,31 @@ export function reduceImageQueue(
 /** 重发第 k 轮时清图：只留 `turn < fromTurn` 的图；不改入参 */
 export function pruneImagesFromTurn<T extends { turn: number }>(images: T[], fromTurn: number): T[] {
   return images.filter((image) => image.turn < fromTurn)
+}
+
+/**
+ * 换类型时生图节点的 `reads` 重挂（与链 `reads` 同一把尺：映射到新 code，被改写过的旧 code 也保留）。
+ * 没有生图节点的卡原样返回 `undefined`（调用方决定要不要写这一格）。
+ */
+export function remapImageNodeReads(
+  image: CardImageNode | undefined,
+  mapping: Map<string, string>,
+  created: StateElement[],
+): CardImageNode | undefined {
+  if (image === undefined || mapping.size === 0) return image
+  const createdCodes = new Set(created.map((element) => element.code))
+  const reads: string[] = []
+  const push = (code: string): void => {
+    if (!reads.includes(code)) reads.push(code)
+  }
+  for (const code of image.reads) {
+    const mapped = mapping.get(code)
+    if (mapped === undefined) {
+      push(code)
+      continue
+    }
+    push(mapped)
+    if (createdCodes.has(code)) push(code)
+  }
+  return { ...image, reads }
 }

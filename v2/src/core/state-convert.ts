@@ -27,6 +27,7 @@
  */
 import { t } from '../i18n'
 import { AppError } from './errors'
+import { remapImageNodeReads } from './image'
 import {
   childrenOf,
   dictionaryKeyOf,
@@ -733,6 +734,7 @@ function planOf(card: Card, code: string, type: StateType): ConversionPlan {
       item.code === rootCodeOf(code) ? { ...item, initial: nextTable } : item,
     ),
     chain: remapChain(card.chain, layout.mapping, layout.created),
+    imageNode: remapImageNodeReads(card.imageNode, layout.mapping, layout.created),
   }
   // 顶层 / 中间元素：初始值只在根元素身上；容器字段不动根的其它路径
   const remapped = remapRefs(base, card.state, layout.mapping, code)

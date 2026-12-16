@@ -49,10 +49,10 @@ import { asAppError, storage } from '../app-context'
 import { usePlayPanels } from '../composables/usePlayPanels'
 import { usePlayerColumns } from '../composables/usePlayerColumns'
 import { useStoryTimeline } from '../composables/useStoryTimeline'
+import { useImageGeneration } from '../composables/useImageGeneration'
 import { AppError } from '../core/errors'
 import { runTurn } from '../core/engine'
-import { pruneImagesFromTurn, reduceImageQueue } from '../core/image'
-import type { ImageJob, ImageQueueEvent } from '../core/image'
+import { pruneImagesFromTurn } from '../core/image'
 import { reorderedBlockOrder } from '../core/panel-order'
 import { OPENING_PROMPT_ID, validateCard, validateSave } from '../core/schema'
 import { restoreTurn, snapshotForTurn } from '../core/snapshots'
@@ -94,10 +94,21 @@ const liveEvents = ref<SaveEvent[]>([])
 /** 生成行上的计时（秒）与已完成节点数：回合开始归零、结束清掉（离开页面也清） */
 const elapsedSeconds = ref(0)
 const completedNodes = ref(0)
-/** 在途 / 排队的生图任务（页面内状态；不写盘，刷新即空） */
-const imageJobs = ref<ImageJob[]>([])
-/** 正在生图的目标故事 n：按钮位置显示「正在生成图片」 */
-const imageGeneratingTurns = computed(() => new Set(imageJobs.value.map((job) => job.turn)))
+/** 手动生图：生图节点调用 → sd.cpp 队列 → 轮询 → 把图追加进存档（状态住 composable） */
+const {
+  generatingTurns: imageGeneratingTurns,
+  requestImage,
+  notifyStorySent,
+  notifyStoriesRemoved,
+  keepLatestImages,
+  leave: leaveImageGeneration,
+} = useImageGeneration({
+  save,
+  presets,
+  nodePresets,
+  error,
+  updateSave,
+})
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let controller: AbortController | null = null
 
@@ -156,12 +167,11 @@ async function reorderBlocks(
   if (next === undefined) return
   const nextSave: Save = { ...current, panelOrder: { ...current.panelOrder, [panelId]: next } }
   try {
-    await persistSave(nextSave)
+    await updateSave((latest) => ({ ...latest, panelOrder: nextSave.panelOrder }))
   } catch (cause) {
     error.value = asAppError(cause)
     return
   }
-  save.value = nextSave
 }
 
 /** 视口变了：先按新视口夹栏宽，再当场重算高度（下一帧再补一次，等内容 reflow） */
@@ -253,12 +263,14 @@ onMounted(() => {
     error.value = asAppError(cause)
   }
   window.addEventListener('resize', onViewportResize)
+  window.addEventListener('pagehide', onImageUnload)
   relayout()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
-  dispatchImageEvent({ type: 'leave' })
+  window.removeEventListener('pagehide', onImageUnload)
+  leaveImageGeneration()
   stopElapsedTimer()
   disconnect()
 })
@@ -275,19 +287,33 @@ async function persistSave(next: Save): Promise<void> {
 }
 
 /**
- * 排队的纯决策都走 `reduceImageQueue`：请求入队、发送下一轮不取消、重发抹轮取消对应任务、
- * 离开页面全部取消。这里只更新页面内的任务表；真实 sd.cpp 任务的取消接口随生图接线再接。
+ * 存档读改写的串行锁：回合完成、图片追加、重发都在锁里拿**最新**的 save.value 再改。
+ * 生图不阻塞剧情：下一轮与迟到的图片同时写同一份存档时，谁也不许把对方冲掉。
  */
-function dispatchImageEvent(event: ImageQueueEvent): void {
-  imageJobs.value = reduceImageQueue(imageJobs.value, event).jobs
+let saveWriteChain: Promise<void> = Promise.resolve()
+/** 串行化存档读改写（回合 / 图片追加 / 重发共用一把写锁） */
+function updateSave(mutate: (latest: Save) => Save | null): Promise<Save | null> {
+  /** 持锁执行这一格读改写 */
+  const run = async (): Promise<Save | null> => {
+    const latest = save.value
+    if (latest === null) return null
+    const next = mutate(latest)
+    if (next === null) return null
+    await persistSave(next)
+    save.value = next
+    return next
+  }
+  const result = saveWriteChain.then(run, run)
+  saveWriteChain = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
 }
 
-/**
- * 玩家点故事 n 的「生图」：排队语义已接（`image-request`），真实生图（LLM 写 prompt、
- * 本机 sd.cpp 任务、轮询与取消请求）尚未落地 —— 本批不伪造 job id，也不发请求。
- */
-function requestImage(turn: number): void {
-  void turn
+/** 刷新 / 关页：components 不一定走 onBeforeUnmount，用 pagehide 把取消请求 keepalive 送出去 */
+function onImageUnload(): void {
+  leaveImageGeneration(true)
 }
 
 /** 点发送：清空底部输入框，跑这一回合 */
@@ -297,7 +323,7 @@ async function send(): Promise<void> {
   if (!current || running.value || action === '') return
   // 输入框立刻清空（与乐观气泡同一时刻）；停止 / 出错时再放回去（见 runAction）
   draft.value = ''
-  dispatchImageEvent({ type: 'story-sent' })
+  notifyStorySent()
   await runAction(current, action, true)
 }
 
@@ -339,20 +365,20 @@ async function confirmResend(): Promise<void> {
   const current = save.value
   resendWarning.value = null
   if (target === null || current === null || running.value) return
-  let restored: Save
+  let restored: Save | null
   try {
-    const base = restoreTurn(current, target.turn)
-    restored =
-      current.images === undefined
+    restored = await updateSave((latest) => {
+      const base = restoreTurn(latest, target.turn)
+      return latest.images === undefined
         ? base
-        : { ...base, images: pruneImagesFromTurn(current.images, target.turn) }
-    await persistSave(restored)
+        : { ...base, images: pruneImagesFromTurn(latest.images, target.turn) }
+    })
   } catch (cause) {
     error.value = asAppError(cause)
     return
   }
-  save.value = restored
-  dispatchImageEvent({ type: 'stories-removed', fromTurn: target.turn })
+  if (restored === null) return
+  notifyStoriesRemoved(target.turn)
   editing.value = null
   // 这一轮之后的记录已被截掉 ⇒ 它们的展开状态也一起作废，重跑出来的回合默认收起
   pruneExpandedTurns(target.turn)
@@ -403,10 +429,12 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
       },
     })
     // 先验、先写盘，成功之后才认账：校验不过 / 存储写不进去 ⇒ 内存停在上一回合，不更新 [data-turn]
-    const next = result.save
-    validateSave(next, next.cardSnapshot)
-    await persistSave(next)
-    save.value = next
+    const next = await updateSave((latest) => {
+      const merged = keepLatestImages(result.save, latest)
+      validateSave(merged, merged.cardSnapshot)
+      return merged
+    })
+    if (next === null) return
     liveEvents.value = []
     status.value = t('play.status', { turn: next.turn })
   } catch (cause) {
@@ -415,16 +443,19 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
     if (failure.code !== 'E_ABORTED') {
       error.value = failure
       // 失败回合：turn / tree / events 一个字不动，只落这一格（行动 / 错误 / 已收到的正文 / 读数）
-      const failed: Save = {
-        ...base,
-        failedTurn: {
-          action,
-          at: new Date().toISOString(),
-          error: { code: failure.code, message: failure.message, nextStep: failure.nextStep },
-          events: liveEvents.value,
-          text: streaming.value,
+      const failed: Save = keepLatestImages(
+        {
+          ...base,
+          failedTurn: {
+            action,
+            at: new Date().toISOString(),
+            error: { code: failure.code, message: failure.message, nextStep: failure.nextStep },
+            events: liveEvents.value,
+            text: streaming.value,
+          },
         },
-      }
+        save.value,
+      )
       try {
         validateSave(failed)
         await persistSave(failed)

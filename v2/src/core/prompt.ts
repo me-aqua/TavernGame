@@ -71,7 +71,7 @@ interface BuildPromptArgs {
 }
 
 /** 一份「引用已经解析成投影」的树副本：状态段按它投影（源 item 改了，引用自然看到新值） */
-function resolveRefTree(card: Card, tree: Tree): Tree {
+export function resolveRefTree(card: Card, tree: Tree): Tree {
   const out: Tree = { ...tree }
   for (const element of card.state) {
     if (element.type === 'ref') {
@@ -451,7 +451,7 @@ function underReadParent(state: Card['state'], code: string, reads: string[]): b
  * 读 **array / dictionary** 父 code 时子孙不再单独出行；**读标量父 code 不抑制孩子**（要读孩子就单独给 ref）；
  * 只读了 `.0` 时孩子照旧可以单独读。时间那一行下面可以多一行 `节日：…`（见 `holidayLineOf`）。
  */
-function stateLinesOf(card: Card, tree: Tree, reads: string[]): string[] {
+export function stateLinesOf(card: Card, tree: Tree, reads: string[]): string[] {
   const lines: string[] = []
   for (const element of card.state) {
     // 容器的字段定义 / 条目模板是 schema：它们并进容器那一行，不出自己的行（与 `.0` 不出行同族）

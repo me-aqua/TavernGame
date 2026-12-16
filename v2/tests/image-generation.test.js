@@ -1,0 +1,141 @@
+/**
+ * 本机配图 slice 2 的纯件：提示词解析、请求映射、本机服务状态机（假 fetch，不发网络）。
+ */
+import { describe, expect, it } from 'vitest'
+import { makeCard, makeSave, MOCK_PRESET, turnEvents, withImageNode } from './support/fixtures.js'
+import { loadModule } from './support/load.js'
+
+const loadRun = () => loadModule('core/image-run.ts', () => import('../src/core/image-run.ts'))
+const loadApi = () => loadModule('core/image-api.ts', () => import('../src/core/image-api.ts'))
+
+const json = (status, body) =>
+  new globalThis.Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+describe('生图提示词：解析只认 JSON 字符串数组', () => {
+  it('纯 JSON 数组 / 代码块包住的数组都能解析，并 trim 每项', async () => {
+    const { parseImagePrompts } = await loadRun()
+    expect(parseImagePrompts('[" A cat ", "B dog"]')).toEqual(['A cat', 'B dog'])
+    expect(parseImagePrompts('```json\n["A cat"]\n```')).toEqual(['A cat'])
+    expect(parseImagePrompts('Here you go:\n["A cat"]')).toEqual(['A cat'])
+  })
+
+  it('不是数组 / 空数组 / 空字符串 / 非字符串项都抛错（不拿原文兜底）', async () => {
+    const { parseImagePrompts } = await loadRun()
+    for (const bad of ['a cat', '[]', '{"prompt":"x"}', '[""]', '["x", 1]']) {
+      expect(() => parseImagePrompts(bad), bad).toThrow()
+    }
+  })
+})
+
+describe('生图请求体：尺寸 768×1024、8 步、CFG 1.0', () => {
+  it('只发白名单字段', async () => {
+    const { imageRequestOf } = await loadApi()
+    expect(imageRequestOf('a cat')).toEqual({
+      prompt: 'a cat',
+      width: 768,
+      height: 1024,
+      seed: -1,
+      batch_count: 1,
+      sample_params: { sample_steps: 8, guidance: { txt_cfg: 1.0 } },
+    })
+  })
+})
+
+describe('本机 sd.cpp 客户端（假 fetch）', () => {
+  it('提交返回 job id、轮询到完成返回 data URL、取消走 cancel 端点', async () => {
+    const { submitImageJob, waitForImageJob, cancelImageJob } = await loadApi()
+    const calls = []
+    const replies = [
+      json(202, { id: 'job-1', status: 'queued' }),
+      json(200, { id: 'job-1', status: 'generating' }),
+      json(200, {
+        id: 'job-1',
+        status: 'completed',
+        result: { output_format: 'png', images: [{ b64_json: 'AAAA' }] },
+      }),
+      json(200, { id: 'job-1', status: 'cancelled' }),
+    ]
+    const fetchFn = async (url, init) => {
+      calls.push({ url, init })
+      return replies.shift()
+    }
+    const jobId = await submitImageJob('a cat', { fetchFn })
+    expect(jobId).toBe('job-1')
+    expect(calls[0].url).toBe('http://127.0.0.1:1234/sdcpp/v1/img_gen')
+    expect(calls[0].init.method).toBe('POST')
+    expect(calls[0].init.targetAddressSpace).toBe('loopback')
+    expect(JSON.parse(calls[0].init.body).prompt).toBe('a cat')
+
+    const urls = await waitForImageJob('job-1', { fetchFn, intervalMs: 0 })
+    expect(urls).toEqual(['data:image/png;base64,AAAA'])
+
+    await cancelImageJob('job-1', { fetchFn })
+    expect(calls.at(-1).url).toBe('http://127.0.0.1:1234/sdcpp/v1/jobs/job-1/cancel')
+    expect(calls.at(-1).init.method).toBe('POST')
+  })
+
+  it('failed / cancelled / 非 2xx / 没有 id 都报中文 E_PROVIDER 错误', async () => {
+    const { submitImageJob, waitForImageJob } = await loadApi()
+    await expect(
+      submitImageJob('a cat', { fetchFn: async () => json(500, { error: 'boom' }) }),
+    ).rejects.toMatchObject({ code: 'E_PROVIDER' })
+    await expect(
+      submitImageJob('a cat', { fetchFn: async () => json(202, { status: 'queued' }) }),
+    ).rejects.toMatchObject({ code: 'E_PROVIDER' })
+    await expect(
+      waitForImageJob('job-1', {
+        fetchFn: async () => json(200, { id: 'job-1', status: 'failed', error: { message: 'boom' } }),
+        intervalMs: 0,
+      }),
+    ).rejects.toMatchObject({ code: 'E_PROVIDER', message: expect.stringMatching(/[\u4e00-\u9fff]/) })
+    await expect(
+      waitForImageJob('job-1', {
+        fetchFn: async () => json(200, { id: 'job-1', status: 'cancelled' }),
+        intervalMs: 0,
+      }),
+    ).rejects.toMatchObject({ code: 'E_PROVIDER' })
+  })
+})
+
+describe('生图节点提示词：历史窗口 + 只读状态 + 节点提示词', () => {
+  it('N=0 只带 story n；N=1 带 story n-1 + action n + story n；状态只读不写', async () => {
+    const { buildImagePrompt } = await loadRun()
+    const events = [...turnEvents(1, 'ACT_ONE', 'STORY_ONE'), ...turnEvents(2, 'ACT_TWO', 'STORY_TWO')]
+    const card = withImageNode(makeCard(), { reads: ['1'], historyTurns: 0, prompt: 'NODE_IMAGE_PROMPT' })
+    const save = makeSave(card, { turn: 2, events })
+    const zero = buildImagePrompt({ card, save, turn: 2, imageNode: card.imageNode })
+    expect(zero).toContain('STORY_TWO')
+    expect(zero).not.toContain('ACT_TWO')
+    expect(zero).not.toContain('STORY_ONE')
+    expect(zero).toContain('VAL_PLACE_A1')
+    expect(zero).toContain('NODE_IMAGE_PROMPT')
+    expect(zero).not.toContain('CARD_WRITABLE')
+    const one = buildImagePrompt({
+      card,
+      save,
+      turn: 2,
+      imageNode: { ...card.imageNode, historyTurns: 1 },
+    })
+    expect(one).toContain('STORY_ONE')
+    expect(one).toContain('ACT_TWO')
+    expect(one).toContain('STORY_TWO')
+  })
+
+  it('mock 预设返回可解析的提示词数组', async () => {
+    const { generateImagePrompts } = await loadRun()
+    const card = withImageNode(makeCard(), { reads: ['1'], historyTurns: 0, prompt: 'NODE_IMAGE_PROMPT' })
+    const save = makeSave(card, { turn: 1, events: turnEvents(1, 'ACT_ONE', 'STORY_ONE') })
+    const prompts = await generateImagePrompts({
+      card,
+      save,
+      turn: 1,
+      imageNode: card.imageNode,
+      preset: MOCK_PRESET,
+    })
+    expect(prompts.length).toBeGreaterThan(0)
+    expect(prompts.every((prompt) => typeof prompt === 'string' && prompt !== '')).toBe(true)
+  })
+})
