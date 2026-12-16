@@ -6,13 +6,16 @@
  * 面板预览的值树由这一层决定：卡编辑器用卡的初始值树，存档编辑器用这一局的 `currentTree`。
  */
 import { computed } from 'vue'
+import ImageNodeForm from './ImageNodeForm.vue'
 import NodeForm from './NodeForm.vue'
 import PanelForm from './PanelForm.vue'
 import PromptForm from './PromptForm.vue'
 import StateForm from './StateForm.vue'
+import { IMAGE_NODE_ID } from '../core/image'
 import { initialTreeOf } from '../core/statetree'
 import type {
   Card,
+  CardImageNode,
   ChainNode,
   DisplayPanel,
   Preset,
@@ -28,11 +31,15 @@ import { t } from '../i18n'
 const props = defineProps<{
   card: Card
   node: ChainNode | null
+  /** 选中的是独立生图节点时给配置；其余时候 `null` */
+  image: CardImageNode | null
   element: StateElement | null
   prompt: PromptBlock | null
   panel: DisplayPanel | null
   presets: Preset[]
   presetId: string
+  /** 生图节点当前解析到的预设 id（本机映射，不进卡） */
+  imagePresetId: string
   /** 存档编辑器：初始值不可改、时间模式锁死；面板预览读 `currentTree` */
   structureLocked: boolean
   /** 存档模式这一局的当前树（面板预览与状态元素的当前值块都用它） */
@@ -43,6 +50,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'patch-node': [id: string, patch: Partial<ChainNode>]
+  'patch-image': [patch: Partial<CardImageNode>]
   preset: [id: string, presetId: string]
   'patch-element': [code: string, element: StateElement]
   retype: [code: string, type: StateType, select: HTMLSelectElement]
@@ -58,6 +66,7 @@ const emit = defineEmits<{
 /** 中栏标题：编辑·<当前选中对象的名字>；什么都没选就是「编辑」 */
 const middleTitle = computed(() => {
   if (props.node) return t('editor.editTitle', { name: props.node.name })
+  if (props.image) return t('editor.editTitle', { name: t('editor.imageNodeTitle') })
   if (props.element) return t('editor.editTitle', { name: props.element.name })
   if (props.prompt) return t('editor.editTitle', { name: props.prompt.title })
   if (props.panel) {
@@ -89,6 +98,14 @@ const previewTree = computed<Tree>(() =>
         :preset-id="presetId"
         @patch="(patch) => emit('patch-node', node!.id, patch)"
         @preset="(presetId) => emit('preset', node!.id, presetId)"
+      />
+      <ImageNodeForm
+        v-else-if="image"
+        :image="image"
+        :presets="presets"
+        :preset-id="imagePresetId"
+        @patch="(patch) => emit('patch-image', patch)"
+        @preset="(presetId) => emit('preset', IMAGE_NODE_ID, presetId)"
       />
       <StateForm
         v-else-if="element"

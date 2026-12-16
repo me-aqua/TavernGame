@@ -13,6 +13,7 @@
  */
 import { t } from '../i18n'
 import { AppError } from './errors'
+import { IMAGE_NODE_ID } from './image'
 import { isBlockOrder } from './panel-order'
 import {
   cardIssues,
@@ -185,6 +186,41 @@ function validateChain(card: Card): void {
 }
 
 /**
+ * 独立生图节点（§1）：形状坏 ⇒ `E_VALIDATION`；历史回合 / 重试次数与链节点同一把尺 ⇒ `E_CHAIN`。
+ * 没有这一格是旧卡，合法；`reads` 只认状态权限引用（不含公共提示词）。
+ */
+function validateImageNode(card: Card): void {
+  const node = card.imageNode
+  if (node === undefined) return
+  if (!isRecord(node)) throw badField('card.imageNode')
+  requireArray(node.reads, 'card.imageNode.reads').forEach((ref) =>
+    requireString(ref, 'card.imageNode.reads'),
+  )
+  const known = (ref: string) => elementOfPath(card.state, ref) !== undefined || isFieldRef(card.state, ref)
+  for (const ref of node.reads) {
+    if (!known(ref)) throw badField('card.imageNode.reads')
+  }
+  if (!Number.isInteger(node.historyTurns) || node.historyTurns < 0) {
+    throw new AppError('E_CHAIN', {
+      message: t('error.historyTurns', { node: IMAGE_NODE_ID }),
+      nextStep: t('next.editor'),
+      detail: { nodeId: IMAGE_NODE_ID, historyTurns: node.historyTurns },
+    })
+  }
+  if (
+    node.retryCount !== undefined &&
+    (!Number.isInteger(node.retryCount) || node.retryCount < 0 || node.retryCount > MAX_RETRY_COUNT)
+  ) {
+    throw new AppError('E_CHAIN', {
+      message: t('error.retryCount', { node: IMAGE_NODE_ID }),
+      nextStep: t('next.editor'),
+      detail: { nodeId: IMAGE_NODE_ID, retryCount: node.retryCount },
+    })
+  }
+  requireString(node.prompt, 'card.imageNode.prompt')
+}
+
+/**
  * 卡的结构 + 链的规矩；不合法就抛 `AppError`（第一条问题的错误码）。
  *
  * `initial: false` ⇒ 不判初始值（校验清单原样交给 `cardIssues`）：存档编辑器保存时用的是这一支，
@@ -204,6 +240,7 @@ export function validateCard(card: Card, options: { initial?: boolean } = {}): v
   validateState(card)
   validatePrompts(card)
   validateChain(card)
+  validateImageNode(card)
   const [first] = cardIssues(card, options)
   if (first) {
     throw new AppError(first.errorCode, {
@@ -264,6 +301,20 @@ function validatePanelOrder(value: unknown): void {
   }
 }
 
+/** 存档里的生成图（有才判）：数组；每项 `{ id: string, turn: 正整数, src: string }`，坏形状 ⇒ `E_VALIDATION` */
+function validateImages(value: unknown): void {
+  if (value === undefined) return
+  const images = requireArray(value, 'save.images')
+  images.forEach((raw, index) => {
+    if (!isRecord(raw)) throw badField(`save.images[${index}]`)
+    requireString(raw.id, `save.images[${index}].id`)
+    if (!Number.isInteger(raw.turn) || (raw.turn as number) < 1) {
+      throw badField(`save.images[${index}].turn`)
+    }
+    requireString(raw.src, `save.images[${index}].src`)
+  })
+}
+
 /**
  * 存档校验。给了 `card` 就一并核对「游戏卡 id 对得上」「状态树**覆盖全部值路径**且没有多余键」——
  * 这是引擎入场那一步用的形态；存储层读盘时没有卡可比，只校验它自己那一半（时间必须是六格）。
@@ -292,6 +343,7 @@ export function validateSave(save: Save, card?: Card): void {
   validateFailedTurn(save.failedTurn)
   validateSnapshots(save.snapshots)
   validatePanelOrder(save.panelOrder)
+  validateImages(save.images)
   if (!isRecord(save.tree)) throw badField('save.tree')
   // 值的形状分两半：时间只住在 `0`（给了卡按卡的模式判，没给卡三种形状都收）；
   // 其它值要么是标量，要么是数组 / item 对象 —— 后者有卡时由下面的类型段按字段形状严格判，

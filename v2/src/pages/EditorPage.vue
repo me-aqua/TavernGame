@@ -53,7 +53,9 @@ import { useEditorHistory } from '../composables/useEditorHistory'
 import { useEditorPanels } from '../composables/useEditorPanels'
 import { useEditorReorder } from '../composables/useEditorReorder'
 import { useEditorSave } from '../composables/useEditorSave'
+import { useEditorSelection } from '../composables/useEditorSelection'
 import type { AppError } from '../core/errors'
+import { IMAGE_NODE_ID } from '../core/image'
 import { isPinnedPrompt, validateCard, validateSave } from '../core/schema'
 import {
   addChild,
@@ -134,24 +136,34 @@ const { canUndo, canRedo, snapshot, undo, redo } = useEditorHistory(
   },
   () => pending.value === null,
 )
-const selectedNodeId = ref<string | null>(null)
-const selectedCode = ref<string | null>(null)
-const selectedPromptId = ref<string | null>(null)
-const selectedPanelId = ref<string | null>(null)
 // 左右栏宽与拖拽：夹取规则 / 双击复位 / 松手落盘都住在 composable 里。rowEl 给模板当四栏横带的 ref
 const rowEl = ref<HTMLElement | null>(null)
 const { columns, loadColumns, startDrag, resetColumns } = useEditorColumns(rowEl, (cause) => {
   error.value = cause
 })
-const selectedNode = computed(
-  () => card.value?.chain.find((node) => node.id === selectedNodeId.value) ?? null,
-)
-const selectedElement = computed(
-  () => card.value?.state.find((element) => element.code === selectedCode.value) ?? null,
-)
-const selectedPrompt = computed(
-  () => card.value?.prompts.find((prompt) => prompt.id === selectedPromptId.value) ?? null,
-)
+const {
+  selectedNodeId,
+  selectedImage,
+  selectedCode,
+  selectedPromptId,
+  selectedPanelId,
+  selectedNode,
+  selectedImageNode,
+  selectedElement,
+  selectedPrompt,
+  clearOthers,
+  selectNode,
+  selectElement,
+  selectPrompt,
+  selectImageNode,
+  patchImage,
+  toggleStateRead,
+  stateNode,
+} = useEditorSelection({
+  current: () => card.value,
+  update: (mutate) => updateCard(mutate),
+  toggleRef: (field, ref0, tri) => toggleRef(field, ref0, tri),
+})
 
 /** 面板表 / 选中面板与全部面板动作（规则住 `core/panels`，这里只接线） */
 const {
@@ -175,11 +187,7 @@ const {
   update: (next) => updateCard(() => next),
   selected: selectedPanelId,
   /** 选中面板前先清掉节点 / 元素 / 提示词的选择（中栏换成 PanelForm、左栏进勾选模式） */
-  clearOthers: () => {
-    selectedNodeId.value = null
-    selectedCode.value = null
-    selectedPromptId.value = null
-  },
+  clearOthers,
   fail: (cause) => (error.value = asAppError(cause)),
   /** 存档模式：块行顺序属于这一份存档（写它 + 标脏；卡快照一个字不动） */
   saveOrder: editingSave ? { read: () => save.value?.panelOrder, update: savePanelOrder } : undefined,
@@ -379,28 +387,6 @@ const {
 /** 点细条上的【×】：先弹确认（`[data-node-remove-confirm]`），真删在 `confirmPending` */
 function requestRemoveNode(id: string): void {
   pending.value = { kind: 'node', id }
-}
-
-function selectNode(nodeId: string): void {
-  selectedNodeId.value = nodeId
-  selectedCode.value = null
-  selectedPromptId.value = null
-  selectedPanelId.value = null
-}
-
-function selectElement(code: string): void {
-  selectedCode.value = code
-  selectedNodeId.value = null
-  selectedPromptId.value = null
-  selectedPanelId.value = null
-}
-
-// S3：选中一块公共提示词（中栏换成 PromptForm）
-function selectPrompt(id: string): void {
-  selectedPromptId.value = id
-  selectedNodeId.value = null
-  selectedCode.value = null
-  selectedPanelId.value = null
 }
 
 function addState(): void {
@@ -626,7 +612,7 @@ function goBack(): void {
       <section class="col" data-col="left" :style="{ width: `${columns.left}px` }">
         <StateTree
           :elements="card.state"
-          :node="selectedNode"
+          :node="stateNode"
           :selected-code="selectedCode"
           :structure-locked="editingSave"
           :panel-state="selectedPanel ? panelTriOf : null"
@@ -634,7 +620,7 @@ function goBack(): void {
           @select="selectElement"
           @remove="requestRemoveState"
           @add-child="addChildOf"
-          @toggle-read="(code, tri) => toggleRef('reads', code, tri)"
+          @toggle-read="toggleStateRead"
           @toggle-write="(code, tri) => toggleRef('writable', code, tri)"
           @toggle-include="toggleInclude"
           @reorder="reorderStateRow"
@@ -656,8 +642,10 @@ function goBack(): void {
         :selected-id="selectedNodeId"
         :reads-upstream="selectedNode?.readsUpstream ?? []"
         :structure-locked="editingSave"
+        :image-selected="selectedImage"
         :can-reorder="canReorderNode"
         @select="selectNode"
+        @select-image="selectImageNode"
         @toggle-read="(id) => toggleRef('readsUpstream', id)"
         @add="addNode"
         @remove="requestRemoveNode"
@@ -682,15 +670,18 @@ function goBack(): void {
       <EditorMiddle
         :card="card"
         :node="selectedNode"
+        :image="selectedImage ? selectedImageNode : null"
         :element="selectedElement"
         :prompt="selectedPrompt"
         :panel="selectedPanel"
         :presets="presets"
         :preset-id="selectedNode ? presetIdFor(selectedNode.id) : ''"
+        :image-preset-id="presetIdFor(IMAGE_NODE_ID)"
         :structure-locked="editingSave"
         :current-tree="save?.tree"
         :panel-block-order="selectedPanel ? panelBlockOrderOf(selectedPanel) : undefined"
         @patch-node="patchNode"
+        @patch-image="patchImage"
         @preset="choosePreset"
         @patch-element="patchElement"
         @retype="retypeElement"

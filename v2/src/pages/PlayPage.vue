@@ -51,6 +51,8 @@ import { usePlayerColumns } from '../composables/usePlayerColumns'
 import { useStoryTimeline } from '../composables/useStoryTimeline'
 import { AppError } from '../core/errors'
 import { runTurn } from '../core/engine'
+import { pruneImagesFromTurn, reduceImageQueue } from '../core/image'
+import type { ImageJob, ImageQueueEvent } from '../core/image'
 import { reorderedBlockOrder } from '../core/panel-order'
 import { OPENING_PROMPT_ID, validateCard, validateSave } from '../core/schema'
 import { restoreTurn, snapshotForTurn } from '../core/snapshots'
@@ -92,6 +94,10 @@ const liveEvents = ref<SaveEvent[]>([])
 /** 生成行上的计时（秒）与已完成节点数：回合开始归零、结束清掉（离开页面也清） */
 const elapsedSeconds = ref(0)
 const completedNodes = ref(0)
+/** 在途 / 排队的生图任务（页面内状态；不写盘，刷新即空） */
+const imageJobs = ref<ImageJob[]>([])
+/** 正在生图的目标故事 n：按钮位置显示「正在生成图片」 */
+const imageGeneratingTurns = computed(() => new Set(imageJobs.value.map((job) => job.turn)))
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let controller: AbortController | null = null
 
@@ -252,6 +258,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
+  dispatchImageEvent({ type: 'leave' })
   stopElapsedTimer()
   disconnect()
 })
@@ -267,6 +274,22 @@ async function persistSave(next: Save): Promise<void> {
   await storage().saveSavesLoose(entries.map((entry) => entry.raw))
 }
 
+/**
+ * 排队的纯决策都走 `reduceImageQueue`：请求入队、发送下一轮不取消、重发抹轮取消对应任务、
+ * 离开页面全部取消。这里只更新页面内的任务表；真实 sd.cpp 任务的取消接口随生图接线再接。
+ */
+function dispatchImageEvent(event: ImageQueueEvent): void {
+  imageJobs.value = reduceImageQueue(imageJobs.value, event).jobs
+}
+
+/**
+ * 玩家点故事 n 的「生图」：排队语义已接（`image-request`），真实生图（LLM 写 prompt、
+ * 本机 sd.cpp 任务、轮询与取消请求）尚未落地 —— 本批不伪造 job id，也不发请求。
+ */
+function requestImage(turn: number): void {
+  void turn
+}
+
 /** 点发送：清空底部输入框，跑这一回合 */
 async function send(): Promise<void> {
   const current = save.value
@@ -274,6 +297,7 @@ async function send(): Promise<void> {
   if (!current || running.value || action === '') return
   // 输入框立刻清空（与乐观气泡同一时刻）；停止 / 出错时再放回去（见 runAction）
   draft.value = ''
+  dispatchImageEvent({ type: 'story-sent' })
   await runAction(current, action, true)
 }
 
@@ -317,13 +341,18 @@ async function confirmResend(): Promise<void> {
   if (target === null || current === null || running.value) return
   let restored: Save
   try {
-    restored = restoreTurn(current, target.turn)
+    const base = restoreTurn(current, target.turn)
+    restored =
+      current.images === undefined
+        ? base
+        : { ...base, images: pruneImagesFromTurn(current.images, target.turn) }
     await persistSave(restored)
   } catch (cause) {
     error.value = asAppError(cause)
     return
   }
   save.value = restored
+  dispatchImageEvent({ type: 'stories-removed', fromTurn: target.turn })
   editing.value = null
   // 这一轮之后的记录已被截掉 ⇒ 它们的展开状态也一起作废，重跑出来的回合默认收起
   pruneExpandedTurns(target.turn)
@@ -493,11 +522,15 @@ function goBack(): void {
           :current-details-expanded="currentDetailsExpanded"
           :editing-turn="editing?.turn ?? null"
           :editing-text="editing?.text ?? ''"
+          :images="save?.images ?? []"
+          :image-enabled="save?.cardSnapshot.imageNode !== undefined"
+          :image-generating-turns="imageGeneratingTurns"
           @edit="startEdit"
           @edit-text="updateEditText"
           @cancel-edit="cancelEdit"
           @resend="requestResend"
           @toggle-details="toggleDetails"
+          @image-generate="requestImage"
         />
 
         <!-- 失败回合自己的详情开关：默认收起，与故事流里每轮的详情互不影响 -->

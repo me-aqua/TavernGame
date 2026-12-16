@@ -32,7 +32,8 @@
  * 空的段落（没有思考、没有工具调用）**不画空框** —— 没发生的事不该占一行。
  */
 import { t } from '../i18n'
-import type { TokenUsage } from '../core/types'
+import { computed } from 'vue'
+import type { SaveImage, TokenUsage } from '../core/types'
 import type { StoryItem } from './types'
 
 const props = withDefaults(
@@ -55,6 +56,12 @@ const props = withDefaults(
     currentTurn?: number | null
     /** 生成中那一回合的详情展开状态 */
     currentDetailsExpanded?: boolean
+    /** 存档里已有的生成图（按 `turn` 挂回对应故事） */
+    images?: SaveImage[]
+    /** 卡上配置了生图节点才显示「生图」按钮（没配置的旧卡保持原样） */
+    imageEnabled?: boolean
+    /** 正在生图的目标故事 n（按钮位置显示「正在生成图片」） */
+    imageGeneratingTurns?: Set<number>
   }>(),
   {
     editingTurn: null,
@@ -64,6 +71,9 @@ const props = withDefaults(
     expandedTurns: () => new Set<number>(),
     currentTurn: null,
     currentDetailsExpanded: false,
+    images: () => [],
+    imageEnabled: false,
+    imageGeneratingTurns: () => new Set<number>(),
   },
 )
 const emit = defineEmits<{
@@ -72,6 +82,7 @@ const emit = defineEmits<{
   'cancel-edit': []
   resend: []
   'toggle-details': [turn: number]
+  'image-generate': [turn: number]
 }>()
 
 /** 这一轮展开没展开（按钮的三个钩子与文案都读它，只有这一个来源） */
@@ -100,6 +111,45 @@ function traceTokens(usage: TokenUsage | null): string {
 /** 回合合计的用量文案：只报总数 */
 function statsTokens(usage: TokenUsage | null): string {
   return usage ? t('play.statsTokens', { count: usage.totalTokens }) : t('play.statsNoTokens')
+}
+
+/** 每一轮最后一条叙事在时间轴里的下标：图挂在那一轮故事正文之后（同一轮多条叙事不重复挂） */
+const lastNarrationIndexByTurn = computed(() => {
+  const last = new Map<number, number>()
+  props.items.forEach((item, index) => {
+    if (item.type === 'narration' && item.turn !== undefined) last.set(item.turn, index)
+  })
+  return last
+})
+
+/** 这一轮的图（保存顺序） */
+function imagesOf(turn: number | undefined): SaveImage[] {
+  if (turn === undefined || props.images.length === 0) return []
+  return props.images.filter((image) => image.turn === turn)
+}
+
+/** 这一轮现在有没有在途的生图请求 */
+function isGenerating(turn: number | undefined): boolean {
+  return turn !== undefined && props.imageGeneratingTurns.has(turn)
+}
+
+/** 同一轮有多条叙事时，按钮与图都挂在最后一条下面（每条故事 n 只有一份入口） */
+function lastNarrationTurn(item: StoryItem, index: number): number | undefined {
+  if (item.type !== 'narration' || item.turn === undefined) return undefined
+  return lastNarrationIndexByTurn.value.get(item.turn) === index ? item.turn : undefined
+}
+
+/** 这一条叙事是不是该挂图的那一条（同一轮的最后一条叙事，且这一轮真有图） */
+function showsImages(item: StoryItem, index: number): boolean {
+  const turn = lastNarrationTurn(item, index)
+  return turn !== undefined && imagesOf(turn).length > 0
+}
+
+/** 点故事 n 的「生图」：只有这一轮最后一条叙事上的按钮会发出请求 */
+function requestImage(item: StoryItem, index: number): void {
+  const turn = lastNarrationTurn(item, index)
+  if (turn === undefined || !props.imageEnabled) return
+  emit('image-generate', turn)
 }
 </script>
 
@@ -132,24 +182,44 @@ function statsTokens(usage: TokenUsage | null): string {
           </button>
         </div>
       </div>
-      <div
-        v-else-if="item.type === 'action' || item.type === 'narration'"
-        class="line"
-        :data-line="item.type"
-        :data-pending-action="item.pending ? 'true' : null"
-      >
-        <span class="line-text">{{ item.text }}</span>
-        <button
-          v-if="item.type === 'action' && item.turn !== undefined"
-          type="button"
-          class="icon action-edit"
-          data-action-edit
-          :disabled="item.editDisabled"
-          :title="item.editDisabled ? t('play.editUnavailable') : t('play.editAction')"
-          :aria-label="item.editDisabled ? t('play.editUnavailable') : t('play.editAction')"
-          @click="requestEdit(item)"
-        ></button>
-      </div>
+      <template v-else-if="item.type === 'action' || item.type === 'narration'">
+        <div
+          class="line"
+          :data-line="item.type"
+          :data-line-turn="item.type === 'narration' ? (item.turn ?? undefined) : undefined"
+          :data-pending-action="item.pending ? 'true' : null"
+        >
+          <span class="line-text">{{ item.text }}</span>
+          <button
+            v-if="item.type === 'action' && item.turn !== undefined"
+            type="button"
+            class="icon action-edit"
+            data-action-edit
+            :disabled="item.editDisabled"
+            :title="item.editDisabled ? t('play.editUnavailable') : t('play.editAction')"
+            :aria-label="item.editDisabled ? t('play.editUnavailable') : t('play.editAction')"
+            @click="requestEdit(item)"
+          ></button>
+          <button
+            v-if="lastNarrationTurn(item, index) !== undefined && imageEnabled"
+            type="button"
+            class="image-generate"
+            :data-image-generate="lastNarrationTurn(item, index)"
+            @click="requestImage(item, index)"
+          >
+            {{ isGenerating(item.turn) ? t('play.imageGenerating') : t('play.imageGenerate') }}
+          </button>
+        </div>
+        <div v-if="showsImages(item, index)" class="story-images">
+          <img
+            v-for="image in imagesOf(item.turn)"
+            :key="image.id"
+            :data-story-image="item.turn"
+            :src="image.src"
+            alt=""
+          />
+        </div>
+      </template>
       <article
         v-else-if="item.type === 'trace'"
         class="trace"
@@ -330,6 +400,32 @@ function statsTokens(usage: TokenUsage | null): string {
 
 .line[data-line='narration'] {
   color: var(--ink);
+}
+
+/* 生图按钮：挂在故事 n 的叙事行里；行动气泡里没有 */
+.image-generate {
+  margin-left: 8px;
+}
+
+/* 已保存的图挂在对应该故事正文之后；同一轮多张并排，保持 3:4 */
+.story-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.story-images img {
+  display: block;
+  width: 240px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
 /* 「生成中……」：一句状态，不是叙事 —— 用弱一档的颜色，不占 data-line 的钩子。

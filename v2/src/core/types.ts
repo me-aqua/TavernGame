@@ -147,6 +147,19 @@ export interface PromptBlock {
   body: string
 }
 
+/**
+ * 独立「生图节点」（本机配图契约 2026-12-16 §1）：不在 `chain` 里、不写状态树、不派生工具。
+ * `reads` 只读状态路径；`historyTurns` 是生图自己的历史窗口（N=0 只看 story n）；
+ * `retryCount` 缺省 = 0；`prompt` 写画风 / 张数 / 分镜。模型预设不进卡，走
+ * `tg2.nodeModels[cardId][IMAGE_NODE_ID]` / `save.nodeModels[IMAGE_NODE_ID]`。
+ */
+export interface CardImageNode {
+  reads: string[]
+  historyTurns: number
+  retryCount?: number
+  prompt: string
+}
+
 /** 面板归属：左表还是右表（由它在哪张列表面决定，没有 `side` 字段） */
 export type PanelList = 'left' | 'right'
 
@@ -203,6 +216,8 @@ export interface Card {
   prompts: PromptBlock[]
   /** 可选：旧卡 / 手写卡缺失 ⇒ 读成两张空表（不迁移、不报错） */
   panels?: PanelTables
+  /** 可选：独立生图节点；旧卡没有这一格 = 合法，不迁移、不强迫补 */
+  imageNode?: CardImageNode
 }
 
 /**
@@ -260,6 +275,13 @@ export interface TurnSnapshot {
   eventCount: number
 }
 
+/** 存档里的一张生成图（本机生成、本机保存）：`turn` = 故事 n（1 基） */
+export interface SaveImage {
+  id: string
+  turn: number
+  src: string
+}
+
 export interface Save {
   schemaVersion: 1
   id: string
@@ -286,6 +308,8 @@ export interface Save {
   failedTurn?: FailedTurn
   /** 最近 50 个成功回合的「行动前」快照；没有这一格 = 旧存档，不能回退到未记录的轮次 */
   snapshots?: TurnSnapshot[]
+  /** 可选：本机生成的图，追加顺序即保存顺序；旧存档没有这一格 = 合法，不迁移 */
+  images?: SaveImage[]
 }
 
 export type Provider = 'openai-compatible' | 'mock'

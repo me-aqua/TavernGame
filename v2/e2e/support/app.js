@@ -17,11 +17,14 @@ import {
   OPENING_PROMPT,
   PRE_INJECT_PROMPT,
   freshCard,
+  IMAGE_NODE_ID,
+  makeImageNode,
   makeCard,
   makeNode,
   makeSave,
   nodeModelsFor,
   turnEvents,
+  withImageNode,
   withPreInjection,
 } from '../../tests/support/fixtures.js'
 
@@ -31,11 +34,14 @@ export {
   OPENING_PROMPT,
   PRE_INJECT_PROMPT,
   freshCard,
+  IMAGE_NODE_ID,
+  makeImageNode,
   makeCard,
   makeNode,
   makeSave,
   nodeModelsFor,
   turnEvents,
+  withImageNode,
   withPreInjection,
 }
 

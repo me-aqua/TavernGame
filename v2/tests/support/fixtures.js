@@ -49,6 +49,27 @@ export const OPENING_PROMPT = { id: 'opening', title: 'opening', body: '' }
 export const PRE_INJECT_PROMPT = { id: 'pre-inject', title: 'pre-inject', body: '' }
 
 /**
+ * 本机配图的独立「生图节点」（2026-12-16 契约）：**不在 `chain` 里**、不写状态。
+ * 卡的字段是可选的 `imageNode`；旧卡没有这一格照样合法（不迁移）。
+ * 模型预设仍住本机映射 `tg2.nodeModels[cardId][IMAGE_NODE_ID]`，不进卡。
+ */
+export const IMAGE_NODE_ID = 'image'
+
+export function makeImageNode(over = {}) {
+  return {
+    reads: [],
+    historyTurns: 2,
+    retryCount: 0,
+    prompt: 'IMAGE_PROMPT',
+    ...over,
+  }
+}
+
+export function withImageNode(card, over = {}) {
+  return { ...card, imageNode: makeImageNode(over) }
+}
+
+/**
  * 给一张卡带上「前置注入」（插在「开场」之后，正文按参数），**并把它开进每个节点的 reads**
  * （当前形状：新卡 / 迁移后的旧卡默认都是开的）。已经带了的卡原样保留，不插第二块；
  * 已经读过它的节点不重复加。调用方可以反复套。

@@ -116,7 +116,7 @@ export function useStoryTimeline(options: StoryTimelineOptions): StoryTimeline {
         return
       }
       if (event.type === 'narration') {
-        timeline.push({ type: 'narration', text: event.text })
+        timeline.push({ type: 'narration', text: event.text, turn: turn === 0 ? undefined : turn })
         return
       }
       if (event.type === 'turnStats') {

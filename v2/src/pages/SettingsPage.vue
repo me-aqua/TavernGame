@@ -11,6 +11,7 @@
  */
 import { onMounted, ref } from 'vue'
 import ErrorPanel from '../components/ErrorPanel.vue'
+import ImageInstallCard from '../components/ImageInstallCard.vue'
 import ModelPresetList from '../components/ModelPresetList.vue'
 import { asAppError, storage } from '../app-context'
 import type { AppError } from '../core/errors'
@@ -126,6 +127,9 @@ function goBack(): void {
     <ErrorPanel v-if="error" :error="error" />
 
     <div class="page-body settings-body">
+      <div class="settings-col panel">
+        <ImageInstallCard />
+      </div>
       <div class="settings-col panel">
         <ModelPresetList
           :presets="presets"

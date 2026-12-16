@@ -11,6 +11,7 @@
  * **节点名**（`[data-node-id]`，点击选中）、**上游读按钮**（`[data-read-upstream]`，只有排在所选节点
  * 前面的节点才有）、**删除按钮**（`[data-node-remove]`，只有所选的那一个是普通节点时才有，最右）。
  * 标题行右侧是**新增普通节点** `[data-node-add]`。
+ * 「工作流」标题与「+」之间是独立「生图节点」入口 `[data-image-node]`（不在链里，不写状态）。
  *
  * 时间与普通节点可以拖拽换序（`[data-node-drag]`）；**输出节点既不是拖源、也不是落点** —— 它固定最后。
  * 落点按目标行中线判前 / 后，插入线 `[data-node-drop-caret]` 同一时刻只有一条。
@@ -32,6 +33,8 @@ const props = defineProps<{
   structureLocked?: boolean
   /** `dragover` 的「这次能不能落」：与 drop 走同一份 core 规则；没有 ⇒ 一律 no-drop */
   canReorder?: (source: string, target: string, placement: 'before' | 'after') => boolean
+  /** 当前选中的是不是独立生图节点（只给按钮一个选中标记，不影响链） */
+  imageSelected?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -40,6 +43,7 @@ const emit = defineEmits<{
   add: []
   remove: [id: string]
   reorder: [source: string, target: string, placement: 'before' | 'after']
+  'select-image': []
 }>()
 
 /** 选中节点的位置：只有排在它前面的节点才是上游（-1 = 什么都没选） */
@@ -142,6 +146,30 @@ function onDragEnd(): void {
       <div class="col-title" data-panel-title>
         <span class="ellipsis">{{ t('editor.workflowTitle') }}</span>
       </div>
+      <button
+        type="button"
+        class="icon panel-head-action image-node"
+        data-image-node
+        :data-selected="imageSelected ? 'true' : 'false'"
+        :title="t('editor.imageNodeTitle')"
+        :aria-label="t('editor.imageNodeTitle')"
+        @click="$emit('select-image')"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <rect
+            x="3"
+            y="5"
+            width="18"
+            height="14"
+            rx="2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          />
+          <circle cx="8.5" cy="10" r="1.5" fill="currentColor" />
+          <path d="M5 17l5-4 3 2 3-3 3 4" fill="none" stroke="currentColor" stroke-width="2" />
+        </svg>
+      </button>
       <button
         v-if="!structureLocked"
         type="button"
@@ -322,5 +350,14 @@ function onDragEnd(): void {
   flex: 1 1 auto;
   min-width: 0;
   font-size: var(--fs3);
+}
+
+/* 图片符号按钮在「+」左边：两者都是绝对定位的标题行操作按钮，别叠在一起 */
+.image-node {
+  right: 36px;
+}
+
+.image-node svg {
+  display: block;
 }
 </style>
