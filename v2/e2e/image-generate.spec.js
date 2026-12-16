@@ -63,6 +63,11 @@ test('点「生图」→ mock provider → 假 sd.cpp → 图写进存档并显�
   await openPlay(page, save)
 
   let polls = 0
+  const loggedPrompts = []
+  await page.route('http://127.0.0.1:1235/**', async (request) => {
+    loggedPrompts.push(request.request().postData() ?? '')
+    return request.fulfill({ status: 204, headers: CORS })
+  })
   await page.route('http://127.0.0.1:1234/**', async (request) => {
     const req = request.request()
     if (req.method() === 'OPTIONS') return request.fulfill({ status: 204, headers: CORS })
@@ -107,6 +112,10 @@ test('点「生图」→ mock provider → 假 sd.cpp → 图写进存档并显�
     { timeout: 10_000 },
   )
   await expect(button, '完成后按钮回到「生图」').toHaveText('生图')
+  expect(
+    loggedPrompts.some((text) => text.includes('IMAGE_PROMPT')),
+    '终端日志没有收到实际 prompt',
+  ).toBe(true)
 
   await page.reload()
   await expect(page.locator('img[data-story-image="1"]')).toHaveCount(1)

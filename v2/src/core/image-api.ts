@@ -13,6 +13,8 @@ import { IMAGE_SIZE } from './image'
 
 /** 本机配图助手的默认地址（安装器固定监听 127.0.0.1:1234） */
 export const IMAGE_SERVER_URL = 'http://127.0.0.1:1234'
+/** 本机助手窗口里的提示词日志 sidecar（仅用于把实际 prompt 打到终端） */
+const IMAGE_PROMPT_LOG_URL = 'http://127.0.0.1:1235/log'
 
 export interface ImageApiOptions {
   /** 测试注入用；缺省 = 全局 fetch */
@@ -43,6 +45,17 @@ export function imageRequestOf(prompt: string): Record<string, unknown> {
     batch_count: 1,
     sample_params: { sample_steps: 8, guidance: { txt_cfg: 1.0 } },
   }
+}
+
+/** 提交前把实际 prompt 发给本机助手窗口的日志服务；没有启动日志服务时静默忽略。 */
+function logPromptToTerminal(prompt: string): void {
+  if (typeof window === 'undefined') return
+  void fetch(IMAGE_PROMPT_LOG_URL, {
+    method: 'POST',
+    mode: 'no-cors',
+    body: prompt,
+    targetAddressSpace: 'loopback',
+  } as RequestInit).catch(() => {})
 }
 
 function upstreamTextOf(cause: unknown): string {
@@ -87,6 +100,7 @@ async function failText(response: Response): Promise<string> {
 
 /** 提交一张生图任务：返回 sd.cpp 的 job id */
 export async function submitImageJob(prompt: string, options: ImageApiOptions = {}): Promise<string> {
+  logPromptToTerminal(prompt)
   const base = (options.baseUrl ?? IMAGE_SERVER_URL).replace(/\/+$/, '')
   const response = await localRequest(
     `${base}/sdcpp/v1/img_gen`,
