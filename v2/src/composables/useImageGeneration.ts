@@ -125,6 +125,10 @@ export function useImageGeneration(options: ImageGenerationOptions) {
       for (const prompt of prompts) {
         if (controller.signal.aborted) throw new AppError('E_ABORTED')
         const jobId = await submitImageJob(prompt, { signal: controller.signal })
+        if (controller.signal.aborted) {
+          cancelJobs([jobId])
+          throw new AppError('E_ABORTED')
+        }
         submitted.push(jobId)
         dispatch({ type: 'image-request', job: { jobId, turn } })
       }
@@ -140,8 +144,11 @@ export function useImageGeneration(options: ImageGenerationOptions) {
         clearTurnJobs(turn, true)
       }
     } finally {
-      controllers.delete(turn)
-      pendingTurns.value = new Set([...pendingTurns.value].filter((item) => item !== turn))
+      // 只清自己这一条：迟到的旧请求不许把同一故事新请求的 controller / 生成态删掉
+      if (controllers.get(turn) === controller) {
+        controllers.delete(turn)
+        pendingTurns.value = new Set([...pendingTurns.value].filter((item) => item !== turn))
+      }
     }
   }
 

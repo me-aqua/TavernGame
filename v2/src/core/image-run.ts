@@ -49,7 +49,7 @@ export function buildImagePrompt({ card, save, turn, imageNode }: ImagePromptInp
 function promptListError(detail?: unknown): AppError {
   return new AppError('E_VALIDATION', {
     message: t('error.imagePrompts'),
-    nextStep: t('next.image'),
+    nextStep: t('next.imagePrompts'),
     detail,
   })
 }

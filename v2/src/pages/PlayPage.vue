@@ -287,8 +287,8 @@ async function persistSave(next: Save): Promise<void> {
 }
 
 /**
- * 存档读改写的串行锁：回合完成、图片追加、重发都在锁里拿**最新**的 save.value 再改。
- * 生图不阻塞剧情：下一轮与迟到的图片同时写同一份存档时，谁也不许把对方冲掉。
+ * 存档读改写的串行锁：回合成功 / 失败、图片追加、重发、面板拖拽都在锁里拿**最新**的
+ * save.value 再改。生图不阻塞剧情：下一轮与迟到的图片同时写同一份存档时，谁也不许把对方冲掉。
  */
 let saveWriteChain: Promise<void> = Promise.resolve()
 /** 串行化存档读改写（回合 / 图片追加 / 重发共用一把写锁） */
@@ -443,27 +443,26 @@ async function runAction(current: Save, action: string, restoreDraft: boolean): 
     if (failure.code !== 'E_ABORTED') {
       error.value = failure
       // 失败回合：turn / tree / events 一个字不动，只落这一格（行动 / 错误 / 已收到的正文 / 读数）
-      const failed: Save = keepLatestImages(
-        {
-          ...base,
-          failedTurn: {
-            action,
-            at: new Date().toISOString(),
-            error: { code: failure.code, message: failure.message, nextStep: failure.nextStep },
-            events: liveEvents.value,
-            text: streaming.value,
-          },
-        },
-        save.value,
-      )
+      const failedTurn: NonNullable<Save['failedTurn']> = {
+        action,
+        at: new Date().toISOString(),
+        error: { code: failure.code, message: failure.message, nextStep: failure.nextStep },
+        events: liveEvents.value,
+        text: streaming.value,
+      }
+      let wrote = false
       try {
-        validateSave(failed)
-        await persistSave(failed)
+        await updateSave((latest) => {
+          const failed: Save = { ...latest, failedTurn }
+          validateSave(failed)
+          return failed
+        })
+        wrote = true
       } catch (persistCause) {
         // 失败槽写不进盘就只留在内存里（盘上仍是上一回合），并把写盘错误报出来
         error.value = asAppError(persistCause)
       }
-      save.value = failed
+      if (!wrote && save.value !== null) save.value = { ...save.value, failedTurn }
     }
     // 停止 / 出错：把刚发出去的那句放回输入框（发送那条路才有；重发不碰底部输入框）
     if (restoreDraft && draft.value === '') draft.value = action

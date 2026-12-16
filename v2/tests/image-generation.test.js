@@ -2,17 +2,47 @@
  * 本机配图 slice 2 的纯件：提示词解析、请求映射、本机服务状态机（假 fetch，不发网络）。
  */
 import { describe, expect, it } from 'vitest'
+import { ref } from 'vue'
 import { makeCard, makeSave, MOCK_PRESET, turnEvents, withImageNode } from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
 const loadRun = () => loadModule('core/image-run.ts', () => import('../src/core/image-run.ts'))
 const loadApi = () => loadModule('core/image-api.ts', () => import('../src/core/image-api.ts'))
+const loadGeneration = () =>
+  loadModule('composables/useImageGeneration.ts', () => import('../src/composables/useImageGeneration.ts'))
 
 const json = (status, body) =>
   new globalThis.Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+
+async function waitFor(predicate, label) {
+  for (let index = 0; index < 200; index += 1) {
+    if (predicate()) return
+    await Promise.resolve()
+  }
+  throw new Error(`timeout: ${label}`)
+}
+
+function generationSetup() {
+  const card = withImageNode(makeCard(), {
+    reads: ['1'],
+    historyTurns: 0,
+    retryCount: 0,
+    prompt: 'NODE_IMAGE_PROMPT',
+  })
+  const save = ref(makeSave(card, { turn: 1, events: turnEvents(1, 'ACT_ONE', 'STORY_ONE') }))
+  const presets = ref([MOCK_PRESET])
+  const nodePresets = ref({})
+  const error = ref(null)
+  const updateSave = async (mutate) => {
+    const next = mutate(save.value)
+    if (next !== null) save.value = next
+    return next
+  }
+  return { card, save, presets, nodePresets, error, updateSave }
+}
 
 describe('生图提示词：解析只认 JSON 字符串数组', () => {
   it('纯 JSON 数组 / 代码块包住的数组都能解析，并 trim 每项', async () => {
@@ -137,5 +167,90 @@ describe('生图节点提示词：历史窗口 + 只读状态 + 节点提示词'
     })
     expect(prompts.length).toBeGreaterThan(0)
     expect(prompts.every((prompt) => typeof prompt === 'string' && prompt !== '')).toBe(true)
+  })
+})
+
+describe('手工生图的取消窗口与请求身份（slice 2 评审修正）', () => {
+  it('提交 img_gen 期间被取消：拿到 job id 后立刻取消，生成态不残留', async () => {
+    const { useImageGeneration } = await loadGeneration()
+    const setup = generationSetup()
+    const calls = []
+    let releaseSubmit = null
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url) => {
+      calls.push(String(url))
+      if (String(url).endsWith('/sdcpp/v1/img_gen')) {
+        await new Promise((resolve) => {
+          releaseSubmit = resolve
+        })
+        return json(202, { id: 'job-late', status: 'queued' })
+      }
+      if (String(url).includes('/sdcpp/v1/jobs/job-late/cancel')) return json(200, {})
+      throw new Error(`unexpected ${url}`)
+    }
+    try {
+      const gen = useImageGeneration(setup)
+      const pending = gen.requestImage(1)
+      await waitFor(() => releaseSubmit !== null, 'submit started')
+      gen.notifyStoriesRemoved(1)
+      releaseSubmit()
+      await pending
+      await waitFor(
+        () => calls.some((url) => url.includes('/sdcpp/v1/jobs/job-late/cancel')),
+        'cancel called',
+      )
+      expect(gen.generatingTurns.value.size).toBe(0)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('迟到的旧请求不清掉同一故事新请求的生成态', async () => {
+    const { useImageGeneration } = await loadGeneration()
+    const setup = generationSetup()
+    let submitCount = 0
+    let releaseFirst = null
+    let releaseSecond = null
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/sdcpp/v1/img_gen')) {
+        submitCount += 1
+        const index = submitCount
+        await new Promise((resolve) => {
+          if (index === 1) releaseFirst = resolve
+          else releaseSecond = resolve
+        })
+        return json(202, { id: index === 1 ? 'job-a' : 'job-b', status: 'queued' })
+      }
+      if (String(url).includes('/cancel')) return json(200, {})
+      if (String(url).includes('/sdcpp/v1/jobs/job-b')) {
+        return json(200, {
+          id: 'job-b',
+          status: 'completed',
+          result: { output_format: 'png', images: [{ b64_json: 'AAAA' }] },
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    }
+    try {
+      const gen = useImageGeneration(setup)
+      const first = gen.requestImage(1)
+      await waitFor(() => releaseFirst !== null, 'first submit started')
+      gen.notifyStoriesRemoved(1)
+      const second = gen.requestImage(1)
+      await waitFor(() => releaseSecond !== null, 'second submit started')
+      releaseFirst()
+      await first
+      expect(gen.generatingTurns.value.has(1)).toBe(true)
+      releaseSecond()
+      await second
+      expect(gen.generatingTurns.value.has(1)).toBe(false)
+      expect(setup.save.value.images[0]).toMatchObject({
+        turn: 1,
+        src: 'data:image/png;base64,AAAA',
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })

@@ -414,6 +414,7 @@
   "error.imageService": "本机配图服务没有回应",
   "error.imageJobFailed": "本机配图没有生成成功",
   "next.image": "先启动桌面上的「TavernGame 本机配图助手」，再重新点一次生图",
+  "next.imagePrompts": "检查生图节点的模型预设后重新点一次生图",
   "next.timeout": "检查网络后重发这一回合；还不行就去设置页换一个模型或 Base URL",
   "next.settings": "去设置页检查 Key 与 Base URL",
   "next.home": "刷新页面重试",
