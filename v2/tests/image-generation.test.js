@@ -140,6 +140,36 @@ describe('本机 sd.cpp 客户端（假 fetch）', () => {
 })
 
 describe('生图节点提示词：历史窗口 + 只读状态 + 节点提示词', () => {
+  it('点第 3 轮时状态取第 3 轮结束（第 4 轮开始前）的快照，不带第 5 轮状态', async () => {
+    const { buildImagePrompt } = await loadRun()
+    const card = withImageNode(makeCard(), { reads: ['1'], historyTurns: 1, prompt: 'NODE_IMAGE_PROMPT' })
+    const events = [
+      ...turnEvents(1, 'ACT_ONE', 'STORY_ONE'),
+      ...turnEvents(2, 'ACT_TWO', 'STORY_TWO'),
+      ...turnEvents(3, 'ACT_THREE', 'STORY_THREE'),
+      ...turnEvents(4, 'ACT_FOUR', 'STORY_FOUR'),
+      ...turnEvents(5, 'ACT_FIVE', 'STORY_FIVE'),
+    ]
+    const snapshot = (turn, value) => ({ turn, tree: { 1: value }, eventCount: (turn - 1) * 2 })
+    const save = makeSave(card, {
+      turn: 5,
+      tree: { 1: 'STATE_AFTER_5' },
+      events,
+      snapshots: [
+        snapshot(1, 'STATE_BEFORE_1'),
+        snapshot(2, 'STATE_AFTER_1'),
+        snapshot(3, 'STATE_AFTER_2'),
+        snapshot(4, 'STATE_AFTER_3'),
+        snapshot(5, 'STATE_AFTER_4'),
+      ],
+    })
+    const prompt = buildImagePrompt({ card, save, turn: 3, imageNode: card.imageNode })
+    expect(prompt).toContain('STATE_AFTER_3')
+    expect(prompt).not.toContain('STATE_AFTER_5')
+    expect(prompt).not.toContain('STORY_FIVE')
+    expect(prompt).not.toContain('ACT_FIVE')
+  })
+
   it('读到的公共提示词正文进提示词；没读到的正文不进', async () => {
     const { buildImagePrompt } = await loadRun()
     const card = withImageNode(makeCard(), {

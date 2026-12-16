@@ -12,6 +12,7 @@ import { AppError } from './errors'
 import { imageHistoryWindow } from './image'
 import { resolveRefTree, stateLinesOf } from './prompt'
 import { PRE_INJECT_PROMPT_ID } from './schema'
+import { snapshotForTurn } from './snapshots'
 import type { Card, CardImageNode, Preset, Save, TimeMode } from './types'
 
 export interface ImagePromptInput {
@@ -31,7 +32,10 @@ export function buildImagePrompt({ card, save, turn, imageNode }: ImagePromptInp
       blocks.push(`<${t('prompt.publicBlock', { title: prompt.title })}>\n${prompt.body}`)
     }
   }
-  const stateLines = stateLinesOf(card, resolveRefTree(card, save.tree), imageNode.reads)
+  // 点历史故事 n 时，状态必须停在那一轮结束（= 第 n+1 轮开始前）；直接读 save.tree 会把
+  // 后面几轮的状态带进来。当前最新轮没有下一轮快照，才回退到 save.tree。
+  const stateTree = snapshotForTurn(save, turn + 1)?.tree ?? save.tree
+  const stateLines = stateLinesOf(card, resolveRefTree(card, stateTree), imageNode.reads)
   if (stateLines.length > 0) blocks.push(`<${t('prompt.stateBlock')}>\n${stateLines.join('\n')}`)
 
   const history = imageHistoryWindow({ events: save.events, turn, historyTurns: imageNode.historyTurns })
