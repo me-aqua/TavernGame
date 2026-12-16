@@ -649,7 +649,9 @@ test.describe('中栏原行为不变（契约 §5.1 / §8.4-3）', () => {
     await page.locator('[data-action-input]').fill('act one')
     await page.locator('[data-send]').click()
     await expect(page.locator('[data-turn]')).toHaveText('1', { timeout: 15_000 })
-    await expect(page.locator('[data-line="narration"]').last()).toHaveText(narrationOf(1, 'act one'))
+    await expect(page.locator('[data-line="narration"]').last().locator('.line-text')).toHaveText(
+      narrationOf(1, 'act one'),
+    )
     await expect(page.locator('[data-stop]')).toHaveCount(0)
 
     // 跑完一回合：合计行出现，详情按钮在它自己的行里、默认收起
