@@ -187,7 +187,7 @@ function validateChain(card: Card): void {
 
 /**
  * 独立生图节点（§1）：形状坏 ⇒ `E_VALIDATION`；历史回合 / 重试次数与链节点同一把尺 ⇒ `E_CHAIN`。
- * 没有这一格是旧卡，合法；`reads` 只认状态权限引用（不含公共提示词）。
+ * 没有这一格是旧卡，合法；`reads` 可以引用状态路径，也可以引用公共提示词块（与链节点同一把尺）。
  */
 function validateImageNode(card: Card): void {
   const node = card.imageNode
@@ -196,7 +196,10 @@ function validateImageNode(card: Card): void {
   requireArray(node.reads, 'card.imageNode.reads').forEach((ref) =>
     requireString(ref, 'card.imageNode.reads'),
   )
-  const known = (ref: string) => elementOfPath(card.state, ref) !== undefined || isFieldRef(card.state, ref)
+  const known = (ref: string) =>
+    elementOfPath(card.state, ref) !== undefined ||
+    isFieldRef(card.state, ref) ||
+    card.prompts.some((prompt) => prompt.id === ref)
   for (const ref of node.reads) {
     if (!known(ref)) throw badField('card.imageNode.reads')
   }

@@ -18,6 +18,7 @@ import {
   makeNode,
   MOCK_PRESET,
   MOCK_PRESET_B,
+  promptRead,
   readStorage,
   route,
   saveCard,
@@ -164,5 +165,55 @@ test.describe('生图节点保存：写卡不写链、模型预设走本机映�
       historyTurns: 2,
     })
     expect(saved.imageNode.reads).toEqual([])
+  })
+})
+
+test.describe('生图节点：公共提示词读眼睛与选中态', () => {
+  test('选中生图节点：aria-pressed=true，右栏读 / 注入眼睛改 imageNode.reads', async ({ page }) => {
+    const card = baseCard({
+      imageNode: makeImageNode({ reads: ['1'], historyTurns: 1, retryCount: 0 }),
+    })
+    await openEditor(page, card)
+    const imageButton = page.locator(`${STRIP} [data-image-node]`)
+    await expect(imageButton).toHaveAttribute('aria-pressed', 'false')
+    await imageButton.click()
+    await expect(imageButton).toHaveAttribute('aria-pressed', 'true')
+
+    const readEye = page.locator(promptRead('pr2'))
+    await expect(readEye, '选中生图节点后右栏必须有公共提示词读眼睛').toBeVisible()
+    await expect(readEye).toHaveAttribute('data-on', 'false')
+    await readEye.click()
+    await expect(readEye).toHaveAttribute('data-on', 'true')
+
+    const inject = page.locator('[data-prompt-block="pre-inject"] [data-prompt-inject]')
+    await expect(inject, '选中生图节点后前置注入块必须有【注入】开关').toBeVisible()
+    await expect(inject).toHaveAttribute('data-on', 'false')
+    await inject.click()
+    await expect(inject).toHaveAttribute('data-on', 'true')
+
+    await saveCard(page)
+    const saved = (await readStorage(page, KEYS.cards)).find((item) => item.id === CARD_ID)
+    expect(saved.imageNode.reads).toEqual(expect.arrayContaining(['1', 'pr2', 'pre-inject']))
+    for (const node of saved.chain) {
+      expect(node.reads, `链节点 ${node.id} 的 reads 被生图节点的眼睛改动了`).not.toContain('pr2')
+    }
+  })
+
+  test('链节点的公共提示词读眼睛照旧：改的是链节点 reads，不是 imageNode.reads', async ({ page }) => {
+    const card = baseCard({
+      imageNode: makeImageNode({ reads: ['1'], historyTurns: 1, retryCount: 0 }),
+    })
+    await openEditor(page, card)
+    await page.locator(`${STRIP} [data-image-node]`).click()
+    await page.locator('[data-node-id="output"]').click()
+    const readEye = page.locator(promptRead('pr1'))
+    await expect(readEye).toHaveAttribute('data-on', 'true')
+    await readEye.click()
+    await expect(readEye).toHaveAttribute('data-on', 'false')
+
+    await saveCard(page)
+    const saved = (await readStorage(page, KEYS.cards)).find((item) => item.id === CARD_ID)
+    expect(saved.chain.find((node) => node.id === 'output').reads).not.toContain('pr1')
+    expect(saved.imageNode.reads).toEqual(['1'])
   })
 })

@@ -3,7 +3,16 @@
  */
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
-import { makeCard, makeSave, MOCK_PRESET, turnEvents, withImageNode } from './support/fixtures.js'
+import { t } from '../src/i18n.ts'
+import {
+  makeCard,
+  makeSave,
+  MOCK_PRESET,
+  PRE_INJECT_PROMPT,
+  turnEvents,
+  withImageNode,
+  withPreInjection,
+} from './support/fixtures.js'
 import { loadModule } from './support/load.js'
 
 const loadRun = () => loadModule('core/image-run.ts', () => import('../src/core/image-run.ts'))
@@ -131,6 +140,35 @@ describe('本机 sd.cpp 客户端（假 fetch）', () => {
 })
 
 describe('生图节点提示词：历史窗口 + 只读状态 + 节点提示词', () => {
+  it('读到的公共提示词正文进提示词；没读到的正文不进', async () => {
+    const { buildImagePrompt } = await loadRun()
+    const card = withImageNode(makeCard(), {
+      reads: ['pr1'],
+      historyTurns: 0,
+      prompt: 'NODE_IMAGE_PROMPT',
+    })
+    const save = makeSave(card, { turn: 1, events: turnEvents(1, 'ACT_ONE', 'STORY_ONE') })
+    const prompt = buildImagePrompt({ card, save, turn: 1, imageNode: card.imageNode })
+    expect(prompt).toContain('<公共提示词·tone>\nBODY_ONE')
+    expect(prompt).not.toContain('BODY_TWO')
+  })
+
+  it('pre-inject 在 reads 里也不作为普通公共提示词进 user 提示词（普通块照旧在）', async () => {
+    const { buildImagePrompt } = await loadRun()
+    const card = withImageNode(withPreInjection(makeCard(), 'IMAGE_PRELUDE_BODY'), {
+      reads: ['pr1', PRE_INJECT_PROMPT.id],
+      historyTurns: 0,
+      prompt: 'NODE_IMAGE_PROMPT',
+    })
+    const save = makeSave(card, { turn: 1, events: turnEvents(1, 'ACT_ONE', 'STORY_ONE') })
+    const prompt = buildImagePrompt({ card, save, turn: 1, imageNode: card.imageNode })
+    expect(prompt, '注入正文被拼进了 user 提示词').not.toContain('IMAGE_PRELUDE_BODY')
+    expect(prompt, '注入块连公共提示词标记都不该出现').not.toContain(
+      t('prompt.publicBlock', { title: PRE_INJECT_PROMPT.title }),
+    )
+    expect(prompt, '阳性对照：读到的普通块必须在').toContain('BODY_ONE')
+  })
+
   it('N=0 只带 story n；N=1 带 story n-1 + action n + story n；状态只读不写', async () => {
     const { buildImagePrompt } = await loadRun()
     const events = [...turnEvents(1, 'ACT_ONE', 'STORY_ONE'), ...turnEvents(2, 'ACT_TWO', 'STORY_TWO')]

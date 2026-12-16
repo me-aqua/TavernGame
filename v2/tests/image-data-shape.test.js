@@ -76,6 +76,12 @@ describe('生图节点：旧卡兼容与正向控制', () => {
     expect(card.chain.some((node) => node.id === IMAGE_NODE_ID)).toBe(false)
     expect(() => validateCard(card)).not.toThrow()
   })
+
+  it('reads 可以读公共提示词块（与状态引用混在同一数组里）', async () => {
+    const { validateCard } = await loadSchema()
+    const card = imageCard({ reads: ['1', 'pr1', 'pr2'] })
+    expect(() => validateCard(card)).not.toThrow()
+  })
 })
 
 describe('生图节点：形状不对要拦', () => {
@@ -91,6 +97,10 @@ describe('生图节点：形状不对要拦', () => {
     expect(reads).toBeDefined()
     expect((await cardRejectionOf({ ...makeCard(), imageNode: missingReads })).code).toBe('E_VALIDATION')
     expect((await cardRejectionOf(imageCard({ reads: ['9'] }))).code).toBe('E_VALIDATION')
+  })
+
+  it('reads 里有不存在的公共提示词 id ⇒ E_VALIDATION', async () => {
+    expect((await cardRejectionOf(imageCard({ reads: ['pr9'] }))).code).toBe('E_VALIDATION')
   })
 
   it('prompt 不是字符串 ⇒ E_VALIDATION', async () => {

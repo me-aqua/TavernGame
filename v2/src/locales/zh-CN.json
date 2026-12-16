@@ -207,7 +207,7 @@
   "prompt.toolBefore": "前：",
   "prompt.toolAfter": "后：",
   "prompt.nodeBlock": "节点提示词",
-  "image.promptFormat": "按作者提示词的要求，只返回一个 JSON 字符串数组，每项是一条可直接用于生图的完整提示词；不要输出解释或别的文字。",
+  "image.promptFormat": "根据以上要求，返回一个 JSON 字符串数组，每项是一条用于发送给文生图模型的完整提示词。默认包含1条绘图提示词，除非以上指令中对生图数量另有要求。不要输出解释或别的文字。",
   "prompt.retryBlock": "工具执行失败",
   "prompt.retryTool": "工具：{tool}",
   "prompt.retryPath": "路径：{path}",

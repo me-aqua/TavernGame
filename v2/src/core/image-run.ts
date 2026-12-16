@@ -3,13 +3,15 @@
  * 解析生图提示词 JSON 数组。这里不碰本地图片服务（那是 `image-api.ts`）。
  *
  * 历史窗口只走 `imageHistoryWindow`（story n + 最近 N 条行动 + 前 N 条故事）；
- * 状态只读 `imageNode.reads`，用与普通节点同一份状态投影；节点提示词原样放进提示词。
+ * 状态只读 `imageNode.reads`，用与普通节点同一份状态投影；读到的公共提示词块正文进提示词，
+ * `pre-inject` 不进 user 文本、当调用 provider 的 `preInjection`；节点提示词原样放进提示词。
  */
 import { t } from '../i18n'
 import { PROVIDER_TIMEOUT_MS, startDeadline } from './deadline'
 import { AppError } from './errors'
 import { imageHistoryWindow } from './image'
 import { resolveRefTree, stateLinesOf } from './prompt'
+import { PRE_INJECT_PROMPT_ID } from './schema'
 import type { Card, CardImageNode, Preset, Save, TimeMode } from './types'
 
 export interface ImagePromptInput {
@@ -19,9 +21,16 @@ export interface ImagePromptInput {
   imageNode: CardImageNode
 }
 
-/** 生图节点这一轮的完整提示词：状态（只读）→ 历史窗口 → 作者节点提示词 → JSON 数组要求 */
+/** 生图节点这一轮的完整提示词：公共提示词 → 状态（只读）→ 历史窗口 → 作者节点提示词 → JSON 数组要求 */
 export function buildImagePrompt({ card, save, turn, imageNode }: ImagePromptInput): string {
   const blocks: string[] = []
+  // 公共提示词：一块一个标记；正文为空的不留标记。`pre-inject` 不进 user 文本（见 generateImagePrompts）
+  for (const prompt of card.prompts) {
+    if (prompt.id === PRE_INJECT_PROMPT_ID) continue
+    if (imageNode.reads.includes(prompt.id) && prompt.body !== '') {
+      blocks.push(`<${t('prompt.publicBlock', { title: prompt.title })}>\n${prompt.body}`)
+    }
+  }
   const stateLines = stateLinesOf(card, resolveRefTree(card, save.tree), imageNode.reads)
   if (stateLines.length > 0) blocks.push(`<${t('prompt.stateBlock')}>\n${stateLines.join('\n')}`)
 
@@ -96,6 +105,9 @@ export async function generateImagePrompts({
 }: ImagePromptInput & { preset: Preset; signal?: AbortSignal }): Promise<string[]> {
   const prompt = buildImagePrompt({ card, save, turn, imageNode })
   const retryCount = imageNode.retryCount ?? 0
+  const preInjection = imageNode.reads.includes(PRE_INJECT_PROMPT_ID)
+    ? (card.prompts.find((block) => block.id === PRE_INJECT_PROMPT_ID)?.body ?? '')
+    : ''
   let lastError: unknown = promptListError({ body: 'no attempt' })
   for (let attempt = 0; attempt <= retryCount; attempt += 1) {
     if (signal?.aborted) throw new AppError('E_ABORTED')
@@ -112,6 +124,7 @@ export async function generateImagePrompts({
           const reply = await callProvider({
             preset,
             prompt,
+            preInjection,
             tools: [],
             timeMode: timeModeOf(card),
             streaming: false,

@@ -27,6 +27,20 @@ test.describe('设置页 · 本机 AI 配图卡', () => {
     await expect(card.locator('[data-image-recheck]')).toHaveCount(0)
   })
 
+  test('下载入口是真实的 zip 链接（不是死按钮）', async ({ page }) => {
+    await openSettings(page)
+    const link = page.locator('[data-image-install] [data-image-download]')
+    await expect(link).toHaveCount(1)
+    await expect(link).toHaveRole('link')
+    const href = await link.evaluate((element) => element.href)
+    expect(href, '下载入口没有 href').toBeTruthy()
+    expect(href.endsWith('/TavernGame/downloads/TavernGame-Image-Helper.zip')).toBe(true)
+    const response = await page.request.get(href)
+    expect(response.status(), '助手 zip 取不到（下载链接是死的）').toBe(200)
+    const body = await response.body()
+    expect(body.subarray(0, 2).toString('latin1'), '下到的不是 zip').toBe('PK')
+  })
+
   test('没有测试图 / 自动配图 / 画风 / 张数 / 保存配图 / 导入导出，也没有说明性小字', async ({ page }) => {
     await openSettings(page)
     const card = page.locator('[data-image-install]')

@@ -3,7 +3,8 @@
  * 同一时刻只亮一个。独立生图节点不在 `chain` 里，单独一个选择位（`selectedImage`）。
  *
  * 生图节点的草稿改动（`patchImage`）与只读状态树的眼睛（`toggleStateRead` / `stateNode`）也住在这里：
- * 选中它时左栏只画读眼睛（合成节点 `type: 'output'` 不画写眼睛），读眼睛写 `imageNode.reads`。
+ * 选中它时左栏只画读眼睛（合成节点 `type: 'output'` 不画写眼睛），读眼睛写 `imageNode.reads`；
+ * 右栏公共提示词的眼睛 / 注入开关（`togglePromptRead`）也写这一格。
  * 旧卡没有 `imageNode`：作者点开生图节点时才在草稿里补默认配置，保存才落盘。
  */
 import { computed, ref } from 'vue'
@@ -106,6 +107,12 @@ export function useEditorSelection(options: EditorSelectionOptions) {
     else options.toggleRef('reads', code, tri)
   }
 
+  /** 右栏公共提示词的眼睛 / 注入开关：选中生图节点时改 `imageNode.reads`，否则照旧改链节点 */
+  function togglePromptRead(id: string): void {
+    if (selectedImage.value) toggleImageRead(id)
+    else options.toggleRef('reads', id)
+  }
+
   /**
    * 左栏眼睛读的节点：选中生图节点时给它一个**只读**的合成节点（`output` 不画写眼睛），
    * `reads` 读 `imageNode.reads`；其余时候照旧是所选链节点。
@@ -141,6 +148,7 @@ export function useEditorSelection(options: EditorSelectionOptions) {
     selectImageNode,
     patchImage,
     toggleStateRead,
+    togglePromptRead,
     stateNode,
   }
 }

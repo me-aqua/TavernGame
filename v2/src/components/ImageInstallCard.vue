@@ -11,6 +11,9 @@ import { t } from '../i18n'
 
 type ImageInstallStatus = 'not-installed' | 'not-connected' | 'connected'
 
+/** 助手 zip 在 Vite `public/` 下，跟着 `base` 走（本地与线上都是 `/TavernGame/`） */
+const downloadHref = `${import.meta.env.BASE_URL}downloads/TavernGame-Image-Helper.zip`
+
 const props = withDefaults(defineProps<{ status?: ImageInstallStatus }>(), {
   status: 'not-installed',
 })
@@ -29,9 +32,9 @@ const statusKey = computed(() => {
       <span data-image-status>{{ t(statusKey) }}</span>
     </div>
     <div class="actions">
-      <button v-if="status === 'not-installed'" type="button" data-image-download>
+      <a v-if="status === 'not-installed'" class="download" data-image-download :href="downloadHref" download>
         {{ t('settings.imageDownload') }}
-      </button>
+      </a>
       <button v-else-if="status === 'not-connected'" type="button" data-image-recheck>
         {{ t('settings.imageRecheck') }}
       </button>
@@ -50,5 +53,25 @@ const statusKey = computed(() => {
   display: flex;
   gap: 8px;
   padding: 8px;
+}
+
+/* 与全局 button 同一套外形（高度 / 圆角 / 字号 / 边框），因为它是下载链接不是按钮 */
+.download {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  height: var(--control-h);
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--fs2);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.download:hover {
+  border-color: var(--accent);
 }
 </style>

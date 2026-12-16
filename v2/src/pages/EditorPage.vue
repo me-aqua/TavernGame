@@ -158,6 +158,7 @@ const {
   selectImageNode,
   patchImage,
   toggleStateRead,
+  togglePromptRead,
   stateNode,
 } = useEditorSelection({
   current: () => card.value,
@@ -523,12 +524,20 @@ function requestRemovePrompt(id: string): void {
   if (!isPinnedPrompt(id)) pending.value = { kind: 'prompt', id }
 }
 
-/** 提示词块真的删掉：同样要把它从每个节点的 `reads` 里摘掉 */
+/** 提示词块真的删掉：同样要把它从每个节点（含生图节点）的 `reads` 里摘掉 */
 function removePrompt(id: string): void {
   updateCard((current) => ({
     ...current,
     prompts: current.prompts.filter((prompt) => prompt.id !== id),
     chain: current.chain.map((node) => ({ ...node, reads: node.reads.filter((ref0) => ref0 !== id) })),
+    ...(current.imageNode === undefined
+      ? {}
+      : {
+          imageNode: {
+            ...current.imageNode,
+            reads: current.imageNode.reads.filter((ref0) => ref0 !== id),
+          },
+        }),
   }))
   if (selectedPromptId.value === id) selectedPromptId.value = null
 }
@@ -706,11 +715,11 @@ function goBack(): void {
         <PromptList
           :prompts="card.prompts"
           :selected-id="selectedPromptId"
-          :node="selectedNode"
+          :node="stateNode"
           @add="addPrompt"
           @select="selectPrompt"
           @remove="requestRemovePrompt"
-          @toggle-read="(id) => toggleRef('reads', id)"
+          @toggle-read="togglePromptRead"
           @reorder="reorderPromptBlock"
           :can-reorder="canReorderPromptBlock"
         />

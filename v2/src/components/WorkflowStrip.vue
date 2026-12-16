@@ -151,6 +151,7 @@ function onDragEnd(): void {
         class="icon panel-head-action image-node"
         data-image-node
         :data-selected="imageSelected ? 'true' : 'false'"
+        :aria-pressed="imageSelected ? 'true' : 'false'"
         :title="t('editor.imageNodeTitle')"
         :aria-label="t('editor.imageNodeTitle')"
         @click="$emit('select-image')"
