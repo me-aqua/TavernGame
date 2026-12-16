@@ -1,6 +1,6 @@
 /**
  * 对话页的手动生图（slice 2）：点故事 n 的「生图」→ 生图节点（独立 LLM 调用）→
- * 每条生图提示词一个本机 sd.cpp 任务（队列语义走 `reduceImageQueue`）→ 轮询 → 把图追加进存档。
+ * 每条生图提示词一个本机 sd.cpp 任务（队列语义走 `reduceImageQueue`）→ 轮询 → **整批替换**该故事旧图。
  *
  * 页面只持有这份状态；任务与取消的纯决策在 `core/image.ts`，HTTP 在 `core/image-api.ts`，
  * 提示词组装 / 解析 / 重试在 `core/image-run.ts`。并发提交按故事号挡住，一轮请求全完成 /
@@ -63,14 +63,19 @@ export function useImageGeneration(options: ImageGenerationOptions) {
     return actions >= turn
   }
 
-  /** 把一张图追加进当前存档并落盘（写锁里读最新存档；目标故事被抹掉就不写） */
-  async function appendImage(turn: number, src: string): Promise<void> {
-    const image = { id: crypto.randomUUID(), turn, src }
+  /**
+   * 把这一轮新生成的一批图写回当前存档：**替换**该故事旧图（不是追加）。
+   * 整批成功后才写；写锁里读最新存档，目标故事被抹掉就不写。
+   */
+  async function replaceTurnImages(turn: number, srcs: string[]): Promise<void> {
+    if (srcs.length === 0) return
+    const images = srcs.map((src) => ({ id: crypto.randomUUID(), turn, src }))
     await options.updateSave((latest) => {
       if (!storyExists(latest, turn)) return null
+      const kept = (latest.images ?? []).filter((image) => image.turn !== turn)
       return {
         ...latest,
-        images: [...(latest.images ?? []), image],
+        images: [...kept, ...images],
         updatedAt: new Date().toISOString(),
       }
     })
@@ -132,12 +137,14 @@ export function useImageGeneration(options: ImageGenerationOptions) {
         submitted.push(jobId)
         dispatch({ type: 'image-request', job: { jobId, turn } })
       }
+      const produced: string[] = []
       for (const jobId of submitted) {
         if (controller.signal.aborted) throw new AppError('E_ABORTED')
         const urls = await waitForImageJob(jobId, { signal: controller.signal })
-        for (const src of urls) await appendImage(turn, src)
+        produced.push(...urls)
         jobs.value = jobs.value.filter((job) => job.jobId !== jobId)
       }
+      await replaceTurnImages(turn, produced)
     } catch (cause) {
       if (!controller.signal.aborted) {
         options.error.value = asAppError(cause)

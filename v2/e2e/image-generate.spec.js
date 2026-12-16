@@ -19,6 +19,7 @@ import {
 const CARD_ID = 'c-image-gen'
 const SAVE_ID = 's-image-gen'
 const IMG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const IMG2 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK5cAAAAAElFTkSuQmCC'
 const CORS = {
   'Access-Control-Allow-Origin': 'http://localhost:4176',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
@@ -125,6 +126,56 @@ test('本机服务 500：显示中文错误，按钮回到「生图」', async (
   await expect(page.locator('[data-error]')).toContainText(/[\u4e00-\u9fff]/)
   await expect(button).toHaveText('生图')
   await expect(page.locator('[data-line="narration"]')).toHaveCount(2)
+})
+
+test('同一故事再次生图：新图替换旧图，不是越攒越多；刷新后也只有新图', async ({ page }) => {
+  const save = saveOf(card())
+  await openPlay(page, save)
+
+  let submitted = 0
+  await page.route('http://127.0.0.1:1234/**', async (request) => {
+    const req = request.request()
+    if (req.method() === 'OPTIONS') return request.fulfill({ status: 204, headers: CORS })
+    if (req.url().endsWith('/sdcpp/v1/img_gen')) {
+      submitted += 1
+      return request.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        headers: CORS,
+        body: JSON.stringify({ id: `job-${submitted}`, status: 'queued' }),
+      })
+    }
+    if (req.url().includes('/cancel')) {
+      return request.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: '{}' })
+    }
+    const job = req.url().match(/\/jobs\/(job-\d+)$/)?.[1] ?? 'job-1'
+    return request.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: CORS,
+      body: JSON.stringify({
+        id: job,
+        status: 'completed',
+        result: { output_format: 'png', images: [{ b64_json: job === 'job-1' ? IMG : IMG2 }] },
+      }),
+    })
+  })
+
+  const button = page.locator('[data-image-generate="1"]')
+  const images = page.locator('img[data-story-image="1"]')
+  await button.click()
+  await expect(images).toHaveCount(1)
+  await expect(images).toHaveAttribute('src', `data:image/png;base64,${IMG}`)
+  await expect(button).toHaveText('生图')
+
+  await button.click()
+  await expect(images).toHaveCount(1)
+  await expect(images).toHaveAttribute('src', `data:image/png;base64,${IMG2}`)
+  await expect(button).toHaveText('生图')
+
+  await page.reload()
+  await expect(images).toHaveCount(1)
+  await expect(images).toHaveAttribute('src', `data:image/png;base64,${IMG2}`)
 })
 
 test('离开对话页（返回）：在途任务调 POST cancel', async ({ page }) => {
