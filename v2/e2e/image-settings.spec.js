@@ -68,7 +68,7 @@ test.describe('设置页 · 本机 AI 配图卡', () => {
         ? route0.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: '{}' })
         : route0.abort(),
     )
-    await page.addInitScript(() => window.localStorage.setItem('tg2.imageHelperDownloaded', '1'))
+    await page.addInitScript("window.localStorage.setItem('tg2.imageHelperDownloaded', '1')")
     await boot(page, { hash: route.settings })
     const card = page.locator('[data-image-install]')
     await expect(card.locator('[data-image-status]')).toHaveText('未连接')
