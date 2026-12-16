@@ -11,8 +11,8 @@ import type { CardImageNode, SaveEvent, StateElement } from './types'
 /** 生图节点在本机模型映射里的保留 key（`tg2.nodeModels[cardId][IMAGE_NODE_ID]`） */
 export const IMAGE_NODE_ID = 'image'
 
-/** 3:4 竖构图（768×1024） */
-export const IMAGE_SIZE = { width: 768, height: 1024 } as const
+/** 9:16 竖构图（576×1024） */
+export const IMAGE_SIZE = { width: 576, height: 1024 } as const
 
 /** 窗口里的一条历史：轮号 = action 在完整事件流里的次序（1 基） */
 export interface ImageHistoryEntry {

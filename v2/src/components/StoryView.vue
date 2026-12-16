@@ -407,7 +407,7 @@ function requestImage(item: StoryItem, index: number): void {
   margin-left: 8px;
 }
 
-/* 已保存的图挂在对应该故事正文之后；同一轮多张并排，保持 3:4 */
+/* 已保存的图挂在对应该故事正文之后；同一轮多张并排，按 9:16 显示；旧 3:4 图 contain 不裁切 */
 .story-images {
   display: flex;
   flex-wrap: wrap;
@@ -422,8 +422,8 @@ function requestImage(item: StoryItem, index: number): void {
   width: 240px;
   max-width: 100%;
   height: auto;
-  aspect-ratio: 3 / 4;
-  object-fit: cover;
+  aspect-ratio: 9 / 16;
+  object-fit: contain;
   border: 1px solid var(--line);
   border-radius: 8px;
 }

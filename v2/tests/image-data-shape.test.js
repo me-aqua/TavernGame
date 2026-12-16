@@ -177,12 +177,12 @@ describe('数据形状：存储层往返与常量', () => {
     expect(loadedSave.images).toEqual(save.images)
   })
 
-  it('IMAGE_NODE_ID = image；IMAGE_SIZE = 768×1024（3:4 竖构图）', async () => {
+  it('IMAGE_NODE_ID = image；IMAGE_SIZE = 576×1024（9:16 竖构图）', async () => {
     const { IMAGE_NODE_ID: id, IMAGE_SIZE } = await loadImage()
     expect(id).toBe('image')
     expect(IMAGE_NODE_ID).toBe('image')
-    expect(IMAGE_SIZE).toEqual({ width: 768, height: 1024 })
-    expect(IMAGE_SIZE.width * 4).toBe(IMAGE_SIZE.height * 3)
+    expect(IMAGE_SIZE).toEqual({ width: 576, height: 1024 })
+    expect(IMAGE_SIZE.width * 16).toBe(IMAGE_SIZE.height * 9)
   })
 
   it('pruneImagesFromTurn：只留 turn < fromTurn 的图，入参不改', async () => {

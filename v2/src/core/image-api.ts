@@ -35,7 +35,7 @@ export interface ImageJobSnapshot {
   error?: { code?: string; message?: string } | null
 }
 
-/** 生图请求体（只发白名单字段：尺寸 768×1024、8 步、CFG 1.0、随机 seed、单张） */
+/** 生图请求体（只发白名单字段：尺寸 576×1024、8 步、CFG 1.0、随机 seed、单张） */
 export function imageRequestOf(prompt: string): Record<string, unknown> {
   return {
     prompt,

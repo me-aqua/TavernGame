@@ -69,12 +69,12 @@ describe('生图提示词：解析只认 JSON 字符串数组', () => {
   })
 })
 
-describe('生图请求体：尺寸 768×1024、8 步、CFG 1.0', () => {
+describe('生图请求体：尺寸 576×1024（9:16）、8 步、CFG 1.0', () => {
   it('只发白名单字段', async () => {
     const { imageRequestOf } = await loadApi()
     expect(imageRequestOf('a cat')).toEqual({
       prompt: 'a cat',
-      width: 768,
+      width: 576,
       height: 1024,
       seed: -1,
       batch_count: 1,
