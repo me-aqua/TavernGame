@@ -91,13 +91,13 @@ export function useImageGeneration(options: ImageGenerationOptions) {
   /**
    * 剧情回合完成 / 失败时把内存里最新的 images 并回新存档：
    * 生图在跑的时候用户还能发下一轮，两边都改同一份存档，图片不能被回合写盘冲掉。
+   * 按 turn 整组 latest wins：latest 出现过的轮次，用 latest 的整组替换 next 的同轮旧图。
    */
   function keepLatestImages(next: Save, latest: Save | null): Save {
-    if (latest === null) return next
-    const base = next.images ?? []
-    const seen = new Set(base.map((image) => image.id))
-    const extra = (latest.images ?? []).filter((image) => !seen.has(image.id))
-    return extra.length === 0 ? next : { ...next, images: [...base, ...extra] }
+    if (latest === null || latest.images === undefined || latest.images.length === 0) return next
+    const latestTurns = new Set(latest.images.map((image) => image.turn))
+    const kept = (next.images ?? []).filter((image) => !latestTurns.has(image.turn))
+    return { ...next, images: [...kept, ...latest.images] }
   }
 
   /** 玩家点故事 n 的「生图」：同一故事有在途请求时直接忽略（防连点重复提交） */

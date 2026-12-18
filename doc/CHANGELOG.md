@@ -27,6 +27,10 @@
 - **本机 AI 配图切换到 MOSS-Image-SFT**：网页生图请求改为 576×1024、50 步、CFG 3.0（随机 seed、单张，不发送 `sigmas` / `flow_shift`）；本机助手改用 MOSS-Image-SFT INT8 生成器、Qwen3.5-9B Q4_K_M 文本编码器、FLUX.2 VAE small 与 Qwen3.5 分词器，启动参数加 `--tokenizer`、`--flow-shift 5`、`--offload-to-cpu`，采样改用 euler；安装器 / 已安装清单升到 0.2.0，下载的助手 zip 同步重打（旧 Qwen 权重保留但不再被引用）。判据：`v2/tests/image-generation.test.js`。
 - **生图提示词改为默认自然语言**：模型返回的外层 JSON 字符串数组只是信封，每项是一条发给 MOSS-Image 的完整 prompt；日常插画用自然语言描述，不再把 prompt 改写成 JSON。只有需要精确控制文字或物体位置时才用 MOSS 的 JSON 布局，且布局须先序列化为文本字符串作为一个数组项（数组项只能是字符串）；`image.promptFormat` 与生图节点注释同步。判据：`v2/tests/image-generation.test.js`。
 
+### 修复
+
+- **生图重发与故事回合并发时旧图复活**：第 N 轮已有配图，重新生图后、新图先写回，再让下一轮故事完成落盘时，旧回合快照里的旧图会按 id 被重新并回，导致同一轮出现新旧两批图。存档合并改为按轮号（turn）整组 latest-wins：最新存档中出现过的轮次，用新一批图整组替换故事快照里的同轮旧图；其他轮次保留。判据：`v2/tests/image-turn-merge.test.js`。
+
 ## [1.2.0] - 2026-12-17
 
 ### 新增
