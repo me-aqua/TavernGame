@@ -8,7 +8,7 @@
 
 ### 👉 https://me-aqua.github.io/TavernGame/
 
-当前版本：**[1.2.0](https://github.com/me-aqua/TavernGame/releases/tag/v1.2.0)**。
+当前版本：**[1.2.1](https://github.com/me-aqua/TavernGame/releases/tag/v1.2.1)**。
 
 API key 保存在**你自己的浏览器**里，请求直接从浏览器发往服务商，
 不经过任何中间服务器。
