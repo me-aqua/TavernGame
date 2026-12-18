@@ -35,7 +35,7 @@ export interface ImageJobSnapshot {
   error?: { code?: string; message?: string } | null
 }
 
-/** 生图请求体（只发白名单字段：尺寸 576×1024、8 步、CFG 1.0、随机 seed、单张） */
+/** 生图请求体（只发白名单字段：MOSS-Image-SFT、尺寸 576×1024、50 步、CFG 3.0、随机 seed、单张） */
 export function imageRequestOf(prompt: string): Record<string, unknown> {
   return {
     prompt,
@@ -43,7 +43,7 @@ export function imageRequestOf(prompt: string): Record<string, unknown> {
     height: IMAGE_SIZE.height,
     seed: -1,
     batch_count: 1,
-    sample_params: { sample_steps: 8, guidance: { txt_cfg: 1.0 } },
+    sample_params: { sample_steps: 50, guidance: { txt_cfg: 3.0 } },
   }
 }
 

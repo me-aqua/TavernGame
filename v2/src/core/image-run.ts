@@ -1,6 +1,7 @@
 /**
  * 独立生图节点的一次调用（2026-12-16 slice 2）：拼提示词 → 调现有模型路径（含 retryCount）→
- * 解析生图提示词 JSON 数组。这里不碰本地图片服务（那是 `image-api.ts`）。
+ * 解析生图提示词 JSON 数组（数组只是返回信封，每个字符串才是发给 MOSS-Image 的 prompt）。
+ * 这里不碰本地图片服务（那是 `image-api.ts`）。
  *
  * 历史窗口只走 `imageHistoryWindow`（story n + 最近 N 条行动 + 前 N 条故事）；
  * 状态只读 `imageNode.reads`，用与普通节点同一份状态投影；读到的公共提示词块正文进提示词，
@@ -22,7 +23,7 @@ export interface ImagePromptInput {
   imageNode: CardImageNode
 }
 
-/** 生图节点这一轮的完整提示词：公共提示词 → 状态（只读）→ 历史窗口 → 作者节点提示词 → JSON 数组要求 */
+/** 生图节点这一轮的完整提示词：公共提示词 → 状态（只读）→ 历史窗口 → 作者节点提示词 → JSON 数组返回格式要求 */
 export function buildImagePrompt({ card, save, turn, imageNode }: ImagePromptInput): string {
   const blocks: string[] = []
   // 公共提示词：一块一个标记；正文为空的不留标记。`pre-inject` 不进 user 文本（见 generateImagePrompts）

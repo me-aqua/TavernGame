@@ -207,7 +207,7 @@
   "prompt.toolBefore": "前：",
   "prompt.toolAfter": "后：",
   "prompt.nodeBlock": "节点提示词",
-  "image.promptFormat": "根据以上要求，返回一个 JSON 字符串数组，每项是一条用于发送给文生图模型的完整提示词。默认包含1条绘图提示词，除非以上指令中对生图数量另有要求。不要输出解释或别的文字。",
+  "image.promptFormat": "根据以上要求，返回一个 JSON 字符串数组，每项是一条可直接发送给 MOSS-Image 的完整提示词。默认包含1条绘图提示词，除非以上指令中对生图数量另有要求。日常插画优先用自然语言描述；只有需要精确控制文字或物体位置时才使用 MOSS 的 JSON 布局格式，此时须先把布局序列化成一个 JSON 字符串再作为数组项返回（数组项只能是字符串，不能是对象）。数组只是返回格式，不要把自然语言提示词改写成 JSON。不要输出解释或别的文字。",
   "prompt.retryBlock": "工具执行失败",
   "prompt.retryTool": "工具：{tool}",
   "prompt.retryPath": "路径：{path}",

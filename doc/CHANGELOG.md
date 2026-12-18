@@ -6,7 +6,7 @@
 旧站（源码在仓库根 `src/` 的那一版）已于 2026-12-04 退役，历史留在 Git 历史与标签 `old-site-final` 上。
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)（当前 `package.json` 是 `1.2.0`）。
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)（当前 `package.json` 是 `1.3.0`）。
 
 <!--
 写法说明：
@@ -19,6 +19,13 @@
     修复 Fixed      —— 修了 bug
     移除 Removed    —— 删掉了东西
 -->
+
+## [1.3.0] - 2026-12-18
+
+### 修改
+
+- **本机 AI 配图切换到 MOSS-Image-SFT**：网页生图请求改为 576×1024、50 步、CFG 3.0（随机 seed、单张，不发送 `sigmas` / `flow_shift`）；本机助手改用 MOSS-Image-SFT INT8 生成器、Qwen3.5-9B Q4_K_M 文本编码器、FLUX.2 VAE small 与 Qwen3.5 分词器，启动参数加 `--tokenizer`、`--flow-shift 5`、`--offload-to-cpu`，采样改用 euler；安装器 / 已安装清单升到 0.2.0，下载的助手 zip 同步重打（旧 Qwen 权重保留但不再被引用）。判据：`v2/tests/image-generation.test.js`。
+- **生图提示词改为默认自然语言**：模型返回的外层 JSON 字符串数组只是信封，每项是一条发给 MOSS-Image 的完整 prompt；日常插画用自然语言描述，不再把 prompt 改写成 JSON。只有需要精确控制文字或物体位置时才用 MOSS 的 JSON 布局，且布局须先序列化为文本字符串作为一个数组项（数组项只能是字符串）；`image.promptFormat` 与生图节点注释同步。判据：`v2/tests/image-generation.test.js`。
 
 ## [1.2.0] - 2026-12-17
 

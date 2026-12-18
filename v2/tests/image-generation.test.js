@@ -67,9 +67,45 @@ describe('生图提示词：解析只认 JSON 字符串数组', () => {
       expect(() => parseImagePrompts(bad), bad).toThrow()
     }
   })
+
+  it('数组只是信封：自然语言项原样通过，序列化后的 JSON 布局字符串也只是普通提示词', async () => {
+    const { parseImagePrompts } = await loadRun()
+    const layout =
+      '{"summary":{"caption":"A poster"},"items":[],"bbox_coord_space":"abs_centralized","bbox_format":"yxyx"}'
+    expect(parseImagePrompts(JSON.stringify(['a quiet street at dusk', layout]))).toEqual([
+      'a quiet street at dusk',
+      layout,
+    ])
+    expect(parseImagePrompts(JSON.stringify([layout]))).toEqual([layout])
+  })
 })
 
-describe('生图请求体：尺寸 576×1024（9:16）、8 步、CFG 1.0', () => {
+describe('生图提示词格式：MOSS 默认自然语言，JSON 布局可选', () => {
+  it('返回格式说明把 JSON 数组限定为信封，自然语言优先，JSON 布局只在需要精确控制时使用', () => {
+    const format = t('image.promptFormat')
+    expect(format).toContain('MOSS-Image')
+    expect(format).toContain('JSON 字符串数组')
+    expect(format).toMatch(/数组只是返回格式/)
+    expect(format).toMatch(/优先用自然语言|默认[^。]*自然语言/)
+    expect(format).toMatch(/只有需要精确控制文字或物体位置时才使用[^。]*JSON 布局/)
+    expect(format).not.toMatch(/默认[^。]*(使用|输出|采用)[^。]*JSON 布局/)
+  })
+
+  it('buildImagePrompt 末尾附加同一段 MOSS 返回格式说明', async () => {
+    const { buildImagePrompt } = await loadRun()
+    const card = withImageNode(makeCard(), {
+      reads: ['1'],
+      historyTurns: 0,
+      prompt: 'A quiet street at dusk',
+    })
+    const save = makeSave(card, { turn: 1, events: turnEvents(1, 'ACT_ONE', 'STORY_ONE') })
+    const prompt = buildImagePrompt({ card, save, turn: 1, imageNode: card.imageNode })
+    expect(prompt.endsWith(t('image.promptFormat'))).toBe(true)
+    expect(prompt).toContain('A quiet street at dusk')
+  })
+})
+
+describe('生图请求体：MOSS-Image-SFT、尺寸 576×1024（9:16）、50 步、CFG 3.0', () => {
   it('只发白名单字段', async () => {
     const { imageRequestOf } = await loadApi()
     expect(imageRequestOf('a cat')).toEqual({
@@ -78,7 +114,7 @@ describe('生图请求体：尺寸 576×1024（9:16）、8 步、CFG 1.0', () =>
       height: 1024,
       seed: -1,
       batch_count: 1,
-      sample_params: { sample_steps: 8, guidance: { txt_cfg: 1.0 } },
+      sample_params: { sample_steps: 50, guidance: { txt_cfg: 3.0 } },
     })
   })
 })
